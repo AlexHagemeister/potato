@@ -287,11 +287,11 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
 
   // Rows kept for Back read every row's status once, and any title sorted since the rows' statuses were read (on the
   // card opened from a row; its save can land after Back) is read again. Until its read lands a row shows no status.
-  // No search and no TMDB call. If the change log can't say which titles changed, or the full read of rows kept for
-  // Back fails, the screen searches again from the first page, as a fresh visit does. A failed re-read of only the
-  // titles changed since keeps the rows, those titles showing no status (afterFailedStatusRead). A row whose title has a save still on its way (tapped
-  // on the card, not yet answered) shows no status either, since any read may come before the server has the save,
-  // and reads again when it settles (#187).
+  // No search and no TMDB call. If the change log can't say which titles changed, the screen searches again from the
+  // first page, as a fresh visit does. A failed read keeps the rows and the scroll position, the titles it was to read
+  // showing no status until the next change sends another read (afterFailedStatusRead). A row whose title has
+  // a save still on its way (tapped on the card, not yet answered) shows no status either, since any read may come
+  // before the server has the save, and reads again when it settles (#187).
   const changeVersion = useSyncExternalStore(subscribeTitleChanges, getChangeVersion, getServerChangeVersion);
   const pending = useSyncExternalStore(subscribeTitleChanges, getPendingTitles, getServerPendingTitles);
   const shown = fetched?.kind === "results" ? fetched : null;
@@ -328,7 +328,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     void read.then((statuses) => {
       if (!live) return;
       if (!statuses) {
-        if (afterFailedStatusRead({ lost, recheck }) === "start_over") startOver();
+        if (afterFailedStatusRead({ lost }) === "start_over") startOver();
         return;
       }
       const now = new Map(statuses.map((s) => [formatTitleKey(s), s.status]));
