@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import type { StreamingService } from "@/core/settings/profile";
 import { servicesToShow } from "@/core/settings/service-order";
 import type { WatchRegion } from "@/core/tmdb/types";
-import { changeCountryAction, saveServicesAction } from "./actions";
+import { changeCountryAction, reloadSettingsAction, saveServicesAction } from "./actions";
 
 interface Props {
   initialCountry: string;
@@ -20,8 +20,9 @@ interface Props {
  * the save fails. Server actions from one page run one at a time, in order, so
  * the last tap's set is what ends up saved.
  */
-export function SettingsForm({ initialCountry, initialProviderIds, countries, initialServices, servicesUnavailable }: Props) {
+export function SettingsForm({ initialCountry, initialProviderIds, countries: initialCountries, initialServices, servicesUnavailable }: Props) {
   const [country, setCountry] = useState(initialCountry);
+  const [countries, setCountries] = useState(initialCountries);
   const [services, setServices] = useState(initialServices);
   const [unavailable, setUnavailable] = useState(servicesUnavailable);
   const [selected, setSelected] = useState<number[]>(initialProviderIds);
@@ -69,6 +70,33 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries, in
       setServices(confirmedCountry.current.services);
       setUnavailable(confirmedCountry.current.unavailable);
       setError(result.error);
+    }
+  }
+
+  // Try again on a services list that failed to load (issue 32 item 3). It
+  // reads the settings again and saves nothing. It counts as a country request,
+  // so a country picked while it runs wins, and it adopts the country the
+  // server holds, with that country's list (and the country picker's list,
+  // which fails along with it).
+  async function retryServices() {
+    const request = ++countryRequest.current;
+    setError(null);
+    setLoadingServices(true);
+    const result = await reloadSettingsAction();
+    if (request !== countryRequest.current) return; // a country pick superseded this
+    setLoadingServices(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    const next = result.value;
+    confirmedCountry.current = { country: next.country, services: next.services, unavailable: next.servicesUnavailable };
+    setCountry(next.country);
+    setServices(next.services);
+    setUnavailable(next.servicesUnavailable);
+    // Keep a full country list over a fallback one, unless it lacks the saved country.
+    if (next.countries.length > countries.length || !countries.some((c) => c.code === next.country)) {
+      setCountries(next.countries);
     }
   }
 
@@ -153,13 +181,21 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries, in
         )}
 
         <div className={loadingServices ? "opacity-40 transition-opacity" : "transition-opacity"} aria-busy={loadingServices}>
-          {visible.length === 0 ? (
+          {visible.length === 0 && unavailable ? (
+            <div className="px-1 py-6 text-center">
+              <p className="text-sm text-muted">Couldn&apos;t load services.</p>
+              <button
+                type="button"
+                onClick={retryServices}
+                disabled={loadingServices}
+                className="mt-2 min-h-11 rounded-xl px-4 font-medium text-accent disabled:text-muted"
+              >
+                Try again
+              </button>
+            </div>
+          ) : visible.length === 0 ? (
             <p className="px-1 py-6 text-center text-sm text-muted">
-              {unavailable
-                ? "Couldn't load services. Try again later."
-                : services.length === 0
-                  ? "No streaming data for this country."
-                  : "No services match."}
+              {services.length === 0 ? "No streaming data for this country." : "No services match."}
             </p>
           ) : (
             <ul className="overflow-hidden rounded-2xl bg-surface">

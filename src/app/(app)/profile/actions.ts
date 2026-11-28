@@ -4,7 +4,7 @@
 // resolves the user from the session cookie, never from client input, calls
 // core, and words core's typed errors for the screen. Every check lives in core.
 
-import { changeCountry, type StreamingService } from "@/core/settings/profile";
+import { changeCountry, getProfileSettings, type ProfileSettings, type StreamingService } from "@/core/settings/profile";
 import { updateUserSettings, type CoreError, type Result } from "@/core/library";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 
@@ -44,6 +44,35 @@ async function run<T>(fn: (userId: string) => Promise<Result<T>>): Promise<Actio
 /** Saves the country and returns its streaming services. */
 export async function changeCountryAction(country: string): Promise<ActionResult<StreamingService[]>> {
   return run((userId) => changeCountry(userId, country));
+}
+
+/**
+ * Reads the Profile settings again, for the services list's Try again after
+ * TMDB failed (issue 32 item 3). A read only: it saves nothing, so a retry
+ * can't change the user's settings. It returns the saved country with that
+ * country's services and the country list. Its failures are worded for a
+ * load, not a save.
+ */
+export async function reloadSettingsAction(): Promise<
+  ActionResult<Pick<ProfileSettings, "countries" | "services" | "servicesUnavailable"> & { country: string }>
+> {
+  const signedOut = "You're signed out. Sign in again to load your services.";
+  const failed = "Couldn't load services. Try again.";
+  const user = await getCurrentUserForRequest();
+  if (!user) return { ok: false, error: signedOut };
+  try {
+    const read = await getProfileSettings(user.id);
+    if (!read.ok) {
+      if (read.error.code === "invalid_user" || read.error.code === "unknown_user") return { ok: false, error: signedOut };
+      console.error("profile reload rejected:", read.error);
+      return { ok: false, error: failed };
+    }
+    const { settings, countries, services, servicesUnavailable } = read.value;
+    return { ok: true, value: { country: settings.country, countries, services, servicesUnavailable } };
+  } catch (err) {
+    console.error("profile reload failed:", err);
+    return { ok: false, error: failed };
+  }
 }
 
 /** Replaces the saved streaming services. */
