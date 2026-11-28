@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { fail, ok, type Result } from "../result";
 import { TMDB_MAX_PAGE } from "../tmdb/constants";
 import type { ResultPage, TitleSummary } from "../tmdb/types";
-import type { MediaType, UserTitleState } from "../types";
+import { cardUserState, shownStatus } from "../deck-service/user-state";
+import type { MediaType, TitleStatus, UserTitleState } from "../types";
 import { SEARCH_PAGES_PER_REQUEST, SEARCH_QUERY_MAX_LENGTH, SEARCH_STATUS_MAX_TITLES } from "./constants";
 import { createSearchService } from "./service";
 import type { SearchPage } from "./types";
@@ -334,4 +335,33 @@ describe("getStatuses (#69)", () => {
     const r = await fakeService({ statesResult: fail({ code: "unknown_user" }) }).service.getStatuses(USER, [{ mediaType: "movie", tmdbId: 1 }]);
     expect(r).toEqual(fail({ code: "unknown_user" }));
   });
+});
+
+describe("the expired-skip rule: Search and the card agree (#49)", () => {
+  // Each case is one skipped row. A Date and its JSON string ("Z") read the same.
+  const at = (ms: number) => new Date(NOW.getTime() + ms);
+  const cases: [string, Date | string | null, TitleStatus | null][] = [
+    ["a skip not yet returned (Date)", at(1), "skipped"],
+    ["a skip not yet returned (string)", at(1).toISOString(), "skipped"],
+    ["a skip returned at the very instant (Date)", at(0), null],
+    ["a skip returned at the very instant (string)", at(0).toISOString(), null],
+    ["a skip that has returned (Date)", at(-1), null],
+    ["a skip that has returned (string)", at(-1).toISOString(), null],
+    ["a skip with no return time", null, "skipped"],
+    ["a skip whose return time names no moment", "2026-11-01T12:00:00", "skipped"],
+  ];
+
+  for (const [name, skipUntil, expected] of cases) {
+    test(name, async () => {
+      const ref = { mediaType: "movie", tmdbId: 1 } as const;
+      const states: UserTitleState[] = [{ ...ref, status: "skipped", skipUntil }];
+      const card = cardUserState(ref, { status: "skipped", rating: null, review: null, skipUntil }, NOW)?.status ?? null;
+      const row = (await search({ page: { results: [summary("movie", 1)], page: 1, totalPages: 1 }, states }, "x")).results[0]?.status;
+      const statuses = await fakeService({ states }).service.getStatuses(USER, [ref]);
+      expect(shownStatus(ref, { status: "skipped", skipUntil }, NOW)).toBe(expected);
+      expect(card).toBe(expected);
+      expect(row).toBe(expected);
+      expect(statuses).toEqual(ok([{ ...ref, status: expected }]));
+    });
+  }
 });

@@ -1,8 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { cardUserState } from "./user-state";
+import { cardUserState, shownStatus } from "./user-state";
 
 const REF = { mediaType: "movie", tmdbId: 603 } as const;
 const NOW = new Date("2026-11-07T12:00:00Z");
+
+describe("shownStatus", () => {
+  test("no row is untouched, a list status passes through, and only a skip that has run out reads as untouched", () => {
+    expect(shownStatus(REF, null, NOW)).toBeNull();
+    for (const status of ["watchlist", "passed", "seen"] as const) expect(shownStatus(REF, { status }, NOW)).toBe(status);
+    expect(shownStatus(REF, { status: "skipped", skipUntil: new Date(NOW.getTime() + 1) }, NOW)).toBe("skipped");
+    expect(shownStatus(REF, { status: "skipped", skipUntil: NOW }, NOW)).toBeNull();
+    expect(shownStatus(REF, { status: "skipped", skipUntil: new Date(NOW.getTime() - 1) }, NOW)).toBeNull();
+  });
+});
 
 describe("cardUserState", () => {
   test("no row is no state", () => {
