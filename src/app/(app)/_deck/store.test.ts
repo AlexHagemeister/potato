@@ -495,6 +495,59 @@ describe("a failed Undo leaves the state honest", () => {
     expect(undosSent()).toHaveLength(1);
   });
 
+  // reset() does not move the Undo window, so only the generation check in undoLastSort keeps a failed Undo from
+  // being offered again to the next user. These pin it.
+  test("thrown after the user changed mid-Undo: the late failure shows nothing and offers nothing to the new user", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    const answer = deferred<DeckActionResult>();
+    undoAnswer = () => answer.promise;
+    const undoing = store.undoLastSort();
+    await settle();
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    answer.reject(new Error("network down"));
+    await undoing;
+    expect(snapshot().notice).toBeNull();
+    expect(snapshot().toast).toBeNull();
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(1);
+  });
+
+  test("a late answer after the user changed mid-Undo does nothing to the new user's deck", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    const answer = deferred<DeckActionResult>();
+    undoAnswer = () => answer.promise;
+    const undoing = store.undoLastSort();
+    await settle();
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    const before = snapshot();
+    answer.resolve({ ok: false, stale: true, error: "Couldn't undo: this title changed since." });
+    await undoing;
+    expect(snapshot().notice).toBeNull();
+    expect(snapshot().toast).toBeNull();
+    expect(snapshot().queue).toBe(before.queue);
+    expect(snapshot().undoing).toBe(before.undoing);
+  });
+
+  test("offered again, then the user changed: the old Undo is gone and sends nothing", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    undoAnswer = async () => {
+      throw new Error("network down");
+    };
+    await store.undoLastSort();
+    expect(snapshot().toast?.message).toBe("Passed");
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    expect(snapshot().toast).toBeNull();
+    undoAnswer = async () => ({ ok: true, outcome: { previous: null, current: null } });
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(1);
+  });
+
   test("CURRENT BEHAVIOR, issue 84 item 1: a failed Undo of a kept-out card shows an error for a change never seen", async () => {
     // The card never came back (its earlier row was Watchlist), yet the failure still shows a notice. Declined in PR 82
     // round 1 with reasons; pinned here so a change to it is deliberate.

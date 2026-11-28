@@ -297,8 +297,9 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
   // Rows kept for Back read every row's status once, and any title sorted since the rows' statuses were read (on the
   // card opened from a row; its save can land after Back) is read again. Until its read lands a row shows no status.
   // No search and no TMDB call. If the change log can't say which titles changed, the screen searches again from the
-  // first page, as a fresh visit does. A failed read keeps the rows and the scroll position, the titles it was to read
-  // showing no status until the next change sends another read (afterFailedStatusRead). A row whose title has
+  // first page, as a fresh visit does. A failed read keeps the rows and the scroll position (afterFailedStatusRead):
+  // a title changed since keeps showing no status, and a title asked to be read again keeps the status it showed, until
+  // the next change or ask sends another read. A failed read again is not tried a second time. A row whose title has
   // a save still on its way (tapped on a card, the deck, or Lists, not yet answered) shows no status either, since any
   // read may come before the server has the save, and reads again when it settles (#187, #191). A few seconds after a
   // write settles its title is read once more, while its row keeps the status it shows (#197): the first read may

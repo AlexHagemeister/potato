@@ -885,7 +885,8 @@ export async function undoLastSort() {
   const notice = showNotice(undone.error);
   // An Undo that got no answer is offered again, the same sort with the same outcome, so it can be tried once the
   // connection is back (issue 176, the title card's rule: kept-undo.ts). Not when the Undo window ended meanwhile
-  // (new settings or a new user, dropUndo), or another Undo is on offer.
+  // (new settings, dropUndo), or another Undo is on offer. A new user never gets here: reset() moves the generation,
+  // checked above.
   if (undoWindow !== windowAtTap || lastSort !== null) return;
   const again = undoAfterFailedUndo<LastSort>({ ...sort, displaced: null, failedUndoNotice: notice }, unanswered, () => ++nextId);
   if (!again) return;
