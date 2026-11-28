@@ -1204,10 +1204,14 @@ try {
   /** Runs `write` while `held` holds the title's row lock: the write's snapshot sees the row as it was before `held`. */
   async function overlapping<T>(held: () => Promise<unknown>, write: () => Promise<T>): Promise<T> {
     const holding = held();
+    // The head start for the held statement to take its row lock. If it ever loses the race, the write under test
+    // lands first and the check fails loudly (an ok result where a refusal is asserted), never passes wrongly.
     await pause(500);
-    const result = await write();
-    await holding;
-    return result;
+    try {
+      return await write();
+    } finally {
+      await holding; // Even if the write threw, so the next check never starts under a held lock.
+    }
   }
 
   await check("an edit that overlaps a removal elsewhere says not_found, not stale_value", async () => {

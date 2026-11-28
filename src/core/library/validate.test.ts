@@ -225,6 +225,18 @@ describe("parseTitleRecord (undo input)", () => {
     });
   });
 
+  test("a real day in years 0 to 99 is judged by its own calendar, not the 1900s: refused only for the floor", () => {
+    // Year 0 is a leap year and 1900 is not, so 0000-02-29 is real; 0001-02-29 is not.
+    expect(parseTitleRecord({ ...seen, createdAt: "0000-02-29T00:00:00Z" }, ref, now)).toEqual({
+      ok: false,
+      error: { code: "invalid_snapshot", message: "createdAt is before 2026-01-01T00:00:00.000Z, earlier than any action could have dated it" },
+    });
+    expect(parseTitleRecord({ ...seen, createdAt: "0001-02-29T00:00:00Z" }, ref, now)).toEqual({
+      ok: false,
+      error: { code: "invalid_snapshot", message: "createdAt names a day, time, or offset that does not exist" },
+    });
+  });
+
   test("accepts every real day of the year, as toISOString writes it, leap days included", () => {
     const leapNow = new Date("2028-12-31T00:00:00.000Z");
     for (const year of [2026, 2028]) {

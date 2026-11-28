@@ -72,7 +72,10 @@ function isRealDateTime(m: RegExpExecArray): boolean {
   const [year, month, day, hour, minute, second = 0, offsetHour = 0, offsetMinute = 0] = m
     .slice(1)
     .map((part) => (part === undefined ? undefined : Number(part)));
-  const daysInMonth = new Date(Date.UTC(year!, month!, 0)).getUTCDate(); // Day 0 of the next month is this month's last.
+  // Day 0 of the next month is this month's last. setUTCFullYear, not Date.UTC, which reads years 0 to 99 as 1900s.
+  const lastDay = new Date(0);
+  lastDay.setUTCFullYear(year!, month!, 0);
+  const daysInMonth = lastDay.getUTCDate();
   return (
     month! >= 1 &&
     month! <= 12 &&

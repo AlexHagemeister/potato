@@ -122,13 +122,18 @@ function conflict(before: TitleRecord | null, expected: TitleRecord["status"][])
  *
  * The refusal is already the answer, so a failed read never turns it into an
  * outage: it falls back to the snapshot, the wording before this read
- * existed. The read changes nothing.
+ * existed, and logs that it did (with no user id, title, or row in the line,
+ * only the error), as the core logs a dependency it works around. The read
+ * changes nothing.
  */
 async function rowNow(userId: string, ref: TitleId, before: TitleRecord | null): Promise<TitleRecord | null> {
   try {
     const now = await getTitleState(userId, ref);
-    return now.ok ? now.value : before;
-  } catch {
+    if (now.ok) return now.value;
+    console.warn(`library: refusal re-read was refused (${now.error.code}), worded from the snapshot`);
+    return before;
+  } catch (err) {
+    console.warn("library: refusal re-read failed, worded from the snapshot:", err);
     return before;
   }
 }
@@ -526,8 +531,9 @@ export async function restoreTitleState(userId: string, ref: TitleId, undo: Undo
             on conflict (user_id, media_type, tmdb_id) do nothing
             returning *`,
       );
-      // Refused: a row was there when the insert ran. Word it from the row now, so a row removed again since says
-      // not_found, and one that moved says where it is.
+      // Refused: a row was there when the insert ran. Word it from the row now, so one that moved says where it is.
+      // If that blocking row was removed again before the re-read, the answer is not_found: the title is on no
+      // list, which is the state this undo needs, so trying the same undo again works (and puts the row back).
       return written ? ok({ previous: null, current: written }) : conflict(await rowNow(u, r, before), []);
     }
 
