@@ -190,10 +190,13 @@ export function Onboarding({ userId, isNew }: { userId: string; isNew: boolean }
   );
 }
 
-/** Column `i` of the four-button row: the row's own grid (px-4, four columns, gap-2), so it lines up with no measuring. */
+/** The four-button row's inner width: the screen's side padding (globals.css) taken off each side. */
+const ROW_INNER = "(100% - var(--screen-pad-left) - var(--screen-pad-right))";
+
+/** Column `i` of the four-button row: the row's own grid (side padding, four columns, gap-2), so it lines up with no measuring. */
 const column = (i: number) => ({
-  left: `calc(1rem + (100% - 2rem - 1.5rem) / 4 * ${i} + 0.5rem * ${i})`,
-  width: "calc((100% - 2rem - 1.5rem) / 4)",
+  left: `calc(var(--screen-pad-left) + (${ROW_INNER} - 1.5rem) / 4 * ${i} + 0.5rem * ${i})`,
+  width: `calc((${ROW_INNER} - 1.5rem) / 4)`,
 });
 
 /** The shell's bottom edge: the tab bar (its hairline border included) on top of the bottom safe area. */
@@ -234,7 +237,7 @@ function HintLayer({ hint, index, cardKey }: { hint: Hint; index: number; cardKe
             if (e.key === "Escape") hideHints();
           }}
           style={{ left: shown?.left ?? 0, top: shown?.top ?? 0 }}
-          className={`absolute w-[min(calc(100%_-_2rem),17.5rem)] rounded-2xl bg-surface-raised px-4 pt-2.5 pb-3 shadow-[0_8px_30px_rgba(0,0,0,0.6)] ring-1 ring-accent/50 ${
+          className={`absolute w-[min(calc(100%_-_var(--screen-pad-left)_-_var(--screen-pad-right)),17.5rem)] rounded-2xl bg-surface-raised px-4 pt-2.5 pb-3 shadow-[0_8px_30px_rgba(0,0,0,0.6)] ring-1 ring-accent/50 ${
             shown ? "pointer-events-auto" : "invisible"
           } ${animate ? "transition-[left,top] duration-300 ease-out motion-reduce:transition-none" : ""}`}
         >
