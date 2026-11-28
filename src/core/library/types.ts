@@ -33,7 +33,8 @@ export interface TitleRecord extends TitleId {
  * A TitleRecord after a trip through JSON (an API response, the UI's undo
  * stack, an MCP call): dates may be ISO strings with an explicit offset, as
  * JSON.stringify writes them ("2026-11-27T10:00:00.000Z"). restoreTitleState
- * accepts it, and refuses a date string with no offset.
+ * accepts it, and refuses a date string with no offset or one naming a day or
+ * time that does not exist.
  */
 export type TitleRecordInput = Omit<TitleRecord, "skipUntil" | "createdAt" | "updatedAt"> & {
   skipUntil: Date | string | null;

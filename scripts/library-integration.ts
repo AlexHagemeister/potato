@@ -33,7 +33,7 @@ const lib = await import("../src/core/library");
 const lists = await import("../src/core/lists");
 const { PostgresCacheStore } = await import("../src/core/cache");
 const { SKIP_DAYS } = await import("../src/core/deck/constants");
-const { rowVisible } = await import("../src/core/deck/build-deck");
+const { createVisibilityCheck, rowVisible } = await import("../src/core/deck/build-deck");
 type TitleRecord = import("../src/core/library").TitleRecord;
 type TitleId = import("../src/core/types").TitleId;
 
@@ -1029,6 +1029,23 @@ try {
     ]),
   );
 
+  await check("restore refuses a day or time that does not exist, changing nothing, and says so (issue 172)", async () => {
+    await restoreRefusesDates([
+      ["on February 30", () => "2026-02-30T00:00:00Z"],
+      ["on April 31", () => "2026-04-31T12:00:00.000Z"],
+      ["at hour 24", (stored) => stored.replace(/T\d{2}/, "T24")],
+      ["with an offset of 24 hours", (stored) => stored.replace(/Z$/, "+24:00")],
+    ]);
+    const ref = fresh();
+    unwrap(await lib.watchlistTitle(A, ref));
+    const act = JSON.parse(JSON.stringify(unwrap(await lib.passTitle(A, ref))));
+    const r = await lib.restoreTitleState(A, ref, { ...act, previous: { ...act.previous, createdAt: "2026-02-30T00:00:00Z" } });
+    assert.deepEqual(r, { ok: false, error: { code: "invalid_snapshot", message: "createdAt names a day, time, or offset that does not exist" } });
+    const noOffset = await lib.restoreTitleState(A, ref, { ...act, current: { ...act.current, updatedAt: act.current.updatedAt.replace(/Z$/, "") } });
+    assert.equal(!noOffset.ok && noOffset.error.code === "invalid_snapshot" && noOffset.error.message.startsWith("updatedAt must be an ISO 8601 date-time with an explicit offset"), true);
+    unwrap(await lib.restoreTitleState(A, ref, act));
+  });
+
   await check("restore takes each date form an outcome can arrive in and puts a Seen row back exactly", async () => {
     /** The same instant written with a +05:30 offset. */
     const shiftOffset = (value: unknown): unknown => {
@@ -1168,19 +1185,174 @@ try {
     assert.equal(await rowCount(A, ref), 0);
   });
 
+  console.log("Refusals say where the title is now, not where the statement first saw it (issue 172)");
+
+  /** Another device's removal, held open like heldMove: it deletes the row at once and commits `seconds` later. */
+  const heldDelete = async (ref: TitleId, seconds: number) =>
+    await db.execute(sql`
+      delete from title_status
+      where user_id = ${A} and media_type = ${ref.mediaType} and tmdb_id = ${ref.tmdbId}
+      returning ${sql.raw(`pg_sleep(${seconds})`)}`);
+  /** Another device's Watchlist tap on a title on no list, held open the same way. */
+  const heldInsert = async (ref: TitleId, seconds: number) => {
+    const at = tick().toISOString();
+    return await db.execute(sql`
+      insert into title_status (user_id, media_type, tmdb_id, status, created_at, updated_at)
+      values (${A}, ${ref.mediaType}, ${ref.tmdbId}, 'watchlist', ${at}, ${at})
+      returning ${sql.raw(`pg_sleep(${seconds})`)}`);
+  };
+  /** Runs `write` while `held` holds the title's row lock: the write's snapshot sees the row as it was before `held`. */
+  async function overlapping<T>(held: () => Promise<unknown>, write: () => Promise<T>): Promise<T> {
+    const holding = held();
+    // The head start for the held statement to take its row lock. If it ever loses the race, the write under test
+    // lands first and the check fails loudly (an ok result where a refusal is asserted), never passes wrongly.
+    await pause(500);
+    try {
+      return await write();
+    } finally {
+      await holding; // Even if the write threw, so the next check never starts under a held lock.
+    }
+  }
+
+  await check("an edit that overlaps a removal elsewhere says not_found, not stale_value", async () => {
+    const ref = fresh();
+    unwrap(await lib.markSeen(A, ref, { rating: 4, review: "Shown." }, { now: tick() }));
+    const r = await overlapping(
+      () => heldDelete(ref, 1.5),
+      () => lib.updateRatingReview(A, ref, { rating: 2 }, { rating: 4, review: "Shown." }, { now: tick() }),
+    );
+    assert.deepEqual(r, { ok: false, error: { code: "not_found" } });
+    assert.equal(await rowCount(A, ref), 0, "the removal landed and the edit wrote nothing");
+  });
+
+  await check("a removal that overlaps a removal elsewhere says not_found, not stale_value", async () => {
+    const ref = fresh();
+    unwrap(await lib.markSeen(A, ref, { rating: 4, review: null }, { now: tick() }));
+    const r = await overlapping(
+      () => heldDelete(ref, 1.5),
+      () => lib.removeRatingReview(A, ref, { rating: 4, review: null }),
+    );
+    assert.deepEqual(r, { ok: false, error: { code: "not_found" } });
+    assert.equal(await rowCount(A, ref), 0);
+  });
+
+  await check("the undo of a rating edit that overlaps a removal elsewhere says not_found, not stale_value (the issue's example)", async () => {
+    const ref = fresh();
+    unwrap(await lib.markSeen(A, ref, { rating: 4, review: "Before." }, { now: tick() }));
+    const edit = unwrap(await lib.updateRatingReview(A, ref, { rating: 6 }, { rating: 4, review: "Before." }, { now: tick() }));
+    const r = await overlapping(
+      () => heldDelete(ref, 1.5),
+      () => lib.restoreTitleState(A, ref, JSON.parse(JSON.stringify(edit))),
+    );
+    assert.deepEqual(r, { ok: false, error: { code: "not_found" } });
+    assert.equal(await rowCount(A, ref), 0, "the undo wrote nothing");
+  });
+
+  await check("a Watchlist-to-Seen move that overlaps a move elsewhere names the list the title is on now", async () => {
+    const ref = fresh();
+    unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
+    const r = await overlapping(
+      () => heldMove(ref, "passed", 1.5),
+      () => lib.moveTitle(A, ref, { from: "watchlist", to: "seen", rating: 7 }, { now: tick() }),
+    );
+    assert.deepEqual(r, { ok: false, error: { code: "wrong_state", status: "passed", expected: ["watchlist"] } });
+    assert.equal((await state(A, ref))?.status, "passed", "the move elsewhere landed and this one wrote nothing");
+  });
+
+  await check("the undo of a status change that overlaps a move elsewhere names the list the title is on now", async () => {
+    // The undo of a Passed-to-Watchlist move, while another device puts the title back on Passed.
+    const ref = fresh();
+    unwrap(await lib.passTitle(A, ref, { now: tick() }));
+    const moved = unwrap(await lib.moveTitle(A, ref, { from: "passed", to: "watchlist" }, { now: tick() }));
+    const r = await overlapping(
+      () => heldMove(ref, "passed", 1.5),
+      () => lib.restoreTitleState(A, ref, JSON.parse(JSON.stringify(moved))),
+    );
+    assert.deepEqual(r, { ok: false, error: { code: "wrong_state", status: "passed", expected: ["watchlist"] } });
+    const now = await state(A, ref);
+    assert.equal(now?.status, "passed");
+    assert.notEqual(now?.updatedAt.getTime(), moved.previous?.updatedAt.getTime(), "the row is the other device's, not the undo's");
+  });
+
+  await check("the undo of a removal that overlaps a Watchlist tap elsewhere names the Watchlist, not not_found", async () => {
+    const ref = fresh();
+    unwrap(await lib.markSeen(A, ref, { rating: 8, review: "Kept." }, { now: tick() }));
+    const removed = unwrap(await lib.removeRatingReview(A, ref, { rating: 8, review: "Kept." }));
+    const r = await overlapping(
+      () => heldInsert(ref, 1.5),
+      () => lib.restoreTitleState(A, ref, JSON.parse(JSON.stringify(removed))),
+    );
+    assert.deepEqual(r, { ok: false, error: { code: "wrong_state", status: "watchlist", expected: [] } });
+    const now = await state(A, ref);
+    assert.equal(now?.status, "watchlist", "the tap elsewhere landed; the undo put nothing back");
+    assert.equal(now?.rating, null);
+  });
+
+  await check("a refusal with no overlap is worded as before: the row now and the snapshot agree", async () => {
+    const ref = fresh();
+    unwrap(await lib.markSeen(A, ref, { rating: 4, review: "Here." }, { now: tick() }));
+    assert.deepEqual(await lib.updateRatingReview(A, ref, { rating: 2 }, { rating: 5, review: "Here." }), {
+      ok: false,
+      error: { code: "stale_value", status: "seen" },
+    });
+    assert.deepEqual(await lib.removeRatingReview(A, ref, { rating: 4, review: "Not here." }), {
+      ok: false,
+      error: { code: "stale_value", status: "seen" },
+    });
+    assert.deepEqual(await lib.moveTitle(A, ref, { from: "passed", to: "watchlist" }), {
+      ok: false,
+      error: { code: "wrong_state", status: "seen", expected: ["passed"] },
+    });
+  });
+
   console.log("Queries");
 
-  await check("getUserTitleStates returns only the deck's fields, with skipUntil on skipped rows", async () => {
-    const states = unwrap(await lib.getUserTitleStates(B));
-    assert.ok(states.length >= 1);
-    for (const s of states) {
-      const keys = Object.keys(s).sort();
-      assert.deepEqual(keys, s.status === "skipped" ? ["mediaType", "skipUntil", "status", "tmdbId"] : ["mediaType", "status", "tmdbId"]);
+  await check("getUserTitleStates and getTitleStatesFor return the deck's fields as selected: skipUntil is null but on skipped rows (issue 26)", async () => {
+    const refs = { watchlist: fresh(), passed: fresh(), seen: fresh(), skipped: fresh() };
+    unwrap(await lib.watchlistTitle(B, refs.watchlist, { now: tick() }));
+    unwrap(await lib.passTitle(B, refs.passed, { now: tick() }));
+    unwrap(await lib.markSeen(B, refs.seen, { rating: 6 }, { now: tick() }));
+    unwrap(await lib.skipTitle(B, refs.skipped, { now: tick() }));
+    const all = unwrap(await lib.getUserTitleStates(B));
+    const some = unwrap(await lib.getTitleStatesFor(B, Object.values(refs)));
+    assert.equal(some.length, 4);
+    for (const s of [...all, ...some]) {
+      assert.deepEqual(Object.keys(s).sort(), ["mediaType", "skipUntil", "status", "tmdbId"]);
+      if (s.status === "skipped") assert.ok(s.skipUntil instanceof Date, "a skipped row carries its return time");
+      else assert.equal(s.skipUntil, null, `${s.status} carries no return time`);
     }
-    const ref = fresh();
-    unwrap(await lib.skipTitle(B, ref, { now: tick() }));
-    const skipped = unwrap(await lib.getUserTitleStates(B)).find((s) => s.tmdbId === ref.tmdbId);
-    assert.ok(skipped?.status === "skipped" && skipped.skipUntil instanceof Date);
+    for (const [status, ref] of Object.entries(refs)) {
+      for (const list of [all, some]) assert.equal(list.find((s) => s.tmdbId === ref.tmdbId)?.status, status);
+    }
+    // What the deck does with them: every one of these is hidden, the skip until its return time.
+    const visible = createVisibilityCheck(all, new Date(t));
+    for (const ref of Object.values(refs)) assert.equal(visible(ref), false, `${ref.tmdbId} is off the deck`);
+  });
+
+  await check("hasAnyTitleRow: false until the user has a row, true on any list or skipped, false again once removed (issue 171)", async () => {
+    const C = `itest-c-${runId}`;
+    await db.insert(users).values({ id: C, name: "Integration C", email: `${C}@example.invalid` });
+    try {
+      assert.deepEqual(await lib.hasAnyTitleRow(C), { ok: true, value: false });
+      for (const act of ["watchlist", "pass", "skip", "seen"] as const) {
+        const ref = fresh();
+        if (act === "watchlist") unwrap(await lib.watchlistTitle(C, ref, { now: tick() }));
+        if (act === "pass") unwrap(await lib.passTitle(C, ref, { now: tick() }));
+        if (act === "skip") unwrap(await lib.skipTitle(C, ref, { now: tick() }));
+        if (act === "seen") unwrap(await lib.markSeen(C, ref, { rating: 5 }, { now: tick() }));
+        assert.deepEqual(await lib.hasAnyTitleRow(C), { ok: true, value: true }, act);
+        if (act === "seen") unwrap(await lib.removeRatingReview(C, ref, { rating: 5 }));
+        else unwrap(await lib.removeTitle(C, ref));
+        assert.deepEqual(await lib.hasAnyTitleRow(C), { ok: true, value: false }, `${act}, removed`);
+      }
+      // Another user's rows never count, and an unknown or bad user id is not a throw.
+      assert.equal(unwrap(await lib.hasAnyTitleRow(A)), true);
+      assert.deepEqual(await lib.hasAnyTitleRow(C), { ok: true, value: false });
+      assert.deepEqual(await lib.hasAnyTitleRow(GHOST), { ok: true, value: false });
+      assert.deepEqual(await lib.hasAnyTitleRow(""), { ok: false, error: { code: "invalid_user" } });
+    } finally {
+      await db.delete(users).where(inArray(users.id, [C]));
+    }
   });
 
   await check("getRatedCount counts seen rows only", async () => {

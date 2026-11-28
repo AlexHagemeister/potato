@@ -29,7 +29,10 @@ export type CoreError =
    * the title is now. `expected` lists the statuses that would have worked
    * (empty when the action needed the title on no list: a Discover card's
    * Pass, Skip, or Watchlist, issue 83, where a Skip whose return time has
-   * passed also counts as on no list).
+   * passed also counts as on no list). A refusal reads the row again and
+   * words this from the row as it is then (issue 172). If the title left the
+   * expected state and came back before that read, `status` can be one of
+   * `expected`: true of the row now, and trying again would work.
    */
   | { code: "wrong_state"; status: TitleStatus; expected: TitleStatus[] }
   /**
@@ -45,8 +48,10 @@ export type CoreError =
   /**
    * A state passed to restoreTitleState is malformed or names another title,
    * or carries a date no action could have returned: a string with no
-   * explicit offset, or a date before UNDO_DATE_FLOOR (2026-01-01) or too far
-   * past the server's clock (library/validate.ts).
+   * explicit offset, a string naming a day, time, or offset that does not
+   * exist (2026-02-30, hour 24, +24:00: issue 172), or a date before
+   * UNDO_DATE_FLOOR (2026-01-01) or too far past the server's clock
+   * (library/validate.ts). `message` names the field and the rule it broke.
    */
   | { code: "invalid_snapshot"; message: string }
   /** A list status, sort, cursor, limit, or filter is invalid. */

@@ -59,8 +59,35 @@ export function validateTitleRef(ref: unknown): Result<TitleId> {
  * the host's local time zone, so it names no one moment (issue 27). The deck
  * engine holds the same pattern for skip_until (ISO_WITH_OFFSET in
  * ../deck/build-deck.ts): change both together.
+ *
+ * The groups are the calendar and clock fields, so isRealDateTime can check
+ * them: JavaScript reads "2026-02-30T00:00:00Z" as March 2 rather than
+ * refusing it (issue 172). The deck engine does not check them, so undo is
+ * stricter than the deck there, and only there.
  */
-const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const ISO_WITH_OFFSET = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+/** True when an ISO_WITH_OFFSET match names a real day, a real time of day, and a real offset. */
+function isRealDateTime(m: RegExpExecArray): boolean {
+  const [year, month, day, hour, minute, second = 0, offsetHour = 0, offsetMinute = 0] = m
+    .slice(1)
+    .map((part) => (part === undefined ? undefined : Number(part)));
+  // Day 0 of the next month is this month's last. setUTCFullYear, not Date.UTC, which reads years 0 to 99 as 1900s.
+  const lastDay = new Date(0);
+  lastDay.setUTCFullYear(year!, month!, 0);
+  const daysInMonth = lastDay.getUTCDate();
+  return (
+    month! >= 1 &&
+    month! <= 12 &&
+    day! >= 1 &&
+    day! <= daysInMonth &&
+    hour! <= 23 &&
+    minute! <= 59 &&
+    second <= 59 &&
+    offsetHour <= 23 &&
+    offsetMinute <= 59
+  );
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -86,18 +113,29 @@ export const UNDO_CLOCK_ALLOWANCE_MS = DAY_MS;
 export const UNDO_SKIP_ALLOWANCE_MS = 366 * DAY_MS;
 
 /**
- * A date from an undo state: a Date, or a string with an explicit offset. Null
- * when it is neither, names no real moment, or falls outside `floor` to
- * `ceiling`, so no date an action could not have returned reaches the row.
+ * A date from an undo state: a Date, or a string with an explicit offset that
+ * names a real calendar date and time. Anything else, or a date outside
+ * `floor` to `ceiling`, is refused with the rule it broke (issue 172), so no
+ * date an action could not have returned reaches the row, and a caller such
+ * as the AI connection can tell which rule to fix.
  */
-function toDate(value: unknown, floor: Date, ceiling: Date): Date | null {
+function toDate(value: unknown, floor: Date, ceiling: Date): { ok: true; date: Date } | { ok: false; rule: string } {
   let date: Date;
-  if (value instanceof Date) date = new Date(value.getTime());
-  else if (typeof value === "string" && ISO_WITH_OFFSET.test(value)) date = new Date(value);
-  else return null;
+  if (value instanceof Date) {
+    date = new Date(value.getTime());
+  } else if (typeof value === "string") {
+    const m = ISO_WITH_OFFSET.exec(value);
+    if (!m) return { ok: false, rule: 'must be an ISO 8601 date-time with an explicit offset ("Z" or "+hh:mm"), as toISOString writes it' };
+    if (!isRealDateTime(m)) return { ok: false, rule: "names a day, time, or offset that does not exist" };
+    date = new Date(value);
+  } else {
+    return { ok: false, rule: "must be a Date or an ISO 8601 string" };
+  }
   const time = date.getTime();
-  if (Number.isNaN(time) || time < floor.getTime() || time > ceiling.getTime()) return null;
-  return date;
+  if (Number.isNaN(time)) return { ok: false, rule: "names a day, time, or offset that does not exist" };
+  if (time < floor.getTime()) return { ok: false, rule: `is before ${floor.toISOString()}, earlier than any action could have dated it` };
+  if (time > ceiling.getTime()) return { ok: false, rule: "is further past the server's clock than any action could have dated it" };
+  return { ok: true, date };
 }
 
 /**
@@ -109,7 +147,9 @@ function toDate(value: unknown, floor: Date, ceiling: Date): Date | null {
  *
  * Every date must lie between UNDO_DATE_FLOOR and a little past `now`, the
  * server's clock (issue 22): restoreTitleState writes these dates into the
- * row, and an action only ever returns dates its own clock stamped.
+ * row, and an action only ever returns dates its own clock stamped. A date
+ * string must also name a real day and time (issue 172). The message of each
+ * refusal names the field and the rule it broke.
  */
 export function parseTitleRecord(input: unknown, ref: TitleId, now: Date): Result<TitleRecord> {
   const bad = (message: string) => fail<TitleRecord>({ code: "invalid_snapshot", message });
@@ -139,16 +179,21 @@ export function parseTitleRecord(input: unknown, ref: TitleId, now: Date): Resul
 
   let skipUntil: Date | null = null;
   if (status === "skipped") {
-    skipUntil = toDate(r.skipUntil, UNDO_DATE_FLOOR, new Date(now.getTime() + UNDO_SKIP_ALLOWANCE_MS));
-    if (!skipUntil) return bad("a skipped state needs a valid skipUntil");
+    if (r.skipUntil === null || r.skipUntil === undefined) return bad("a skipped state needs a skipUntil");
+    const parsed = toDate(r.skipUntil, UNDO_DATE_FLOOR, new Date(now.getTime() + UNDO_SKIP_ALLOWANCE_MS));
+    if (!parsed.ok) return bad(`skipUntil ${parsed.rule}`);
+    skipUntil = parsed.date;
   } else if (r.skipUntil !== null && r.skipUntil !== undefined) {
     return bad("only a skipped state carries skipUntil");
   }
 
   const stampCeiling = new Date(now.getTime() + UNDO_CLOCK_ALLOWANCE_MS);
-  const createdAt = toDate(r.createdAt, UNDO_DATE_FLOOR, stampCeiling);
-  const updatedAt = toDate(r.updatedAt, UNDO_DATE_FLOOR, stampCeiling);
-  if (!createdAt || !updatedAt) return bad("state needs valid createdAt and updatedAt");
+  const created = toDate(r.createdAt, UNDO_DATE_FLOOR, stampCeiling);
+  if (!created.ok) return bad(`createdAt ${created.rule}`);
+  const updated = toDate(r.updatedAt, UNDO_DATE_FLOOR, stampCeiling);
+  if (!updated.ok) return bad(`updatedAt ${updated.rule}`);
+  const createdAt = created.date;
+  const updatedAt = updated.date;
 
   return ok({
     mediaType: ref.mediaType,
