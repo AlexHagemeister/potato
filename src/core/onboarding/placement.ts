@@ -1,8 +1,16 @@
 // Where an onboarding hint's label goes (issue 139), from measurements alone: no browser code, so it has tests.
-// The label must never cover the card's title or its IMDb rating (VISION invariant 5), the deck's controls, its
-// Undo toast or error notice, or the four buttons. It prefers the spot just above the buttons, where it can point at
-// one. Otherwise it takes the highest clear spot over the poster, and if there is none it hides until the next
-// scroll or resize, leaving the ring on the button.
+//
+// The rule, from Alex: any hint that explains a UI element sits next to that element and points at it with an
+// arrow ("should be near the actual element, and point to it with an arrow"). So the label sits directly above the
+// four buttons, centred on the button it is about, with an arrow whose tip lines up with that button's centre. At
+// the two edge buttons the label is pushed back inside the row's edges, and the arrow moves along it so its tip
+// still lines up with the button.
+//
+// While a hint shows, the label may cover card content above the buttons, the IMDb row included (the card still
+// shows the rating, and the hint goes with a sort, Got it, or Hide tips). It never covers the buttons or the tab
+// bar below them, so every tap still sorts. It also never covers the deck's top row, where the Undo toast shows,
+// or the error notice. If it would, the label hides until the next scroll or resize, and the ring on the button
+// stays.
 
 /** A rectangle on screen, in CSS pixels from the viewport's top left. */
 export interface Box {
@@ -12,73 +20,87 @@ export interface Box {
   right: number;
 }
 
-export type LabelSpot =
-  /** Just above the buttons, with a pointer to the button. */
-  | { kind: "above_row" }
-  /** Over the poster, its top this far from the viewport's top. */
-  | { kind: "at"; top: number }
+export type HintPlacement =
+  | {
+      kind: "shown";
+      /** The label's left and top edges, from the viewport's top left. */
+      left: number;
+      top: number;
+      /** How far along the label's bottom edge the arrow's tip sits, from the label's left edge. */
+      arrowX: number;
+    }
   /** No clear spot: only the ring shows. */
   | { kind: "hidden" };
 
-export interface SpotInput {
-  /** The top of the four-button row. */
-  rowTop: number;
+export interface HintInput {
+  /** The four buttons, in row order. */
+  buttons: readonly Box[];
+  /** Which button the hint is about. */
+  index: number;
+  /** The label's measured width and height. */
+  width: number;
+  height: number;
   /** The highest the label's top may go (below the top safe area). */
   minTop: number;
-  /** The label's height. */
-  height: number;
-  /** The label's left and right edges. */
-  left: number;
-  right: number;
-  /** What the label must stay clear of. */
+  /** What the label must stay clear of, besides the buttons: the deck's top row and its error notice. */
   keepClear: readonly Box[];
-  /** Where the label is now, so it stays put while that spot is still clear. */
-  current: LabelSpot | null;
 }
 
+/** The arrow's height, from the label's bottom edge to its tip. */
+export const ARROW_HEIGHT = 10;
+/** The arrow's width at its base. */
+export const ARROW_WIDTH = 20;
+/** The space between the arrow's tip and the top of the buttons, so the tip stops just above the button's ring. */
+export const ARROW_GAP = 5;
+/** The label's corner radius: the arrow's base stays on the label's flat bottom edge, inside the corners. */
+export const LABEL_RADIUS = 16;
 /** The clear space kept between the label and anything it must not cover. */
 export const SPOT_GAP = 6;
-/** The above-row label's pointer reaches this far into the row's top padding. */
-export const POINTER_OVERLAP = 2;
-const STEP = 4;
 
-/** The label's top in the above-row spot. */
-export function aboveRowTop(input: Pick<SpotInput, "rowTop" | "height">): number {
-  return input.rowTop - input.height + POINTER_OVERLAP;
+/** The closest the arrow's tip may sit to either end of the label, so its base clears the rounded corners. */
+export const ARROW_INSET = LABEL_RADIUS + ARROW_WIDTH / 2;
+
+function overlaps(a: Box, b: Box, gap: number): boolean {
+  return a.right > b.left && a.left < b.right && a.bottom > b.top - gap && a.top < b.bottom + gap;
 }
 
-function clearAt(top: number, input: SpotInput): boolean {
-  const bottom = top + input.height;
-  return input.keepClear.every(
-    (r) =>
-      r.right <= input.left ||
-      r.left >= input.right ||
-      r.bottom <= top - SPOT_GAP ||
-      r.top >= bottom + SPOT_GAP,
-  );
+/** The label's box, and its arrow's, for a shown placement. For the walk's checks and the tests. */
+export function hintBoxes(p: Extract<HintPlacement, { kind: "shown" }>, input: Pick<HintInput, "width" | "height">) {
+  const label: Box = { top: p.top, bottom: p.top + input.height, left: p.left, right: p.left + input.width };
+  const tipX = p.left + p.arrowX;
+  const arrow: Box = {
+    top: label.bottom,
+    bottom: label.bottom + ARROW_HEIGHT,
+    left: tipX - ARROW_WIDTH / 2,
+    right: tipX + ARROW_WIDTH / 2,
+  };
+  return { label, arrow, tip: { x: tipX, y: arrow.bottom } };
 }
 
-/** The highest top an over-the-poster label may have and still sit clear above the buttons. */
-function lowestAtTop(input: SpotInput): number {
-  return input.rowTop - SPOT_GAP - input.height;
-}
+export function placeHint(input: HintInput): HintPlacement {
+  const { buttons, index, width, height } = input;
+  const target = buttons[index];
+  if (!target || buttons.length === 0) return { kind: "hidden" };
 
-export function chooseLabelSpot(input: SpotInput): LabelSpot {
-  const above = aboveRowTop(input);
-  if (above >= input.minTop && clearAt(above, input)) return { kind: "above_row" };
-  const lowest = lowestAtTop(input);
-  const current = input.current;
-  if (current?.kind === "at" && current.top >= input.minTop && current.top <= lowest && clearAt(current.top, input)) {
-    return current;
-  }
-  for (let top = input.minTop; top <= lowest; top += STEP) {
-    if (clearAt(top, input)) return { kind: "at", top: Math.round(top) };
-  }
-  return { kind: "hidden" };
-}
+  // The row's edges: the first button's left and the last button's right.
+  const rowLeft = Math.min(...buttons.map((b) => b.left));
+  const rowRight = Math.max(...buttons.map((b) => b.right));
+  const rowTop = Math.min(...buttons.map((b) => b.top));
+  const centre = (target.left + target.right) / 2;
 
-/** True when the label at `spot` covers none of `keepClear`. For tests and the walk's checks. */
-export function spotIsClear(spot: LabelSpot, input: SpotInput): boolean {
-  if (spot.kind === "hidden") return true;
-  return clearAt(spot.kind === "above_row" ? aboveRowTop(input) : spot.top, input);
+  // Centred on the button, then pushed back inside the row's edges. A label wider than the row starts at its left.
+  const left = Math.round(Math.max(rowLeft, Math.min(centre - width / 2, rowRight - width)));
+  const top = Math.round(rowTop - ARROW_GAP - ARROW_HEIGHT - height);
+  const arrowX = centre - left;
+  const placement = { kind: "shown" as const, left, top, arrowX };
+
+  // The arrow's base must sit on the flat bottom edge, or it would not look attached. With four buttons in a row
+  // this always holds, since the edge buttons' centres sit half a button in from the row's edges.
+  if (arrowX < ARROW_INSET || arrowX > width - ARROW_INSET) return { kind: "hidden" };
+  if (top < input.minTop) return { kind: "hidden" };
+
+  const { label, arrow } = hintBoxes(placement, input);
+  if (buttons.some((b) => overlaps(label, b, 0) || overlaps(arrow, b, 0))) return { kind: "hidden" };
+  if (input.keepClear.some((r) => overlaps(label, r, SPOT_GAP))) return { kind: "hidden" };
+  return placement;
 }

@@ -1,88 +1,176 @@
 import { describe, expect, test } from "bun:test";
-import { aboveRowTop, chooseLabelSpot, SPOT_GAP, spotIsClear, type Box, type SpotInput } from "./placement";
+import {
+  ARROW_GAP,
+  ARROW_HEIGHT,
+  ARROW_INSET,
+  hintBoxes,
+  placeHint,
+  SPOT_GAP,
+  type Box,
+  type HintInput,
+  type HintPlacement,
+} from "./placement";
 
-const box = (top: number, bottom: number, left = 16, right = 374): Box => ({ top, bottom, left, right });
+/**
+ * The deck's real geometry on a phone `width` by `height` wide: the four buttons (56 tall) centred in the 72px
+ * actions row, which sits on the 56px tab bar; the row has 16px side padding and 8px gaps. The label is as wide as
+ * the hint layer makes it: the row's inner width, at most 280.
+ */
+function phone(width: number, height: number, index: number, extra: Partial<HintInput> = {}): HintInput {
+  const rowTop = height - 56 - 72;
+  const col = (width - 32 - 24) / 4;
+  const buttons: Box[] = [0, 1, 2, 3].map((i) => {
+    const left = 16 + i * (col + 8);
+    return { top: rowTop + 8, bottom: rowTop + 64, left, right: left + col };
+  });
+  return { buttons, index, width: Math.min(width - 32, 280), height: 92, minTop: 8, keepClear: [], ...extra };
+}
 
-/** A 390 by 844 screen: the button row starts at 700, and the label is 90 tall. */
-const base: SpotInput = { rowTop: 700, minTop: 8, height: 90, left: 16, right: 374, keepClear: [], current: null };
+function shown(p: HintPlacement) {
+  if (p.kind !== "shown") throw new Error("expected the label to show");
+  return p;
+}
 
-describe("chooseLabelSpot", () => {
-  test("above the buttons when nothing is there", () => {
-    const input = { ...base, keepClear: [box(60, 104), box(400, 440)] };
-    expect(chooseLabelSpot(input)).toEqual({ kind: "above_row" });
+const centreOf = (b: Box) => (b.left + b.right) / 2;
+const intersects = (a: Box, b: Box) => a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom;
+
+const SIZES = [
+  [320, 568],
+  [390, 844],
+  [430, 932],
+] as const;
+
+describe("placeHint", () => {
+  for (const [w, h] of SIZES) {
+    for (const index of [0, 1, 2, 3]) {
+      test(`${w} by ${h}, button ${index + 1}: the arrow's tip is over the button's centre, the label inside the row`, () => {
+        const input = phone(w, h, index);
+        const p = shown(placeHint(input));
+        const { label, tip } = hintBoxes(p, input);
+        expect(tip.x).toBeCloseTo(centreOf(input.buttons[index]!), 6);
+        // Inside the row's edges, so inside the screen with the usual 16px margin.
+        expect(label.left).toBeGreaterThanOrEqual(16);
+        expect(label.right).toBeLessThanOrEqual(w - 16);
+        // The arrow's base stays on the label's flat bottom edge, clear of the rounded corners.
+        expect(p.arrowX).toBeGreaterThanOrEqual(ARROW_INSET);
+        expect(p.arrowX).toBeLessThanOrEqual(input.width - ARROW_INSET);
+      });
+
+      test(`${w} by ${h}, button ${index + 1}: the label and its arrow sit just above the buttons and cover none`, () => {
+        const input = phone(w, h, index);
+        const p = shown(placeHint(input));
+        const { label, arrow, tip } = hintBoxes(p, input);
+        const buttonTop = input.buttons[0]!.top;
+        expect(tip.y).toBe(buttonTop - ARROW_GAP);
+        expect(label.bottom).toBe(buttonTop - ARROW_GAP - ARROW_HEIGHT);
+        for (const b of input.buttons) {
+          expect(intersects(label, b)).toBe(false);
+          expect(intersects(arrow, b)).toBe(false);
+        }
+        // So nothing reaches the tab bar below the buttons either.
+        expect(arrow.bottom).toBeLessThan(buttonTop);
+      });
+    }
+  }
+
+  test("a middle button centres the label on it when the row has room", () => {
+    // At 430 wide a 280 label fits centred on the second button; at 390 it meets the row's edge first.
+    const input = phone(430, 932, 1);
+    const p = shown(placeHint(input));
+    expect(p.left).toBe(Math.round(centreOf(input.buttons[1]!) - input.width / 2));
   });
 
-  test("the IMDb row just above the buttons sends the label up, clear of everything", () => {
-    // Controls at the top, the title, then the IMDb row right above the buttons.
-    const keepClear = [box(12, 56), box(560, 600), box(640, 664)];
-    const input = { ...base, keepClear };
-    const spot = chooseLabelSpot(input);
-    expect(spot.kind).toBe("at");
-    expect(spotIsClear(spot, input)).toBe(true);
-    // The highest clear spot: just under the controls row.
-    expect(spot.kind === "at" && spot.top).toBe(64);
+  test("the edge buttons push the label back inside the row, and the arrow moves along it", () => {
+    const first = phone(390, 844, 0);
+    const last = phone(390, 844, 3);
+    const a = shown(placeHint(first));
+    const b = shown(placeHint(last));
+    expect(a.left).toBe(16);
+    expect(b.left + last.width).toBe(390 - 16);
+    expect(a.arrowX).toBeLessThan(first.width / 2);
+    expect(b.arrowX).toBeGreaterThan(last.width / 2);
   });
 
-  test("the error notice under the controls is kept clear too", () => {
-    const keepClear = [box(12, 56), box(68, 112), box(640, 664)];
-    const input = { ...base, keepClear };
-    const spot = chooseLabelSpot(input);
-    expect(spot.kind === "at" && spot.top).toBeGreaterThanOrEqual(112 + SPOT_GAP);
-    expect(spotIsClear(spot, input)).toBe(true);
+  test("at 320 wide the label nearly spans the row, and each arrow still points at its own button", () => {
+    const tips = [0, 1, 2, 3].map((i) => {
+      const input = phone(320, 568, i);
+      const p = shown(placeHint(input));
+      // 280 wide in a 288 row: it can shift by 8 at most.
+      expect(p.left).toBeGreaterThanOrEqual(16);
+      expect(p.left).toBeLessThanOrEqual(24);
+      return hintBoxes(p, input).tip.x;
+    });
+    expect(tips).toEqual([0, 1, 2, 3].map((i) => centreOf(phone(320, 568, i).buttons[i]!)));
   });
 
-  test("a title scrolled to where the label would sit pushes it past the title", () => {
-    // 320 by 568, scrolled: the title is at the top of the screen, the IMDb row just above the buttons.
-    const small: SpotInput = { ...base, rowTop: 430, height: 110, right: 304, keepClear: [box(70, 140, 16, 304), box(380, 404, 16, 304)] };
-    const spot = chooseLabelSpot(small);
-    expect(spot.kind).toBe("at");
-    expect(spotIsClear(spot, small)).toBe(true);
-    expect(spot.kind === "at" && spot.top).toBeGreaterThanOrEqual(140 + SPOT_GAP);
+  test("a label wider than the row starts at the row's left edge", () => {
+    const input = phone(320, 568, 3, { width: 400 });
+    const p = shown(placeHint(input));
+    expect(p.left).toBe(16);
+    expect(hintBoxes(p, input).tip.x).toBeCloseTo(centreOf(input.buttons[3]!), 6);
   });
 
-  test("no clear spot: hidden, never over the title", () => {
-    const tight: SpotInput = { ...base, rowTop: 300, height: 110, keepClear: [box(40, 120), box(170, 200)] };
-    expect(chooseLabelSpot(tight)).toEqual({ kind: "hidden" });
+  test("it may cover the card above the buttons, the IMDb row included", () => {
+    // A title and an IMDb row just above the buttons are not on its keep-clear list.
+    const input = phone(390, 844, 0);
+    expect(placeHint(input).kind).toBe("shown");
   });
 
-  test("an over-the-poster label never reaches the buttons", () => {
-    const keepClear = [box(0, 520), box(640, 664)];
-    const input = { ...base, keepClear };
-    const spot = chooseLabelSpot(input);
-    expect(spot.kind).toBe("at");
-    if (spot.kind === "at") expect(spot.top + input.height).toBeLessThanOrEqual(input.rowTop - SPOT_GAP);
+  test("it hides rather than cover the deck's top row, where the Undo toast shows", () => {
+    // Landscape on a small phone: 568 by 320. The top row sits where the label would go.
+    const input = phone(568, 320, 1, { keepClear: [{ top: 12, bottom: 100, left: 16, right: 552 }] });
+    expect(placeHint(input)).toEqual({ kind: "hidden" });
   });
 
-  test("stays put while its spot is still clear", () => {
-    const keepClear = [box(12, 56), box(640, 664)];
-    const input = { ...base, keepClear, current: { kind: "at" as const, top: 300 } };
-    expect(chooseLabelSpot(input)).toEqual({ kind: "at", top: 300 });
-  });
-
-  test("moves when its spot stops being clear (a scroll brought the title under it)", () => {
-    const keepClear = [box(12, 56), box(290, 330), box(640, 664)];
-    const input = { ...base, keepClear, current: { kind: "at" as const, top: 300 } };
-    const spot = chooseLabelSpot(input);
-    expect(spot).not.toEqual({ kind: "at", top: 300 });
-    expect(spotIsClear(spot, input)).toBe(true);
+  test("it hides rather than cover an error notice, and keeps a gap from it", () => {
+    const input = phone(390, 844, 2);
+    const p = shown(placeHint(input));
+    const { label } = hintBoxes(p, input);
+    const touching: Box = { top: label.top - 40, bottom: label.top - SPOT_GAP + 1, left: 100, right: 300 };
+    expect(placeHint({ ...input, keepClear: [touching] })).toEqual({ kind: "hidden" });
+    const clear: Box = { ...touching, bottom: label.top - SPOT_GAP };
+    expect(placeHint({ ...input, keepClear: [clear] }).kind).toBe("shown");
   });
 
   test("something beside the label, not under it, doesn't count", () => {
-    const input = { ...base, keepClear: [box(640, 664, 380, 390)] };
-    expect(chooseLabelSpot(input)).toEqual({ kind: "above_row" });
+    const input = phone(390, 844, 0);
+    const p = shown(placeHint(input));
+    const { label } = hintBoxes(p, input);
+    const beside: Box = { top: label.top, bottom: label.bottom, left: label.right + 1, right: 390 };
+    expect(placeHint({ ...input, keepClear: [beside] }).kind).toBe("shown");
   });
 
-  test("the above-row label's top sits its height above the row, its pointer in the row's padding", () => {
-    expect(aboveRowTop(base)).toBe(612);
+  test("it hides when there is no room below the top safe area", () => {
+    const input = phone(390, 844, 0, { minTop: 800 });
+    expect(placeHint(input)).toEqual({ kind: "hidden" });
   });
 
-  test("every spot it picks is clear, across scroll positions", () => {
-    // A title (70 tall) and an IMDb row (24 tall) 300px apart, scrolled through the screen in 10px steps.
-    for (let scroll = 0; scroll <= 800; scroll += 10) {
-      const titleTop = 600 - scroll;
-      const keepClear = [box(12, 56), box(titleTop, titleTop + 70), box(titleTop + 300, titleTop + 324)];
-      const input = { ...base, rowTop: 460, height: 100, keepClear };
-      expect(spotIsClear(chooseLabelSpot(input), input)).toBe(true);
+  test("no buttons, or no such button: hidden", () => {
+    expect(placeHint({ ...phone(390, 844, 0), buttons: [] })).toEqual({ kind: "hidden" });
+    expect(placeHint(phone(390, 844, 4))).toEqual({ kind: "hidden" });
+  });
+
+  test("a pressed button (scaled down a touch) doesn't move the arrow off its centre", () => {
+    const input = phone(390, 844, 2);
+    const pressed = input.buttons.map((b, i) => (i === 2 ? { top: b.top + 1.4, bottom: b.bottom - 1.4, left: b.left + 2, right: b.right - 2 } : b));
+    const p = shown(placeHint({ ...input, buttons: pressed }));
+    expect(hintBoxes(p, input).tip.x).toBeCloseTo(centreOf(input.buttons[2]!), 6);
+    expect(p.top).toBe(shown(placeHint(input)).top);
+  });
+
+  test("never covers a button, across label heights and phone sizes", () => {
+    for (let w = 320; w <= 440; w += 10) {
+      for (let height = 40; height <= 200; height += 8) {
+        for (const index of [0, 1, 2, 3]) {
+          const input = phone(w, 844, index, { height });
+          const p = placeHint(input);
+          if (p.kind === "hidden") continue;
+          const { label, arrow } = hintBoxes(p, input);
+          for (const b of input.buttons) {
+            expect(intersects(label, b) || intersects(arrow, b)).toBe(false);
+          }
+        }
+      }
     }
   });
 });

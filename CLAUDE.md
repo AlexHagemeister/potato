@@ -94,3 +94,4 @@ Lasting quirks discovered during the build go here, one line each, with the date
 - 2026-11-07: `bun run dev:user reset <slug>` deletes that user's title rows and settings so a walk starts clean, and keeps it signed in. It refuses any database but potato_dev, and the shared user needs `--shared` in place of a slug.
 - 2026-11-07: `bun run dev:user seed <slug>` writes two real titles to each list (Watchlist, Passed, Seen with ratings and a review, Skipped), creating the user if needed. It overwrites that user's rows for those eight titles and keeps its other rows. Run `reset` first for exactly those eight rows.
 - 2026-11-07: `bun run dev:user delete <slug>` deletes the user and everything it owns. Run it when your walk is done.
+- 2026-11-28: Any hint that explains a UI element sits next to that element and points at it with an arrow. Why: Alex, after trying onboarding on his phone, said such hints "should be near the actual element, and point to it with an arrow".

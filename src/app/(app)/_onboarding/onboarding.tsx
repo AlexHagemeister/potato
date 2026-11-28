@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from "react";
-import { chooseLabelSpot, POINTER_OVERLAP, type Box, type LabelSpot } from "@/core/onboarding/placement";
+import { ARROW_HEIGHT, ARROW_INSET, ARROW_WIDTH, placeHint, type Box, type HintPlacement } from "@/core/onboarding/placement";
 import {
   currentHint,
   HINTS,
@@ -200,16 +200,16 @@ const column = (i: number) => ({
 const ABOVE_TAB_BAR = "calc(var(--tab-bar-height) + env(safe-area-inset-bottom) + 1px)";
 
 /**
- * The hint for one button: a ring around the button and a label above the row pointing at it. Never modal, and
- * never in the way of a tap: the ring takes no taps, and the label sits clear of the buttons. When the label would
- * cover the card's title, its IMDb rating (VISION invariant 5), or the deck's top row, filter line, or error
- * notice, it moves up over the poster to a clear spot instead, and hides when there is none.
+ * The hint for one button: a ring around the button, and a label just above it with an arrow pointing at it
+ * (core's placeHint). Never modal, and never in the way of a tap: the ring and the arrow take no taps, and the
+ * label sits above the buttons. It may cover the card above them while it shows. If it would cover the deck's top
+ * row (where the Undo toast shows) or the error notice, it hides and only the ring shows.
  */
 function HintLayer({ hint, index, cardKey }: { hint: Hint; index: number; cardKey: string }) {
   const bubble = useRef<HTMLDivElement>(null);
   const safeTop = useRef<HTMLDivElement>(null);
-  const { spot, top } = useKeepClearPlacement(bubble, safeTop, `${cardKey}:${index}`);
-  const placement = spot.kind === "above_row" ? "above_row" : spot.kind === "at" ? "over_poster" : "hidden";
+  const { placement, animate } = useHintPlacement(bubble, safeTop, index, `${cardKey}:${index}`);
+  const shown = placement?.kind === "shown" ? placement : null;
 
   return (
     <>
@@ -225,22 +225,18 @@ function HintLayer({ hint, index, cardKey }: { hint: Hint; index: number; cardKe
         </div>
       </div>
 
-      <div
-        className={`pointer-events-none fixed inset-x-0 z-20 px-4 ${placement === "hidden" ? "invisible" : ""}`}
-        style={
-          placement === "above_row"
-            ? { bottom: `calc(${ABOVE_TAB_BAR} + var(--deck-actions-height) - ${POINTER_OVERLAP}px)` }
-            : { top: `${top}px` }
-        }
-      >
+      <div className="pointer-events-none fixed inset-0 z-20">
         <div
           ref={bubble}
           data-slot="onboarding-hint"
-          data-placement={placement}
+          data-placement={shown ? "shown" : "hidden"}
           onKeyDown={(e) => {
             if (e.key === "Escape") hideHints();
           }}
-          className={`${placement === "hidden" ? "" : "pointer-events-auto"} relative rounded-2xl bg-surface-raised px-4 pt-2.5 pb-3 shadow-[0_8px_30px_rgba(0,0,0,0.6)] ring-1 ring-accent/50`}
+          style={{ left: shown?.left ?? 0, top: shown?.top ?? 0 }}
+          className={`absolute w-[min(calc(100%_-_2rem),17.5rem)] rounded-2xl bg-surface-raised px-4 pt-2.5 pb-3 shadow-[0_8px_30px_rgba(0,0,0,0.6)] ring-1 ring-accent/50 ${
+            shown ? "pointer-events-auto" : "invisible"
+          } ${animate ? "transition-[left,top] duration-300 ease-out motion-reduce:transition-none" : ""}`}
         >
           <div className="flex items-center gap-2">
             <p className="min-w-0 flex-1 text-[0.9375rem] font-semibold text-accent">
@@ -252,7 +248,7 @@ function HintLayer({ hint, index, cardKey }: { hint: Hint; index: number; cardKe
             <button
               type="button"
               onClick={nextHint}
-              className="-my-1 h-9 rounded-full bg-accent/15 px-3.5 text-sm font-semibold text-accent"
+              className="-my-1 h-9 shrink-0 rounded-full bg-accent/15 px-3.5 text-sm font-semibold text-accent"
             >
               Got it
             </button>
@@ -260,7 +256,7 @@ function HintLayer({ hint, index, cardKey }: { hint: Hint; index: number; cardKe
               type="button"
               onClick={hideHints}
               aria-label="Hide tips"
-              className="-my-1 -mr-2 flex h-9 w-9 items-center justify-center rounded-full text-muted"
+              className="-my-1 -mr-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted"
             >
               <svg aria-hidden width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                 <path d="M6 6l12 12M18 6L6 18" />
@@ -277,77 +273,83 @@ function HintLayer({ hint, index, cardKey }: { hint: Hint; index: number; cardKe
             </span>
           </p>
 
-          {placement === "above_row" && (
-            // The pointer, under the button's column.
-            <div aria-hidden className="pointer-events-none absolute inset-x-0 top-full h-2">
-              <div
-                className="absolute top-0 h-2 transition-[left] duration-300 ease-out motion-reduce:transition-none"
-                style={{
-                  // The bubble spans the row's inner width, so its columns have no outer 1rem.
-                  left: `calc((100% - 1.5rem) / 4 * ${index} + 0.5rem * ${index})`,
-                  width: "calc((100% - 1.5rem) / 4)",
-                }}
-              >
-                <svg width="18" height="8" viewBox="0 0 18 8" className="absolute left-1/2 -translate-x-1/2 text-surface-raised" aria-hidden>
-                  <path d="M0 0h18L9 8z" fill="currentColor" />
-                </svg>
-              </div>
-            </div>
-          )}
+          {/* The arrow, its tip over the centre of the button the hint is about. Its base covers the label's
+              outline where they meet, and its two sides carry the outline on down to the tip. */}
+          <svg
+            aria-hidden
+            data-slot="onboarding-hint-arrow"
+            width={ARROW_WIDTH}
+            height={ARROW_HEIGHT}
+            viewBox={`0 0 ${ARROW_WIDTH} ${ARROW_HEIGHT}`}
+            overflow="visible"
+            className={`pointer-events-none absolute top-full text-accent/50 ${
+              animate ? "transition-[left] duration-300 ease-out motion-reduce:transition-none" : ""
+            }`}
+            style={{ left: (shown?.arrowX ?? ARROW_INSET) - ARROW_WIDTH / 2 }}
+          >
+            <path d={`M0 0H${ARROW_WIDTH}L${ARROW_WIDTH / 2} ${ARROW_HEIGHT}Z`} fill="var(--surface-raised)" />
+            <path
+              d={`M0.5 0.5L${ARROW_WIDTH / 2} ${ARROW_HEIGHT - 0.5}L${ARROW_WIDTH - 0.5} 0.5`}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1"
+              strokeLinejoin="round"
+            />
+          </svg>
         </div>
       </div>
     </>
   );
 }
 
-/** What the hint's label must never cover, besides the buttons (core's chooseLabelSpot keeps it above those). */
-const KEEP_CLEAR = [
-  // The card's title and its IMDb rating (VISION invariant 5).
-  "main article[data-title-key] header h2",
-  "main article[data-title-key] [data-imdb]",
-  // The deck's top row (the Undo toast shows there), its filter line, and its error notice.
-  '[data-slot="deck-controls"]',
-  '[data-slot="deck-filter-summary"]',
-  '[data-toast="notice"]',
-].join(", ");
+/**
+ * What the hint's label must never cover, besides the buttons (core's placeHint keeps it above those): the deck's
+ * top row, where the Undo toast shows, and its error notice.
+ */
+const KEEP_CLEAR = ['[data-slot="deck-controls"]', '[data-toast="notice"]'].join(", ");
 
 function toBox(r: DOMRect): Box {
   return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
 }
 
 /**
- * Where the hint's label goes (core's chooseLabelSpot): just above the button row when that is clear, otherwise
- * the highest clear spot over the poster, otherwise nowhere until the next scroll. Measured against the screen
- * again on every scroll, resize, new card, and change on the deck (an error notice arriving, say).
+ * Where the hint's label goes (core's placeHint): just above the buttons, centred on the one it is about, inside
+ * the row's edges, with the arrow at that button's centre. Measured again on every scroll, resize or rotation, new
+ * card, change on the deck (an error notice arriving, say), and change in the label's own size.
  */
-function useKeepClearPlacement(
+function useHintPlacement(
   bubble: React.RefObject<HTMLDivElement | null>,
   safeTop: React.RefObject<HTMLDivElement | null>,
+  index: number,
   measureKey: string,
-): { spot: LabelSpot; top: number } {
-  // `top` is the last over-the-poster spot's, so a hidden label stays where it was (and measures the same).
-  const [placed, setPlaced] = useState<{ spot: LabelSpot; top: number }>({ spot: { kind: "above_row" }, top: 0 });
-  const current = useRef<LabelSpot>(placed.spot);
+): { placement: HintPlacement | null; animate: boolean } {
+  // `animate` only once the label has been shown, so it glides from button to button but never in from a corner.
+  const [placed, setPlaced] = useState<{ placement: HintPlacement | null; animate: boolean }>({ placement: null, animate: false });
+  const current = useRef<HintPlacement | null>(null);
   useLayoutEffect(() => {
     const measure = () => {
-      const row = document.querySelector('[data-slot="deck-actions"]');
       const box = bubble.current;
-      if (!row || !box) return;
-      const width = box.getBoundingClientRect();
-      const next = chooseLabelSpot({
-        rowTop: row.getBoundingClientRect().top,
-        minTop: (safeTop.current?.getBoundingClientRect().top ?? 0) + 8,
+      const buttons = Array.from(document.querySelectorAll('[data-slot="deck-actions"] [role="group"] > button'), (el) =>
+        toBox(el.getBoundingClientRect()),
+      );
+      if (!box || buttons.length === 0) return;
+      const next = placeHint({
+        buttons,
+        index,
+        width: box.offsetWidth,
         height: box.offsetHeight,
-        left: width.left,
-        right: width.right,
+        minTop: (safeTop.current?.getBoundingClientRect().top ?? 0) + 8,
         keepClear: Array.from(document.querySelectorAll(KEEP_CLEAR), (el) => toBox(el.getBoundingClientRect())),
-        current: current.current,
       });
+      const was = current.current;
       const same =
-        next.kind === current.current.kind && (next.kind !== "at" || current.current.kind !== "at" || next.top === current.current.top);
+        was !== null &&
+        next.kind === was.kind &&
+        (next.kind === "hidden" ||
+          (was.kind === "shown" && next.left === was.left && next.top === was.top && next.arrowX === was.arrowX));
       if (same) return;
       current.current = next;
-      setPlaced((was) => ({ spot: next, top: next.kind === "at" ? next.top : was.top }));
+      setPlaced({ placement: next, animate: was?.kind === "shown" });
     };
     measure();
     let frame = 0;
@@ -358,12 +360,12 @@ function useKeepClearPlacement(
     const main = document.querySelector("main");
     main?.addEventListener("scroll", later, { passive: true });
     window.addEventListener("resize", later);
-    // The card's poster and title settle after the first paint.
+    // The card settles after the first paint, and the label's height changes with its text.
     const resized = new ResizeObserver(later);
     const card = document.querySelector("main article[data-title-key]");
     if (card) resized.observe(card);
     if (bubble.current) resized.observe(bubble.current);
-    // A notice, a filter line, or the Undo toast coming or going moves what must stay clear.
+    // A notice or the Undo toast coming or going moves what must stay clear.
     const changed = new MutationObserver(later);
     if (main) changed.observe(main, { childList: true, subtree: true });
     return () => {
@@ -373,7 +375,7 @@ function useKeepClearPlacement(
       resized.disconnect();
       changed.disconnect();
     };
-  }, [bubble, safeTop, measureKey]);
+  }, [bubble, safeTop, index, measureKey]);
   return placed;
 }
 
