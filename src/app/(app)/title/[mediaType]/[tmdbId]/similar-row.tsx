@@ -2,23 +2,19 @@
 
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { SimilarTitle } from "@/core/similar/types";
 import { formatTitleKey } from "@/core/title-id";
 import type { TitleId } from "@/core/types";
-import type { SimilarResponse } from "@/app/api/similar/route";
 import { Poster } from "../../../_components/poster";
 import { getChangeVersion, getServerChangeVersion, subscribeTitleChanges, titlesChangedSince } from "../../../library-changes";
+import { fetchSimilar, keptOnFailure, type SimilarRead as Read } from "./similar-read";
 
 // "You might also like" under a title's card: titles core ranks from TMDB's
 // recommendations and the user's own lists (core/similar). It loads after the
 // card is up, so it never slows the card, and it shows nothing while loading,
-// when there is nothing to suggest, or when the lookup fails: it is a bonus,
-// never in the way. Each title opens its own card, with the four buttons.
+// when there is nothing to suggest, or when the first lookup fails: it is a
+// bonus, never in the way. A later lookup that fails keeps the row read before. Each title opens its own card, with the four buttons.
 
 const POSTER_WIDTH = 112;
-
-/** A row as read, with the change version it was read at (library-changes). */
-type Read = { key: string; version: number; titles: SimilarTitle[] };
 
 /**
  * The rows read on this page, by title key, newest last. Back, or a reload that starts the screen over, shows the
@@ -33,19 +29,10 @@ function remember(read: Read) {
   if (reads.size > MAX_READS) reads.delete(reads.keys().next().value as string);
 }
 
-async function fetchSimilar(ref: TitleId, signal: AbortSignal): Promise<SimilarTitle[]> {
-  try {
-    const res = await fetch(`/api/similar?${new URLSearchParams({ title: formatTitleKey(ref) })}`, { cache: "no-store", signal });
-    const body = (await res.json()) as SimilarResponse;
-    return body.ok ? body.titles : [];
-  } catch {
-    return [];
-  }
-}
-
 export function SimilarRow({ mediaType, tmdbId }: TitleId) {
   const key = formatTitleKey({ mediaType, tmdbId });
-  // Moves each time a title card's write lands, here or on a screen opened from here: the row then reads again.
+  // Moves each time a title card's write settles (saved, refused, or failed), here or on a screen opened from here:
+  // the row then reads again.
   const version = useSyncExternalStore(subscribeTitleChanges, getChangeVersion, getServerChangeVersion);
   // The row read last for this title, so a remount shows it while it reads again. Keyed by title, so a row never
   // shows another card's suggestions.
@@ -54,9 +41,12 @@ export function SimilarRow({ mediaType, tmdbId }: TitleId) {
   useEffect(() => {
     const controller = new AbortController();
     const at = getChangeVersion();
+    const readKey = formatTitleKey({ mediaType, tmdbId });
     void fetchSimilar({ mediaType, tmdbId }, controller.signal).then((titles) => {
       if (controller.signal.aborted) return;
-      const read = { key: formatTitleKey({ mediaType, tmdbId }), version: at, titles };
+      // A failed lookup keeps the row read before, with its own version (keptOnFailure).
+      const read = keptOnFailure(reads.get(readKey) ?? null, readKey, at, titles);
+      if (!read) return;
       remember(read);
       setLoaded(read);
     });

@@ -11,9 +11,9 @@ import {
   sameFilterChoice,
   type FilterChoice,
 } from "@/core/filters";
-import type { ActionOutcome, TitleRecord } from "@/core/library/types";
+import type { ActionOutcome } from "@/core/library/types";
 import { listFromParam, type ListRow, type ListRowsPage } from "@/core/lists";
-import { formatTitleKey } from "@/core/title-id";
+import { formatTitleKey, toTitleId } from "@/core/title-id";
 import type { ListStatus, TitleId } from "@/core/types";
 import { FilterControl } from "../_components/filter-control";
 import { noteTitleChange } from "../library-changes";
@@ -22,15 +22,29 @@ import { RatingSheet } from "../_components/rating-sheet";
 import { Stars } from "../_components/stars";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import {
+  finishSave,
+  getLiveReload,
+  getSaving,
+  getServerSaving,
   getServerShown,
   getShown,
+  savesStartedCount,
   seedShown,
-  setShown,
+  setLiveReload,
+  showLoaded,
   clearListsStale,
   listsStale,
+  placeTitle,
+  rowAsRecord,
+  showMoved,
+  startSave,
+  subscribeSaving,
   subscribeShown,
+  titlesSaving,
   updateLists,
   wasShown,
+  withSaves,
+  type ActedOn,
   type ListState,
   type Lists,
   type Shown,
@@ -62,7 +76,6 @@ const EMPTY: Record<ListStatus, { title: string; note: string }> = {
 const TOAST_MS = 5000;
 
 const keyOf = formatTitleKey;
-const refOf = (t: TitleId): TitleId => ({ mediaType: t.mediaType, tmdbId: t.tmdbId });
 const displayTitle = (row: ListRow) => row.title ?? "Title unavailable";
 const subtitleOf = (row: ListRow) => [row.year, row.mediaType === "movie" ? "Movie" : "Series"].filter(Boolean).join(" · ");
 
@@ -163,30 +176,13 @@ function toLists(pages: Record<ListStatus, ListRowsPage>): Lists {
   return out;
 }
 
-// Screen-state helpers. They only move rows the server already returned
-// between the three on-screen lists. Every rule lives in core.
-function without(lists: Lists, status: ListStatus, key: string): Lists {
-  return { ...lists, [status]: { ...lists[status], rows: lists[status].rows.filter((r) => keyOf(r) !== key) } };
-}
-function insertAt(lists: Lists, status: ListStatus, row: ListRow, index: number): Lists {
-  const rows = lists[status].rows.filter((r) => keyOf(r) !== keyOf(row));
-  const at = index < 0 || index > rows.length ? 0 : index;
-  return { ...lists, [status]: { ...lists[status], rows: [...rows.slice(0, at), row, ...rows.slice(at)] } };
-}
-function replaced(lists: Lists, status: ListStatus, row: ListRow): Lists {
-  return { ...lists, [status]: { ...lists[status], rows: lists[status].rows.map((r) => (keyOf(r) === keyOf(row) ? row : r)) } };
-}
+// Where a changed row lands is one rule, in core (applyTitleRecord, through shown.ts: placeTitle and showMoved).
+// This screen never places a row itself (issue 119).
 /** A list with the next page added, skipping rows it already shows. */
 function appendPage(list: ListState, page: ListRowsPage): ListState {
   const have = new Set(list.rows.map(keyOf));
   return { rows: [...list.rows, ...page.rows.filter((r) => !have.has(keyOf(r)))], nextCursor: page.nextCursor };
 }
-/** The row as the server now holds it. */
-function withRecord(row: ListRow, record: TitleRecord | null): ListRow {
-  if (!record) return row;
-  return { ...row, status: record.status as ListStatus, rating: record.rating, review: record.review, updatedAt: record.updatedAt };
-}
-
 interface Toast {
   id: number;
   message: string;
@@ -228,7 +224,9 @@ export function ListsScreen({
   );
   const stored = useSyncExternalStore(subscribeShown, getShown, getServerShown);
   const restored = stored !== null && stored.userId === userId && wasShown(renderId);
-  const shown = restored ? stored : fromRender;
+  // A fresh render shows, from its first paint, the Lists saves its server read may be older than (shown.ts).
+  const fresh = useMemo<Shown>(() => ({ ...fromRender, lists: withSaves(userId, fromRender.lists) }), [fromRender, userId]);
+  const shown = restored ? stored : fresh;
   useEffect(() => {
     if (wasShown(renderId) && getShown()?.userId === userId) return;
     seedShown(renderId, fromRender);
@@ -267,9 +265,8 @@ export function ListsScreen({
   const [refill, setRefill] = useState<Refill | null>(null);
   // Counts list loads, so a slower, older load never overwrites a newer one,
   // or the server data a navigation brought in meanwhile. `restarts` counts the times the screen starts over.
+  // (Writes are counted in shown.ts, across mounts, so a reload that read before one of them can tell.)
   const loadSeq = useRef(0);
-  // Counts this screen's writes, so a reload that read before one of them can tell (reload).
-  const writeSeq = useRef(0);
   const [restarts, setRestarts] = useState(0);
   useEffect(() => {
     loadSeq.current++;
@@ -306,15 +303,10 @@ export function ListsScreen({
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  // Rows whose move hasn't saved yet. Their buttons stay disabled until it does.
-  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
-  const setRowPending = (key: string, on: boolean) =>
-    setPending((prev) => {
-      const next = new Set(prev);
-      if (on) next.add(key);
-      else next.delete(key);
-      return next;
-    });
+  // Rows with a save under way, from this screen or one left behind (shown.ts, issue 156). Their buttons stay disabled
+  // until it answers.
+  const saving = useSyncExternalStore(subscribeSaving, getSaving, getServerSaving);
+  const pending = useMemo(() => titlesSaving(userId, saving), [userId, saving]);
 
   useEffect(() => {
     if (!refill) return;
@@ -432,13 +424,17 @@ export function ListsScreen({
     // A write still under way would land after this read, and the read's rows would undo it on screen.
     await writesSettled();
     const here = mounted.current;
+    // This screen was left, and a newer Lists screen is up: it reloads instead (issue 98). Its Show more pages and
+    // its own saves are its to keep, and this one's read would overwrite them.
+    const live = here ? null : getLiveReload();
+    if (live) return live();
     // A filter load under way brings fresh lists if it succeeds. If it fails, it runs this reload then.
     if (here && filteringRef.current) {
       reloadWanted.current = true;
       return;
     }
     const seq = ++loadSeq.current;
-    const writesAt = writeSeq.current;
+    const writesAt = savesStartedCount();
     // On screen: the latest filters, not this closure's, since a write can come back stale after the filters
     // changed. After leaving (a stale save that settled late): the filters of the rows kept for Back.
     const using = here ? filtersRef.current : getShown()?.filters;
@@ -446,9 +442,13 @@ export function ListsScreen({
     if (!using) return;
     const result = await call(() => loadListsAction(using), FILTER_FAILED);
     if (seq !== loadSeq.current || !result.ok) return;
-    // A write made on this screen while the load ran may have landed after the load read: its rows would undo the
-    // write until it lands. Read again instead, once the write has answered (writesSettled).
-    if (writeSeq.current !== writesAt) return void reload();
+    // A write made while the load ran (on this screen or a newer one, or a title card's that the kept rows were given,
+    // issue 167) may have landed after the load read: its rows would undo the write. Read again instead, once the
+    // Lists writes have answered (writesSettled).
+    if (savesStartedCount() !== writesAt) return void reload();
+    // This screen was left during the read, and a newer Lists screen is up: it reloads instead, as above.
+    const liveNow = mounted.current ? null : getLiveReload();
+    if (liveNow) return liveNow();
     // The rows kept for Back can have moved on meanwhile (a fresh render, a filter load). Only rows for the same
     // user and filters land.
     const now = getShown();
@@ -465,6 +465,13 @@ export function ListsScreen({
     // Rows past the first page are fetched again only on screen. After leaving, Back shows the first pages.
     if (mounted.current) setRefill(Object.keys(jobs).length > 0 ? { filters: using, jobs } : null);
   }
+
+  // This screen is the one on screen: a reload asked for by a screen already left comes here (shown.ts).
+  const reloadRef = useRef(reload);
+  useEffect(() => {
+    reloadRef.current = reload;
+  });
+  useEffect(() => setLiveReload(() => void reloadRef.current()), []);
 
   // A title card's change these rows couldn't take settled while another screen showed (shown.ts, markListsStale).
   useEffect(() => {
@@ -492,7 +499,9 @@ export function ListsScreen({
       filteringRef.current = false;
       const settled = result.ok ? due.filters : due.fallback;
       if (result.ok) {
-        setShown({ userId, filters: due.filters, lists: toLists(result.value) });
+        // With the Lists saves its read may be older than, as a fresh render takes them (issue 168). A load after a
+        // navigation can be sent while a save is under way, read before it, and answer after it.
+        showLoaded({ userId, filters: due.filters, lists: toLists(result.value) });
       } else {
         setFilters(due.fallback);
         // Now, not after the next render: the deferred reload below reads it.
@@ -535,28 +544,38 @@ export function ListsScreen({
   }
 
   /**
-   * A write to one title. It counts in writeSeq, so a reload already under way knows its read may be older than this
-   * write, and in writesInFlight, so a reload waits for it before reading. It tells any "You might also like" row
-   * kept for Back to read again (library-changes).
+   * A write to one title. It is noted in shown.ts (startSave): a reload already under way then knows its read may be
+   * older than this write, and a fresh render of Lists takes it (`showUnderWay` while it is under way, its outcome
+   * once it answers). It counts in writesInFlight, so a reload waits for it before reading. It tells any "You might
+   * also like" row kept for Back to read again (library-changes). `undoes`, for an Undo, is the outcome it undoes.
    */
-  async function write<T>(ref: TitleId, action: () => Promise<ActionResult<T>>): Promise<ActionResult<T>> {
-    writeSeq.current++;
+  async function write(
+    ref: TitleId,
+    action: () => Promise<ActionResult<ActionOutcome>>,
+    showUnderWay?: (lists: Lists) => Lists,
+    undoes?: ActionOutcome,
+  ): Promise<ActionResult<ActionOutcome>> {
+    const save = startSave(userId, ref, showUnderWay, undoes);
     const pending = call(action);
     writesInFlight.add(pending);
     const result = await pending;
     writesInFlight.delete(pending);
+    finishSave(save, result.ok ? result.value : null);
     noteTitleChange(ref);
     return result;
   }
 
-  /** Undo for a move or an edit: restore the row in core, then put the screen back. */
-  function undoer(ref: TitleId, outcome: ActionOutcome, putBack: (lists: Lists) => Lists) {
+  /**
+   * Undo for a move or an edit: restore the row in core, then show the row the Undo restored, where the one rule puts
+   * it (placeTitle). For a move that is back where its time sorts it, as a reload shows it; for an edit, in place.
+   */
+  function undoer(ref: TitleId, outcome: ActionOutcome, actedOn: ActedOn) {
     return async () => {
       setToast(null);
-      const result = await write(ref, () => undoAction(ref, outcome));
+      const result = await write(ref, () => undoAction(ref, outcome), undefined, outcome);
       // On failure nothing was undone, so the screen already matches the server.
       if (!result.ok) return failed(result);
-      updateLists(putBack);
+      placeTitle(ref, result.value.current, actedOn);
     };
   }
 
@@ -572,60 +591,60 @@ export function ListsScreen({
   }
 
   async function saveMarkSeen(row: ListRow, rating: number, review: string): Promise<string | null> {
-    const ref = refOf(row);
+    const ref = toTitleId(row);
     const key = keyOf(row);
+    const actedOn: ActedOn = { row, filters: loaded };
     const result = await write(ref, () => markSeenAction(ref, rating, review));
     if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
+    // The row below it, which the toast keeps clear of once this one leaves the Watchlist.
     const index = lists.watchlist.rows.findIndex((r) => keyOf(r) === key);
-    const moved = withRecord(row, result.value.current);
     const next = index >= 0 ? lists.watchlist.rows[index + 1] : undefined;
-    updateLists((prev) => insertAt(without(prev, "watchlist", key), "seen", moved, 0));
+    placeTitle(ref, result.value.current, actedOn);
     setSheet(null);
-    show(
-      "Moved to Seen",
-      undoer(ref, result.value, (prev) => insertAt(without(prev, "seen", key), "watchlist", row, index)),
-      next && keyOf(next),
-    );
+    show("Moved to Seen", undoer(ref, result.value, actedOn), next && keyOf(next));
     return null;
   }
 
   async function saveEdit(row: ListRow, rating: number, review: string): Promise<string | null> {
-    const ref = refOf(row);
+    const ref = toTitleId(row);
     // `row` is the row the sheet opened with (fixed in `sheet`, not reread), so core saves the edit only while the
     // title still has that rating and review (issue 103). A Seen row always has a rating.
     if (row.rating === null) return "Couldn't save. Try again.";
     const shown = { rating: row.rating, review: row.review };
+    const actedOn: ActedOn = { row, filters: loaded };
     const result = await write(ref, () => editRatingAction(ref, rating, review, shown));
     if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
-    updateLists((prev) => replaced(prev, "seen", withRecord(row, result.value.current)));
+    placeTitle(ref, result.value.current, actedOn);
     setSheet(null);
-    show("Rating saved", undoer(ref, result.value, (prev) => replaced(prev, "seen", row)), keyOf(row));
+    show("Rating saved", undoer(ref, result.value, actedOn), keyOf(row));
     return null;
   }
 
   async function addToWatchlist(row: ListRow) {
-    const ref = refOf(row);
+    const ref = toTitleId(row);
     const key = keyOf(row);
+    const actedOn: ActedOn = { row, filters: loaded };
+    // The row below it, which the toast keeps clear of once this one leaves Passed.
     const index = lists.passed.rows.findIndex((r) => keyOf(r) === key);
     const next = index >= 0 ? lists.passed.rows[index + 1] : undefined;
-    const putBack = (prev: Lists) => insertAt(without(prev, "watchlist", key), "passed", row, index);
-    // Moves on tap, with the row's button disabled until the move saves. A failure puts the row back.
-    setRowPending(key, true);
-    updateLists((prev) => insertAt(without(prev, "passed", key), "watchlist", { ...row, status: "watchlist" }, 0));
-    const result = await write(ref, () => addToWatchlistAction(ref));
-    setRowPending(key, false);
+    // Moves on tap, with the row's buttons disabled until the move saves, on this screen and any brought up meanwhile
+    // (write's startSave, issue 156). A failure puts the row back. A fresh render or a filter load that arrives before
+    // the save answers shows the move too (write's `showUnderWay`, issues 137 and 168), but only when it shows the title
+    // on Passed. One that doesn't read after the save, has filters the title doesn't fit, or holds the row only past
+    // its first page (issue 166).
+    const move = (prev: Lists) => (prev.passed.rows.some((r) => keyOf(r) === key) ? showMoved(prev, row, "watchlist") : prev);
+    updateLists(move);
+    const result = await write(ref, () => addToWatchlistAction(ref), move);
     if (!result.ok) {
-      updateLists(putBack);
+      // Back on Passed, where its own time sorts it: where it was.
+      placeTitle(ref, rowAsRecord(row), actedOn);
       return failed(result);
     }
-    // The whole move again, not only the saved record: a fresh render read before the save landed can have started
-    // the rows over meanwhile, with the title still on Passed.
-    const saved = withRecord({ ...row, status: "watchlist" }, result.value.current);
-    updateLists((prev) => {
-      const at = prev.watchlist.rows.findIndex((r) => keyOf(r) === key);
-      return insertAt(without(prev, "passed", key), "watchlist", saved, at);
-    });
-    show("Moved to Watchlist", undoer(ref, result.value, putBack), next && keyOf(next));
+    // The saved row, wherever the rows show the title now: the rows can have started over meanwhile with the title
+    // still on Passed. A fresh render or a filter load shows the move already (withSaves), but not one that holds the
+    // row only past its first page (issue 166).
+    placeTitle(ref, result.value.current, actedOn);
+    show("Moved to Watchlist", undoer(ref, result.value, actedOn), next && keyOf(next));
   }
 
   async function showMore() {
@@ -783,7 +802,7 @@ function Row({
   onAddToWatchlist,
 }: {
   row: ListRow;
-  /** The row's move is still saving: its button waits. */
+  /** A save for the row's title is under way: its button waits. */
   busy: boolean;
   onMarkSeen: () => void;
   onEdit: () => void;

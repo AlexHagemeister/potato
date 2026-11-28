@@ -41,6 +41,16 @@ const OFFER_WORDS: Record<StreamingOffer, string> = {
   buy: "Buy",
 };
 
+/**
+ * The words for a provider's offers. The card's shape check lets an offer
+ * name this client doesn't know through, so an older client keeps the card
+ * when a newer server adds one (PR 146). Such a name has no words, so it is
+ * left out rather than shown as an empty slot between separators (issue 159).
+ */
+export function offerWords(offers: readonly string[]): string[] {
+  return offers.flatMap((o) => (Object.hasOwn(OFFER_WORDS, o) ? [OFFER_WORDS[o as StreamingOffer]] : []));
+}
+
 /** What a screen reader says for the rating when it is a link. */
 function imdbLinkLabel(imdb: CardImdb): string {
   if (imdb.kind === "rated") return `IMDb rating ${imdb.rating.toFixed(1)}, ${compact.format(imdb.votes)} votes. Open on IMDb`;
@@ -134,7 +144,9 @@ function Streaming({ streaming }: { streaming: Card["streaming"] }) {
 
       {streams.length > 0 && (
         <ul className="space-y-2">
-          {streams.map((p) => (
+          {streams.map((p) => {
+            const words = offerWords(p.offers);
+            return (
             <li
               key={p.id}
               data-mine={p.isMine || undefined}
@@ -143,11 +155,12 @@ function Streaming({ streaming }: { streaming: Card["streaming"] }) {
               <ProviderLogo provider={p} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{p.name}</span>
-                <span className="block text-sm text-muted">{p.offers.map((o) => OFFER_WORDS[o]).join(" · ")}</span>
+                {words.length > 0 && <span className="block text-sm text-muted">{words.join(" · ")}</span>}
               </span>
               {p.isMine && <span className="shrink-0 pr-1 text-xs font-semibold text-accent">Your service</span>}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 
@@ -158,9 +171,7 @@ function Streaming({ streaming }: { streaming: Card["streaming"] }) {
             {rentOrBuy.map((p) => (
               <li key={p.id} title={p.name}>
                 <ProviderLogo provider={p} />
-                <span className="sr-only">
-                  {p.name}: {p.offers.map((o) => OFFER_WORDS[o]).join(", ")}
-                </span>
+                <span className="sr-only">{[p.name, offerWords(p.offers).join(", ")].filter(Boolean).join(": ")}</span>
               </li>
             ))}
           </ul>

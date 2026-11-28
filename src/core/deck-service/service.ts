@@ -32,6 +32,10 @@
 //   getCard reads the same entries.
 // - One IMDb ratings query per round, plus a one-row probe of the ratings
 //   table when a query finds nothing (see lookupRatings).
+// - Time: each TMDB request gives up by TMDB_REQUEST_DEADLINE_MS (3.5 s), so a
+//   TMDB outage costs about one deadline per wave of DETAILS_CONCURRENCY
+//   lookups, plus the list reads (issue 108). At the worst (96 details in 12
+//   waves, 3 sequential list pages) that is under a minute.
 
 import { randomBytes } from "node:crypto";
 import { mapWithConcurrency } from "../concurrency";
@@ -403,7 +407,7 @@ export function createDeckService(deps: DeckServiceDeps) {
     if (!u.ok) return u;
     const error = titleIdError(ref);
     if (error) return fail({ code: "invalid_title", message: error });
-    const id: TitleId = { mediaType: ref.mediaType, tmdbId: ref.tmdbId };
+    const id = toTitleId(ref);
 
     const [settings, state, details] = await Promise.all([
       library.getUserSettings(u.value),

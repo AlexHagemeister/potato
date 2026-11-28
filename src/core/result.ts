@@ -36,9 +36,18 @@ export type CoreError =
    * The title is Seen, as the action expected, but its rating or review is not
    * the one the caller showed: it changed since (another device, the AI
    * connection). Read the title again, show it, and ask again before retrying.
+   * An undo of a Seen row (restoreTitleState) also returns it when the row is
+   * still Seen but was edited at all since the undo's state, even if later
+   * edits put the same rating and review back: its updated_at is newer, so
+   * the undo must not touch it (issue 94).
    */
   | { code: "stale_value"; status: "seen" }
-  /** A state passed to restoreTitleState is malformed or names another title. */
+  /**
+   * A state passed to restoreTitleState is malformed or names another title,
+   * or carries a date no action could have returned: a string with no
+   * explicit offset, or a date before UNDO_DATE_FLOOR (2026-01-01) or too far
+   * past the server's clock (library/validate.ts).
+   */
   | { code: "invalid_snapshot"; message: string }
   /** A list status, sort, cursor, limit, or filter is invalid. */
   | { code: "invalid_list_query"; message: string }

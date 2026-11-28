@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "build": "bun --no-env-file scripts/local-production-guard.ts build && next build",
+    "start": "bun --no-env-file scripts/local-production-guard.ts start && next start",
     "typecheck": "next typegen && tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "lint": "eslint",
     "test": "bun test --no-env-file",

@@ -5,17 +5,19 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import type { Card, CardUserState } from "@/core/deck-service/types";
 import { cardUserState } from "@/core/deck-service/user-state";
 import type { ActionOutcome, TitleRecord } from "@/core/library/types";
-import type { TitleId, TitleStatus } from "@/core/types";
+import { toTitleId } from "@/core/title-id";
+import type { TitleStatus } from "@/core/types";
 import { RatingSheet } from "../../../_components/rating-sheet";
 import { Stars } from "../../../_components/stars";
-import { markSeenAction, sortCardAction, undoSortAction, type DeckActionResult, type SortKind } from "../../../_deck/actions";
+import { markSeenAction, sortCardAction, undoCardSortAction, type DeckActionResult, type SortKind } from "../../../_deck/actions";
 import { CardView } from "../../../_deck/card-view";
 import { DeckButtons } from "../../../_deck/deck-buttons";
 import { NoticePill, UndoPill } from "../../../_components/toast-pills";
 import { Screen } from "../../../_shell/screen";
 import { editRatingAction, removeRatingAction } from "../../../lists/actions";
-import { noteTitleChange } from "../../../library-changes";
+import { startTitleChange } from "../../../library-changes";
 import { applyTitleChange, markListsStale } from "../../../lists/shown";
+import { undoAfterFailedTap, undoAfterFailedUndo } from "./kept-undo";
 import { SimilarRow } from "./similar-row";
 
 // The full card for one title, opened from Search, Lists, or another title's "You might also like" row. The same card and
@@ -24,8 +26,13 @@ import { SimilarRow } from "./similar-row";
 // after a tap, showing where the title now is, since there is no next card.
 // Each button calls the same server action the deck does, and core decides
 // what it does to the title's row. Pass, Skip, and Watchlist show at once and
-// roll back with an error if the save fails. Seen it waits for the save, like
-// the deck. Undo restores the row exactly as it was (VISION invariant 2).
+// roll back with an error if the save fails, and the Undo that was on offer
+// at the tap is offered again (issue 44). Seen it waits for the save, like
+// the deck. Undo restores the row exactly as it was (VISION invariant 2), and
+// an Undo whose request got no answer is offered again (issue 176).
+// Every write marks the title in library-changes from the tap until it
+// settles, so Search, if Back reaches it meanwhile, shows no status for the
+// title until the server has the write (issue 187).
 // Core decides what the card shows for a row (cardUserState): getCard applies
 // it on the server, and this screen applies it to each action's outcome.
 
@@ -156,7 +163,7 @@ function markListsStaleUnlessShowing() {
 
 export function TitleScreen({ card }: { card: Card }) {
   const router = useRouter();
-  const ref: TitleId = { mediaType: card.mediaType, tmdbId: card.tmdbId };
+  const ref = toTitleId(card);
   // getCard has already applied core's rules (an expired skip is null).
   const [state, setState] = useState<CardUserState | null>(card.userState);
   const [busy, setBusy] = useState(false);
@@ -171,13 +178,19 @@ export function TitleScreen({ card }: { card: Card }) {
   const seq = useRef(0);
   /** The latest change landed where the Lists rows kept for Back couldn't take it: refresh Lists on leaving (landed). */
   const changed = useRef(false);
-  /** A stale refusal couldn't read where the title is now: reload the card once the rating sheet closes. */
-  const refreshOnClose = useRef(false);
+  /**
+   * A stale refusal couldn't read where the title is now: reload the card from the server, but only once nothing on
+   * screen would be lost. A reload starts the screen over (page.tsx keys it on the title's state), so it waits while
+   * the rating sheet is open (the user's text), a notice is up (why nothing was saved), an Undo is on offer, or a
+   * save is on its way, whose answer would land on the screen the reload replaced (issue 80). A later write or
+   * refusal that carries the title's true row cancels it.
+   */
+  const refreshWhenClear = useRef(false);
   useEffect(() => {
-    if (sheet !== null || !refreshOnClose.current) return;
-    refreshOnClose.current = false;
+    if (busy || sheet !== null || notice !== null || toast !== null || !refreshWhenClear.current) return;
+    refreshWhenClear.current = false;
     router.refresh();
-  }, [sheet, router]);
+  }, [busy, sheet, notice, toast, router]);
 
   /** Back has taken this card off the screen. A save can still settle after that (issue 93). */
   const gone = useRef(false);
@@ -202,13 +215,14 @@ export function TitleScreen({ card }: { card: Card }) {
    * A write landed, or a refusal read where the title is now: `record` is the title's row as the server holds it.
    * The Lists rows kept for Back take it at once (issues 93 and 110), whether or not this card is still on screen, so
    * Back to Lists shows the title where it is now, and an Edit tapped there opens on what this card saved. No server
-   * refresh follows then: one that read before a Lists save made right after Back, and arrived after it, would put
-   * the old row back. Only a title the kept rows neither show nor dropped earlier (not loaded, or on no list) needs
+   * refresh follows then: the kept rows already hold the change, and a refresh would only replace them with a server
+   * read and drop their Show more pages. (A fresh render does take the Lists saves it may be older than, shown.ts
+   * withSaves, but not for a row from a Show more page.) Only a title the kept rows neither show nor dropped earlier (not loaded, or on no list) needs
    * the refresh. A row they dropped (Skip, Remove rating) comes back from there on Undo.
    */
   function landed(record: TitleRecord | null) {
-    // Any "You might also like" row on screen reads again, so it drops this title if it is now on a list.
-    noteTitleChange(ref);
+    // A "You might also like" row on screen, and Search, read again when the write's mark is finished (write), which
+    // notes the change: the row drops this title if it is now on a list, and Search shows its new status.
     // The kept rows now hold the title's latest row, so an earlier change they couldn't take needs no refresh either.
     changed.current = !applyTitleChange(ref, record);
     if (changed.current) refreshAfterLeaving();
@@ -217,8 +231,8 @@ export function TitleScreen({ card }: { card: Card }) {
   /**
    * A change the kept Lists rows couldn't take settled after Back. The refresh on leaving ran without it, so refresh
    * now, but only while Lists is the screen showing: a refresh starts it over from the server. On any other screen,
-   * Lists is marked to reload when Back next brings it up. Search fetches afresh on every visit, and the Lists tab
-   * reads the server when tapped.
+   * Lists is marked to reload when Back next brings it up. Search reads a row's status again when its save settles
+   * (the finish in write), and the Lists tab reads the server when tapped.
    */
   function refreshAfterLeaving() {
     if (!gone.current) return;
@@ -236,7 +250,7 @@ export function TitleScreen({ card }: { card: Card }) {
     landed(outcome.current);
     // The write carries the title's true row, so a reload queued by an earlier refusal is no longer needed. It would
     // start the screen over and drop the Undo toast shown below.
-    refreshOnClose.current = false;
+    refreshWhenClear.current = false;
     setState(cardUserState(ref, outcome.current, new Date()));
     setNotice(null);
     setToast({ id: ++seq.current, message: state?.status === "seen" && kind === "seen" ? "Rating saved" : DONE_LABEL[kind], outcome });
@@ -244,6 +258,20 @@ export function TitleScreen({ card }: { card: Card }) {
 
   function fail(message: string) {
     setNotice({ id: ++seq.current, message });
+  }
+
+  /**
+   * Runs one write to this title. The title is marked as having a write on its way from before the request is sent
+   * until `handle` has dealt with its answer, whatever it was (issue 187). The finish also notes the change, so the
+   * screens kept for Back (Search, a "You might also like" row) read the title again.
+   */
+  async function write<T>(handle: () => Promise<T>): Promise<T> {
+    const finish = startTitleChange(ref);
+    try {
+      return await handle();
+    } finally {
+      finish();
+    }
   }
 
   async function onTap(kind: SortKind) {
@@ -257,25 +285,32 @@ export function TitleScreen({ card }: { card: Card }) {
       return;
     }
     const before = state;
+    // The Undo on offer now. It comes down with the tap and comes back if the save fails (undoAfterFailedTap),
+    // however long the save took: the buttons wait for it (busy), so nothing else can have happened meanwhile. The
+    // deck differs: it moves on at once, so there the Undo comes back only within the failed sort's own toast.
+    const kept = toast;
     // Shows at once. The save runs behind it and rolls back if it fails.
     setState({ status: STATUS_OF[kind], rating: null, review: null, skipUntil: null });
     setToast(null);
     setBusy(true);
-    let result: DeckActionResult;
-    try {
-      // A Seen title's card shows no sort buttons, and core refuses to move a Seen title (issue 43). A refusal
-      // means the title was marked Seen elsewhere while this card was open.
-      result = await sortCardAction(kind, ref);
-    } catch {
-      result = { ok: false, error: "Couldn't save. Check your connection." };
-    }
-    setBusy(false);
-    if (result.ok) done(kind, result.outcome);
-    else {
-      setState(before);
-      if (result.stale) showTrueState(result);
-      fail(result.error);
-    }
+    await write(async () => {
+      let result: DeckActionResult;
+      try {
+        // A Seen title's card shows no sort buttons, and core refuses to move a Seen title (issue 43). A refusal
+        // means the title was marked Seen elsewhere while this card was open.
+        result = await sortCardAction(kind, ref);
+      } catch {
+        result = { ok: false, error: "Couldn't save. Check your connection." };
+      }
+      setBusy(false);
+      if (result.ok) done(kind, result.outcome);
+      else {
+        setState(before);
+        if (result.stale) showTrueState(result);
+        setToast(undoAfterFailedTap(kept, result, () => ++seq.current));
+        fail(result.error);
+      }
+    });
   }
 
   async function saveSeen(rating: number, review: string): Promise<string | null> {
@@ -284,113 +319,131 @@ export function TitleScreen({ card }: { card: Card }) {
     // only while it is not Seen yet (issue 65). Either way, a rating or review written elsewhere (another device)
     // is never silently overwritten.
     if (sheet?.mode === "edit") return editSeen(sheet.shown, rating, review);
-    let result: DeckActionResult;
-    try {
-      result = await markSeenAction(ref, rating, review === "" ? null : review);
-    } catch {
-      result = { ok: false, error: "Couldn't save. Check your connection." };
-    }
-    if (!result.ok) {
-      // Marked Seen elsewhere: the card behind the sheet shows that now, and the sheet stays open with the
-      // message, so a review the user typed is still there to copy. Cancel closes it.
-      if (result.stale) showTrueState(result, true);
-      return result.error;
-    }
-    setSheet(null);
-    done("seen", result.outcome);
-    return null;
+    return write(async () => {
+      let result: DeckActionResult;
+      try {
+        result = await markSeenAction(ref, rating, review === "" ? null : review);
+      } catch {
+        result = { ok: false, error: "Couldn't save. Check your connection." };
+      }
+      if (!result.ok) {
+        // Marked Seen elsewhere: the card behind the sheet shows that now, and the sheet stays open with the
+        // message, so a review the user typed is still there to copy. Cancel closes it.
+        if (result.stale) showTrueState(result);
+        return result.error;
+      }
+      setSheet(null);
+      done("seen", result.outcome);
+      return null;
+    });
   }
 
   /**
-   * A write refused because the title changed elsewhere: show where it is now, from the row the refusal carries.
-   * If the row couldn't be read, reload the card from the server instead. A reload starts the screen over (page.tsx
-   * keys this screen on the title's state), so while the rating sheet stays open with the user's text, it waits
-   * until the sheet closes, and a later successful write cancels it (done, removeSeen).
+   * A write or Undo refused because the title changed elsewhere: show where it is now, from the row the refusal
+   * carries. If the row couldn't be read, reload the card from the server instead, once the sheet, the notice the
+   * caller shows, and any Undo on offer are gone and no save is on its way (refreshWhenClear), so the reload drops
+   * none of them (issue 80).
    */
-  function showTrueState(result: { current?: ActionOutcome["current"] }, sheetStaysOpen = false) {
+  function showTrueState(result: { current?: ActionOutcome["current"] }) {
     if (result.current === undefined) {
-      noteTitleChange(ref);
+      // The write's finish notes the change (write), so screens kept for Back read the title again.
       changed.current = true;
       if (gone.current) refreshAfterLeaving();
-      else if (sheetStaysOpen) refreshOnClose.current = true;
-      else router.refresh();
+      else refreshWhenClear.current = true;
       return;
     }
+    refreshWhenClear.current = false;
     landed(result.current);
     setState(cardUserState(ref, result.current, new Date()));
   }
 
-  async function editSeen(shown: EditShown, rating: number, review: string): Promise<string | null> {
-    let result: Awaited<ReturnType<typeof editRatingAction>>;
-    try {
-      result = await editRatingAction(ref, rating, review, shown);
-    } catch {
-      return "Couldn't save. Check your connection.";
-    }
-    if (result.ok) {
-      setSheet(null);
-      done("seen", result.value);
-      return null;
-    }
-    // Changed elsewhere (issues 79 and 103): taken off Seen, or still Seen with another rating or review. As for
-    // Seen it above, the card behind shows where the title is now, and the sheet stays open with the message and the
-    // text. It keeps what it opened with, so a second Save is refused too: saving over the other device's change
-    // (a removal made on purpose, or a newer review) would erase something the user never saw.
-    if (result.stale) showTrueState(result, true);
-    return result.error;
+  function editSeen(shown: EditShown, rating: number, review: string): Promise<string | null> {
+    return write(async () => {
+      let result: Awaited<ReturnType<typeof editRatingAction>>;
+      try {
+        result = await editRatingAction(ref, rating, review, shown);
+      } catch {
+        return "Couldn't save. Check your connection.";
+      }
+      if (result.ok) {
+        setSheet(null);
+        done("seen", result.value);
+        return null;
+      }
+      // Changed elsewhere (issues 79 and 103): taken off Seen, or still Seen with another rating or review. As for
+      // Seen it above, the card behind shows where the title is now, and the sheet stays open with the message and
+      // the text. It keeps what it opened with, so a second Save is refused too: saving over the other device's
+      // change (a removal made on purpose, or a newer review) would erase something the user never saw.
+      if (result.stale) showTrueState(result);
+      return result.error;
+    });
   }
 
   /**
    * Remove rating and review, confirmed in the sheet (issue 43). Core removes them only while the title still has
    * the rating and review this sheet was opened with, so it never erases ones written elsewhere since.
    */
-  async function removeSeen(shown: EditShown): Promise<string | null> {
-    let result: Awaited<ReturnType<typeof removeRatingAction>>;
-    try {
-      result = await removeRatingAction(ref, shown.rating, shown.review);
-    } catch {
-      return "Couldn't remove. Check your connection.";
-    }
-    if (result.ok) {
+  function removeSeen(shown: EditShown): Promise<string | null> {
+    return write(async () => {
+      let result: Awaited<ReturnType<typeof removeRatingAction>>;
+      try {
+        result = await removeRatingAction(ref, shown.rating, shown.review);
+      } catch {
+        return "Couldn't remove. Check your connection.";
+      }
+      if (result.ok) {
+        setSheet(null);
+        landed(result.value.current);
+        refreshWhenClear.current = false; // as in done(): the true row is here, and a reload would drop the Undo toast
+        setState(cardUserState(ref, result.value.current, new Date()));
+        setNotice(null);
+        setToast({ id: ++seq.current, message: "Rating removed", outcome: result.value });
+        return null;
+      }
+      if (!result.stale) return result.error;
+      // Changed elsewhere since the sheet opened: close it, show where the title is now, and say why nothing was
+      // removed. The sheet doesn't stay open, since its rating and review are no longer the stored ones.
       setSheet(null);
-      landed(result.value.current);
-      refreshOnClose.current = false; // as in done(): the true row is here, and a reload would drop the Undo toast
-      setState(cardUserState(ref, result.value.current, new Date()));
-      setNotice(null);
-      setToast({ id: ++seq.current, message: "Rating removed", outcome: result.value });
+      showTrueState(result);
+      fail(result.error);
       return null;
-    }
-    if (!result.stale) return result.error;
-    // Changed elsewhere since the sheet opened: close it, show where the title is now, and say why nothing was
-    // removed. The sheet doesn't stay open, since its rating and review are no longer the stored ones.
-    setSheet(null);
-    showTrueState(result);
-    fail(result.error);
-    return null;
+    });
   }
 
   async function undo() {
     if (!toast || busy) return;
-    const { outcome } = toast;
+    const spent = toast;
+    const { outcome } = spent;
     const after = state;
     setToast(null);
     setState(cardUserState(ref, outcome.previous, new Date()));
     setBusy(true);
-    let result: DeckActionResult;
-    try {
-      result = await undoSortAction(ref, outcome);
-    } catch {
-      result = { ok: false, error: "Couldn't undo. Check your connection." };
-    }
-    setBusy(false);
-    if (result.ok) {
-      landed(result.outcome.current);
-      setState(cardUserState(ref, result.outcome.current, new Date()));
-      setNotice(null);
-    } else {
-      setState(after);
-      fail(result.error);
-    }
+    await write(async () => {
+      let result: DeckActionResult;
+      // No answer came back (a dropped connection), as against an answer that refused the Undo.
+      let unanswered = false;
+      try {
+        result = await undoCardSortAction(ref, outcome);
+      } catch {
+        unanswered = true;
+        result = { ok: false, error: "Couldn't undo. Check your connection." };
+      }
+      setBusy(false);
+      if (result.ok) {
+        landed(result.outcome.current);
+        refreshWhenClear.current = false; // as in done(): the true row is here
+        setState(cardUserState(ref, result.outcome.current, new Date()));
+        setNotice(null);
+      } else {
+        setState(after);
+        // Refused because the title changed since (another device): `after` is stale too, so show where it is now
+        // (issue 49). Any other failure changed nothing that the card knows of, so `after` stays. An Undo that got
+        // no answer is offered again, to try once the connection is back (issue 176).
+        if (result.stale) showTrueState(result);
+        setToast(undoAfterFailedUndo(spent, unanswered, () => ++seq.current));
+        fail(result.error);
+      }
+    });
   }
 
   function back() {

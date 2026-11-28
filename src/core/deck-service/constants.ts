@@ -1,6 +1,8 @@
 // Every deck-service tuning value lives here. Together they bound the TMDB
 // work one getDeck call can do (see the bound in service.ts).
 
+import { QUEUE_LOW_WATER } from "../deck-queue";
+
 /**
  * Titles taken from each pool per getDeck call, before the engine filters and
  * orders them. In the blend, a pool takes `blend` times its blend weight
@@ -61,8 +63,13 @@ export const SHUFFLE_FRONT_BIAS = 0.5;
  */
 export const MIN_RATING_TAKE_ROUNDS = 3;
 
-/** With a minimum IMDb rating, a page with this many cards stops taking more rounds. Matches the Discover queue's low-water mark. */
-export const MIN_RATING_PAGE_TARGET = 5;
+/**
+ * With a minimum IMDb rating, a page with this many cards stops taking more
+ * rounds. It is the Discover queue's low-water mark, so a page this full keeps
+ * the queue from asking again at once. (deck-queue imports only types from
+ * deck-service, so there is no import cycle.)
+ */
+export const MIN_RATING_PAGE_TARGET = QUEUE_LOW_WATER;
 
 /** How many of the user's highest-rated Seen titles seed "for you". One recommendations stream each. */
 export const FOR_YOU_SEED_COUNT = 5;
@@ -88,16 +95,6 @@ export const DETAILS_OUTAGE_MIN_FAILURES = 3;
  * every lookup that finds no ratings, so the first daily load shows at once.
  */
 export const RATINGS_PROBE_TTL_MS = 60 * 60 * 1000;
-
-/**
- * The credit every place that shows streaming availability must carry
- * (CLAUDE.md architecture rule 7). TMDB's watch-provider data comes from
- * JustWatch, and TMDB revokes API access for non-compliance.
- */
-export const JUSTWATCH_ATTRIBUTION = {
-  text: "Streaming availability from JustWatch",
-  url: "https://www.justwatch.com",
-} as const;
 
 /**
  * Titles one hiddenTitles call may check. The Discover screen sends its queued

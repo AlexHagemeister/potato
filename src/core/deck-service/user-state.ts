@@ -15,16 +15,28 @@ export interface UserStateRow {
 }
 
 /**
- * The card's user state for a title's row at `now`. A skip that has run out
- * puts the title back in the deck, so the card shows it as untouched (null),
- * as Search does. The rule is the deck's own (rowVisible), so the
- * deck, Search, and the card always agree. A skip whose return time does not
- * parse stays hidden in the deck, so it stays "skipped" here.
+ * The status a title shows at `now` for its row, or null for untouched. This
+ * is the one statement of the rule that a skip that has run out puts the title
+ * back in the deck, so it shows as untouched: the card (cardUserState) and
+ * Search's result rows both ask it. Whether a skip has run out is the deck's
+ * own rule (rowVisible), so the deck, Search, and the card always agree. A
+ * skip whose return time does not parse stays hidden in the deck, so it stays
+ * "skipped" here.
  */
-export function cardUserState(ref: TitleId, row: UserStateRow | null, now: Date): CardUserState | null {
+export function shownStatus(
+  ref: TitleId,
+  row: { status: TitleStatus; skipUntil?: Date | string | null } | null,
+  now: Date,
+): TitleStatus | null {
   if (!row) return null;
-  if (row.status === "skipped" && rowVisible(ref, row, now)) return null;
-  return { status: row.status, rating: row.rating, review: row.review, skipUntil: returnDate(row.skipUntil) };
+  return row.status === "skipped" && rowVisible(ref, row, now) ? null : row.status;
+}
+
+/** The card's user state for a title's row at `now`: none (null) while the title shows as untouched (shownStatus). */
+export function cardUserState(ref: TitleId, row: UserStateRow | null, now: Date): CardUserState | null {
+  const status = shownStatus(ref, row, now);
+  if (!row || status === null) return null;
+  return { status, rating: row.rating, review: row.review, skipUntil: returnDate(row.skipUntil) };
 }
 
 /** The return time as a Date, or null when it names no moment (an Invalid Date would break formatting). */

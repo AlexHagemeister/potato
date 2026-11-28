@@ -28,9 +28,10 @@ const PRINTABLE_DATABASE_NAME = /^[A-Za-z0-9_-]{1,63}$/;
  * path, and `postgresql:pw` with the password alone). So the name is printed
  * only when it is plainly shaped and the URL around it is well formed: a
  * Postgres scheme, a user, and a host, which puts the password before the
- * host and the name after it.
+ * host and the name after it. The local production guard
+ * (local-production-guard.ts) prints names the same way.
  */
-function printableDatabaseName(url: string | undefined, name: string | null): string {
+export function printableDatabaseName(url: string | undefined, name: string | null): string {
   if (name === null) return "(none)";
   if (!PRINTABLE_DATABASE_NAME.test(name)) return "(unreadable)";
   try {

@@ -15,6 +15,7 @@ import { DEFAULT_FILTER_CHOICE, describeFilterChoice, isDefaultFilterChoice, typ
 import {
   chooseDeck,
   dismissNotice,
+  holdReload,
   markCardSeen,
   retry,
   sortCard,
@@ -180,9 +181,11 @@ export function Deck({
   const toast = seenCard ? null : state.toast;
   const notice = seenCard ? null : state.notice;
   const top = useRef<HTMLDivElement>(null);
+  const sheetOpen = seenCard !== null;
 
   useEffect(() => startDeck(userId, settingsKey, savedChoice), [userId, settingsKey, savedChoice]);
-  // Back in the foreground without a remount: catch sorts made meanwhile on another device.
+  // Back in the foreground without a remount: what a tab return does (re-check a gated deck, catch sorts made
+  // meanwhile on another device, retry a failed fetch).
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible") resumeDeck();
@@ -190,6 +193,12 @@ export function Deck({
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, []);
+  // A signed-out answer while the Seen it sheet is open waits to reload until it closes, so a typed review survives.
+  useEffect(() => {
+    if (!sheetOpen) return;
+    holdReload(true);
+    return () => holdReload(false);
+  }, [sheetOpen]);
 
   // Each new card starts at its top, even if the last one was scrolled to the trailer.
   const key = card ? titleKey(card) : view.kind;

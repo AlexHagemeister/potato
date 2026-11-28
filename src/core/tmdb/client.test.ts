@@ -197,8 +197,8 @@ describe("HTTP 429 and errors", () => {
     const err = await client.getTitleDetails("movie", 603).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(TmdbError);
     expect((err as TmdbError).status).toBe(429);
-    expect(calls).toHaveLength(4); // first try plus 3 retries
-    expect(sleeps).toEqual([1000, 2000, 4000]);
+    expect(calls).toHaveLength(4); // first try plus 3 retries (this clock never moves, so the deadline never ends it; see http.test.ts)
+    expect(sleeps).toEqual([500, 1000, 2000]);
   });
 
   test("retries 5xx too, but not other 4xx", async () => {
@@ -230,7 +230,7 @@ describe("HTTP 429 and errors", () => {
     const { client, calls, sleeps } = setup({ "/movie/603": [reset, json(matrixDetails)] });
     expect((await client.getTitleDetails("movie", 603))?.title).toBe("The Matrix");
     expect(calls).toHaveLength(2);
-    expect(sleeps).toEqual([1000]);
+    expect(sleeps).toEqual([500]);
   });
 
   test("a persistent connection reset ends in TmdbError after the retry bound", async () => {
@@ -263,8 +263,8 @@ describe("HTTP 429 and errors", () => {
     expect(retryDelayMs("3", 0, now)).toBe(3000);
     expect(retryDelayMs("Fri, 06 Nov 2026 12:00:05 GMT", 0, now)).toBe(5000);
     expect(retryDelayMs("600", 0, now)).toBe(TMDB_MAX_BACKOFF_MS);
-    expect(retryDelayMs(null, 2, now)).toBe(4000);
-    expect(retryDelayMs("garbage", 1, now)).toBe(2000);
+    expect(retryDelayMs(null, 2, now)).toBe(2000);
+    expect(retryDelayMs("garbage", 1, now)).toBe(1000);
   });
 });
 
