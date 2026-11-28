@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { useSignedOutCover } from "./signed-out-cover";
 
 interface Tab {
   href: "/" | "/search" | "/lists" | "/profile";
@@ -71,15 +72,22 @@ function isActive(pathname: string, href: Tab["href"]): boolean {
   return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-/** The fixed bottom tab bar. It lives in the shared layout, so it never re-renders on a tab switch. */
+/**
+ * The fixed bottom tab bar. It lives in the shared layout, so it never
+ * re-renders on a tab switch. Inert while the signed-out screen covers it
+ * (issue 151). The bar's background runs edge to edge; its tabs keep clear of
+ * the side safe areas of a phone in landscape (issue 153).
+ */
 export function TabBar() {
   const pathname = usePathname();
+  const covered = useSignedOutCover();
   return (
     <nav
       aria-label="Main"
+      inert={covered}
       className="shrink-0 border-t border-hairline bg-bar pb-[env(safe-area-inset-bottom)]"
     >
-      <ul className="flex h-[var(--tab-bar-height)]">
+      <ul className="flex h-[var(--tab-bar-height)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
         {TABS.map((tab) => {
           const active = isActive(pathname, tab.href);
           return (

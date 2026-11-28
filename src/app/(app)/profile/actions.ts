@@ -4,7 +4,7 @@
 // resolves the user from the session cookie, never from client input, calls
 // core, and words core's typed errors for the screen. Every check lives in core.
 
-import { changeCountry, type StreamingService } from "@/core/settings/profile";
+import { changeCountry, getProfileSettings, type ProfileSettings, type StreamingService } from "@/core/settings/profile";
 import { updateUserSettings, type CoreError, type Result } from "@/core/library";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 
@@ -44,6 +44,23 @@ async function run<T>(fn: (userId: string) => Promise<Result<T>>): Promise<Actio
 /** Saves the country and returns its streaming services. */
 export async function changeCountryAction(country: string): Promise<ActionResult<StreamingService[]>> {
   return run((userId) => changeCountry(userId, country));
+}
+
+/**
+ * Reads the Profile settings again, for the services list's Try again after
+ * TMDB failed (issue 32 item 3). A read only: it saves nothing, so a retry
+ * can't change the user's settings. It returns the saved country with that
+ * country's services and the country list.
+ */
+export async function reloadSettingsAction(): Promise<
+  ActionResult<Pick<ProfileSettings, "countries" | "services" | "servicesUnavailable"> & { country: string }>
+> {
+  return run(async (userId) => {
+    const read = await getProfileSettings(userId);
+    if (!read.ok) return read;
+    const { settings, countries, services, servicesUnavailable } = read.value;
+    return { ok: true, value: { country: settings.country, countries, services, servicesUnavailable } };
+  });
 }
 
 /** Replaces the saved streaming services. */
