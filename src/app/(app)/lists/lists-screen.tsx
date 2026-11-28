@@ -16,7 +16,7 @@ import { listFromParam, type ListRow, type ListRowsPage } from "@/core/lists";
 import { formatTitleKey, toTitleId } from "@/core/title-id";
 import type { ListStatus, TitleId } from "@/core/types";
 import { FilterControl } from "../_components/filter-control";
-import { noteTitleChange } from "../library-changes";
+import { startTitleChange } from "../library-changes";
 import { Poster } from "../_components/poster";
 import { RatingSheet } from "../_components/rating-sheet";
 import { Stars } from "../_components/stars";
@@ -546,8 +546,9 @@ export function ListsScreen({
   /**
    * A write to one title. It is noted in shown.ts (startSave): a reload already under way then knows its read may be
    * older than this write, and a fresh render of Lists takes it (`showUnderWay` while it is under way, its outcome
-   * once it answers). It counts in writesInFlight, so a reload waits for it before reading. It tells any "You might
-   * also like" row kept for Back to read again (library-changes). `undoes`, for an Undo, is the outcome it undoes.
+   * once it answers). It counts in writesInFlight, so a reload waits for it before reading. It marks the title as
+   * having a write on its way until it settles, then tells any "You might also like" row kept for Back, and Search, to
+   * read again (library-changes, issue 191). `undoes`, for an Undo, is the outcome it undoes.
    */
   async function write(
     ref: TitleId,
@@ -556,12 +557,13 @@ export function ListsScreen({
     undoes?: ActionOutcome,
   ): Promise<ActionResult<ActionOutcome>> {
     const save = startSave(userId, ref, showUnderWay, undoes);
+    const finishChange = startTitleChange(ref);
     const pending = call(action);
     writesInFlight.add(pending);
     const result = await pending;
     writesInFlight.delete(pending);
     finishSave(save, result.ok ? result.value : null);
-    noteTitleChange(ref);
+    finishChange();
     return result;
   }
 

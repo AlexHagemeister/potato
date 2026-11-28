@@ -16,6 +16,7 @@ import { DEFAULT_DECK_CHOICE } from "@/core/filters";
 import type { UndoInput } from "@/core/library";
 import type { DeckResponse } from "@/app/api/deck/route";
 import type { DeckActionResult } from "./actions";
+import { getChangeVersion, getPendingTitles, titlesChangedSince } from "../library-changes";
 
 // ---- The server actions, mocked ----
 
@@ -366,15 +367,17 @@ describe("a failed Undo leaves the state honest", () => {
     expect(snapshot().notice?.message).toBe("That changed somewhere else.");
     expect(snapshot().toast).toBeNull();
     expect(snapshot().undoing).toBe(false);
-    // No second try: the Undo is spent.
+    // No second try after an answer that refused it: the Undo is spent (issue 176 offers it again only with no answer).
     await store.undoLastSort();
     expect(undosSent()).toHaveLength(1);
   });
 
-  test("thrown (no connection): the same, with the connection message", async () => {
+  test("thrown (no connection): the card leaves, and the same Undo is offered again (issue 176)", async () => {
     store.sortCard("pass", CARDS[0]);
-    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    const outcome = { previous: null, current: row(101, {}) };
+    answerSort(0, { ok: true, outcome });
     await settle();
+    const firstToast = snapshot().toast!;
     undoAnswer = async () => {
       throw new Error("network down");
     };
@@ -382,6 +385,167 @@ describe("a failed Undo leaves the state honest", () => {
     expect(queued(101)).toBe(false);
     expect(snapshot().notice?.message).toBe("Couldn't undo. Check your connection.");
     expect(snapshot().undoing).toBe(false);
+    // Offered again beside the notice, as a new toast (a full window of its own) with the sort's own words.
+    const again = snapshot().toast!;
+    expect(again.message).toBe("Passed");
+    expect(again.id).not.toBe(firstToast.id);
+
+    // Back online: the retry sends the same outcome, the card comes back, and the notice goes.
+    undoAnswer = async () => ({ ok: true, outcome: { previous: null, current: null } });
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(2);
+    expect(undosSent()[1]).toEqual({ ref: { mediaType: "movie", tmdbId: 101 }, outcome });
+    expect(undosSent()[1].outcome).toBe(undosSent()[0].outcome);
+    expect(top()).toBe(101);
+    expect(snapshot().notice).toBeNull();
+    expect(snapshot().toast).toBeNull();
+    // Spent once it lands.
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(2);
+  });
+
+  test("thrown on a Seen sort with a rating and review: the retry sends that Seen outcome back byte for byte", async () => {
+    const outcome = {
+      previous: PREVIOUS.seen(101),
+      current: row(101, { status: "watchlist" }),
+    };
+    store.sortCard("watchlist", CARDS[0]);
+    answerSort(0, { ok: true, outcome });
+    await settle();
+    undoAnswer = async () => {
+      throw new Error("network down");
+    };
+    await store.undoLastSort();
+    expect(snapshot().toast?.message).toBe("Added to Watchlist");
+    undoAnswer = async () => ({ ok: true, outcome: { previous: null, current: null } });
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(2);
+    expect(undosSent()[1].outcome).toEqual(outcome);
+    const sent = undosSent()[1].outcome as { previous: Record<string, unknown> };
+    expect(sent.previous.rating).toBe(7.5);
+    expect(sent.previous.review).toBe("Slow start, great last act.\nWould watch again.");
+    expect(sent.previous.updatedAt).toBe("2026-10-03T08:30:15.123Z");
+  });
+
+  test("Seen it with a rating and review, Undo thrown: offered again, and the retry sends the Seen save's outcome", async () => {
+    const outcome = {
+      previous: null,
+      current: row(101, { status: "seen", rating: 8.5, review: "Écoute: still great.\nSecond line ☕" }),
+    };
+    seenAnswer = async () => ({ ok: true, outcome: structuredClone(outcome) as never });
+    expect(await store.markCardSeen(CARDS[0], 8.5, "Écoute: still great.\nSecond line ☕")).toBeNull();
+    undoAnswer = async () => {
+      throw new Error("network down");
+    };
+    await store.undoLastSort();
+    // The Seen row stands: the card stays out of the deck, and the Undo is on offer again.
+    expect(queued(101)).toBe(false);
+    expect(snapshot().toast?.message).toBe("Marked as seen");
+    undoAnswer = async () => ({ ok: true, outcome: { previous: null, current: null } });
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(2);
+    expect(undosSent()[1].outcome).toEqual(outcome);
+    expect(top()).toBe(101);
+  });
+
+  test("thrown, then the retry is refused (the first try had landed): the sort's Undo is spent and its error shows", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    undoAnswer = async () => {
+      throw new Error("answer lost");
+    };
+    await store.undoLastSort();
+    undoAnswer = async () => ({ ok: false, stale: true, error: "Couldn't undo: this title changed since." });
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(2);
+    expect(snapshot().notice?.message).toBe("Couldn't undo: this title changed since.");
+    expect(snapshot().toast).toBeNull();
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(2);
+  });
+
+  test("thrown: the Undo offered again ends when its toast runs out", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    undoAnswer = async () => {
+      throw new Error("network down");
+    };
+    await store.undoLastSort();
+    store.dismissToast(snapshot().toast!.id);
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(1);
+  });
+
+  test("thrown after a settings change ended the Undo window: nothing is offered again", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    const answer = deferred<DeckActionResult>();
+    undoAnswer = () => answer.promise;
+    const undoing = store.undoLastSort();
+    await settle();
+    store.startDeck(`user-${userSeq}`, "US:8", DEFAULT_DECK_CHOICE);
+    answer.reject(new Error("network down"));
+    await undoing;
+    expect(snapshot().notice?.message).toBe("Couldn't undo. Check your connection.");
+    expect(snapshot().toast).toBeNull();
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(1);
+  });
+
+  // reset() does not move the Undo window, so only the generation check in undoLastSort keeps a failed Undo from
+  // being offered again to the next user. These pin it.
+  test("thrown after the user changed mid-Undo: the late failure shows nothing and offers nothing to the new user", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    const answer = deferred<DeckActionResult>();
+    undoAnswer = () => answer.promise;
+    const undoing = store.undoLastSort();
+    await settle();
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    answer.reject(new Error("network down"));
+    await undoing;
+    expect(snapshot().notice).toBeNull();
+    expect(snapshot().toast).toBeNull();
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(1);
+  });
+
+  test("a late answer after the user changed mid-Undo does nothing to the new user's deck", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    const answer = deferred<DeckActionResult>();
+    undoAnswer = () => answer.promise;
+    const undoing = store.undoLastSort();
+    await settle();
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    const before = snapshot();
+    answer.resolve({ ok: false, stale: true, error: "Couldn't undo: this title changed since." });
+    await undoing;
+    expect(snapshot().notice).toBeNull();
+    expect(snapshot().toast).toBeNull();
+    expect(snapshot().queue).toBe(before.queue);
+    expect(snapshot().undoing).toBe(before.undoing);
+  });
+
+  test("offered again, then the user changed: the old Undo is gone and sends nothing", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    undoAnswer = async () => {
+      throw new Error("network down");
+    };
+    await store.undoLastSort();
+    expect(snapshot().toast?.message).toBe("Passed");
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    expect(snapshot().toast).toBeNull();
+    undoAnswer = async () => ({ ok: true, outcome: { previous: null, current: null } });
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(1);
   });
 
   test("CURRENT BEHAVIOR, issue 84 item 1: a failed Undo of a kept-out card shows an error for a change never seen", async () => {
@@ -900,5 +1064,69 @@ describe("a resume keeps what the screen shows until an answer replaces it", () 
       store.holdReload(false);
       expect(reloads).toBe(1);
     });
+  });
+});
+
+describe("each deck write marks its title as on its way until it settles (issue 191)", () => {
+  const key = "movie:101";
+  const pendingNow = () => getPendingTitles().has(key);
+
+  test("a sort: pending from the tap until its answer, then the change is noted", async () => {
+    store.sortCard("pass", CARDS[0]);
+    expect(pendingNow()).toBe(true);
+    const at = getChangeVersion();
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    expect(pendingNow()).toBe(false);
+    expect(titlesChangedSince(at)).toEqual(new Set([key]));
+  });
+
+  test("a sort that fails with no connection still ends the mark", async () => {
+    store.sortCard("pass", CARDS[0]);
+    sortRequests[0].reply.reject(new Error("network down"));
+    await settle();
+    expect(pendingNow()).toBe(false);
+  });
+
+  test("a sort that settles after the user changed still ends the mark", async () => {
+    store.sortCard("pass", CARDS[0]);
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    expect(pendingNow()).toBe(false);
+  });
+
+  test("Seen it: pending while its save is on its way", async () => {
+    const answer = deferred<DeckActionResult>();
+    seenAnswer = () => answer.promise;
+    const saving = store.markCardSeen(CARDS[0], 8, null);
+    expect(pendingNow()).toBe(true);
+    answer.resolve({ ok: false, error: "Couldn't save. Try again." });
+    await saving;
+    expect(pendingNow()).toBe(false);
+  });
+
+  test("Undo: pending from the tap until the Undo's answer, whether it lands or fails", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    const answer = deferred<DeckActionResult>();
+    undoAnswer = () => answer.promise;
+    const undoing = store.undoLastSort();
+    expect(pendingNow()).toBe(true);
+    await settle();
+    expect(pendingNow()).toBe(true);
+    answer.reject(new Error("network down"));
+    await undoing;
+    expect(pendingNow()).toBe(false);
+  });
+
+  test("an Undo tapped while the sort is still saving: pending until both settle", async () => {
+    store.sortCard("pass", CARDS[0]);
+    const undoing = store.undoLastSort();
+    expect(pendingNow()).toBe(true);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await undoing;
+    expect(pendingNow()).toBe(false);
   });
 });
