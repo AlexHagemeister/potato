@@ -16,7 +16,8 @@
 //
 // Undo never discards a change made after its action: restoreTitleState is a
 // compare-and-set that refuses to touch a row that is no longer the action's
-// `current`. It does not repair a stale `previous`. Undoing the second of two
+// `current`. (The one gap is a removal undone twice, issue 193: see
+// restoreTitleState.) It does not repair a stale `previous`. Undoing the second of two
 // overlapping writes puts back the row from before both, so the first write's
 // change, which the second had already replaced, stays lost (issue 22).
 //
@@ -109,6 +110,27 @@ function checkIds(userId: unknown, ref: unknown): Result<{ userId: string; ref: 
 function conflict(before: TitleRecord | null, expected: TitleRecord["status"][]): Outcome {
   if (!before) return fail({ code: "not_found" });
   return fail({ code: "wrong_state", status: before.status, expected });
+}
+
+/**
+ * The row to word a refusal from: the title's row as it is now, read once
+ * more after the write changed nothing (issue 172). The statement's snapshot
+ * (`before`) is the row it first saw, and another write may have landed
+ * between that snapshot and the guarded write, so a refusal worded from it
+ * can name where the title was, not where it is (an undo of a rating edit
+ * that overlaps a removal would say stale_value for a title on no list).
+ *
+ * The refusal is already the answer, so a failed read never turns it into an
+ * outage: it falls back to the snapshot, the wording before this read
+ * existed. The read changes nothing.
+ */
+async function rowNow(userId: string, ref: TitleId, before: TitleRecord | null): Promise<TitleRecord | null> {
+  try {
+    const now = await getTitleState(userId, ref);
+    return now.ok ? now.value : before;
+  } catch {
+    return before;
+  }
 }
 
 /**
@@ -250,14 +272,18 @@ export function markSeen(
   return cardAction(userId, ref, { status: "seen", rating: input?.rating, review: input?.review }, options);
 }
 
-/** Runs an UPDATE guarded on the row's status and turns "no row changed" into not_found or wrong_state. */
+/**
+ * Runs an UPDATE guarded on the row's status and turns "no row changed" into not_found or wrong_state, worded from
+ * the row as it is now (rowNow). If the title left `expected` and came back to it between the statement and that
+ * read, the result is wrong_state with `expected` as its status: true of the row now, and trying again would work.
+ */
 async function guardedUpdate(userId: string, ref: TitleId, expected: TitleRecord["status"], set: SQL): Promise<Outcome> {
   const { before, written } = await withPrevious(
     userId,
     ref,
     sql`update title_status set ${set} where ${pk(userId, ref)} and status = ${expected} returning *`,
   );
-  return written ? ok({ previous: before, current: written }) : conflict(before, [expected]);
+  return written ? ok({ previous: before, current: written }) : conflict(await rowNow(userId, ref, before), [expected]);
 }
 
 /** A SQL condition: the row is Seen with exactly the rating and review the caller showed, compared as stored. */
@@ -266,13 +292,16 @@ function seenAsShown(shown: { rating: number; review: string | null }): SQL {
 }
 
 /**
- * The refusal when a write guarded by seenAsShown changed nothing. Still Seen
- * means the rating or review is not the one shown: say that (stale_value), not
- * "wrong state".
+ * The refusal when a write guarded by seenAsShown changed nothing, worded
+ * from the row as it is now (rowNow). Still Seen means the rating or review
+ * is not the one shown, or was not when the write ran: say that
+ * (stale_value), not "wrong state". Gone or on another list since is
+ * not_found or wrong_state.
  */
-function shownRefused(before: TitleRecord | null): Outcome {
-  if (before?.status === "seen") return fail({ code: "stale_value", status: "seen" });
-  return conflict(before, ["seen"]);
+async function shownRefused(userId: string, ref: TitleId, before: TitleRecord | null): Promise<Outcome> {
+  const row = await rowNow(userId, ref, before);
+  if (row?.status === "seen") return fail({ code: "stale_value", status: "seen" });
+  return conflict(row, ["seen"]);
 }
 
 /**
@@ -312,7 +341,7 @@ export async function updateRatingReview(
     r,
     sql`update title_status set ${sql.join(sets, sql`, `)} where ${pk(u, r)} and ${seenAsShown(was.value)} returning *`,
   );
-  return written ? ok({ previous: before, current: written }) : shownRefused(before);
+  return written ? ok({ previous: before, current: written }) : shownRefused(u, r, before);
 }
 
 /**
@@ -395,7 +424,7 @@ export async function removeRatingReview(userId: string, ref: TitleId, shown: Sh
     r,
     sql`delete from title_status where ${pk(u, r)} and ${seenAsShown(planned.value)} returning *`,
   );
-  return deleted ? ok({ previous: deleted, current: null }) : shownRefused(before);
+  return deleted ? ok({ previous: deleted, current: null }) : shownRefused(u, r, before);
 }
 
 /** Parses one side of an undo input. Null stays null. `now` is the server's clock, which bounds the state's dates. */
@@ -417,7 +446,12 @@ function parseSide(input: unknown, ref: TitleId, now: Date): Result<TitleRecord 
  * changes and the result is wrong_state (the row is somewhere else),
  * stale_value (`current` is Seen and the row is still Seen, but edited since
  * or holding another rating or review: issue 94), or not_found (the row is
- * gone). So a stale undo never discards a newer change.
+ * gone). So a stale undo never discards a newer change, with one gap: the
+ * undo of a removal. Its `current` is null, so there is no updated_at to
+ * compare, and the only check is that no row exists now. An undo of a removal
+ * that landed, sent again after the title was removed again elsewhere, puts
+ * the row back a second time (issue 193, open). Each refusal is worded from
+ * the row as it is now, not the statement's snapshot (issue 172).
  *
  * Each state's dates must be ones an action could have returned: a Date or a
  * string with an explicit offset, no earlier than UNDO_DATE_FLOOR and no later
@@ -454,13 +488,16 @@ export async function restoreTitleState(userId: string, ref: TitleId, undo: Undo
       : sql`status = ${c.status} and updated_at = ${c.updatedAt.toISOString()}`
     : null;
   /**
-   * The refusal when the row is no longer the action's `current`. Still Seen, as `current` was, means the row was
-   * edited since or holds another rating or review: stale_value, as shownRefused says it (issue 94).
+   * The refusal when the row is no longer the action's `current`, worded from the row as it is now (rowNow, issue
+   * 172). Still Seen, as `current` was, means the row was edited since or holds another rating or review:
+   * stale_value, as shownRefused says it (issue 94).
    */
-  const refused = (before: TitleRecord | null, current: TitleRecord): Outcome =>
-    before?.status === "seen" && current.status === "seen"
+  const refused = async (before: TitleRecord | null, current: TitleRecord): Promise<Outcome> => {
+    const row = await rowNow(u, r, before);
+    return row?.status === "seen" && current.status === "seen"
       ? fail({ code: "stale_value", status: "seen" })
-      : conflict(before, [current.status]);
+      : conflict(row, [current.status]);
+  };
 
   return guardUser(async () => {
     if (!p && c && isCurrent) {
@@ -487,7 +524,9 @@ export async function restoreTitleState(userId: string, ref: TitleId, undo: Undo
             on conflict (user_id, media_type, tmdb_id) do nothing
             returning *`,
       );
-      return written ? ok({ previous: null, current: written }) : conflict(before, []);
+      // Refused: a row was there when the insert ran. Word it from the row now, so a row removed again since says
+      // not_found, and one that moved says where it is.
+      return written ? ok({ previous: null, current: written }) : conflict(await rowNow(u, r, before), []);
     }
 
     // The action changed the row: set every column back, if it is still that row.

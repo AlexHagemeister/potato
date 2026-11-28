@@ -207,11 +207,56 @@ describe("parseTitleRecord (undo input)", () => {
     expect(parsed.ok && parsed.value.skipUntil?.toISOString()).toBe(expected);
   });
 
+  // Issue 172: JavaScript reads these as other days (Feb 30 as March 2) instead of refusing them.
+  test.each<[string, string]>([
+    ["February 30", "2026-02-30T00:00:00Z"],
+    ["February 29 outside a leap year", "2026-02-29T00:00:00.000Z"],
+    ["April 31", "2026-04-31T12:00:00.000Z"],
+    ["day 0", "2026-03-00T00:00:00.000Z"],
+    ["hour 24", "2026-03-01T24:00:00.000Z"],
+    ["minute 60", "2026-03-01T10:60:00.000Z"],
+    ["second 60", "2026-03-01T10:00:60.000Z"],
+    ["an offset of 24 hours", "2026-03-01T10:00:00.000+24:00"],
+    ["an offset minute of 60", "2026-03-01T10:00:00.000+05:60"],
+  ])("rejects %s, naming the rule", (_name, createdAt) => {
+    expect(parseTitleRecord({ ...seen, createdAt }, ref, now)).toEqual({
+      ok: false,
+      error: { code: "invalid_snapshot", message: "createdAt names a day, time, or offset that does not exist" },
+    });
+  });
+
+  test("accepts every real day of the year, as toISOString writes it, leap days included", () => {
+    const leapNow = new Date("2028-12-31T00:00:00.000Z");
+    for (const year of [2026, 2028]) {
+      for (let day = new Date(Date.UTC(year, 0, 1)); day.getUTCFullYear() === year; day = new Date(day.getTime() + DAY_MS)) {
+        const at = new Date(day.getTime() + 23 * 3_600_000 + 59 * 60_000 + 59_999).toISOString();
+        const parsed = parseTitleRecord({ ...seen, createdAt: at, updatedAt: at }, ref, leapNow);
+        expect([at, parsed.ok && parsed.value.createdAt.toISOString()]).toEqual([at, at]);
+      }
+    }
+  });
+
+  // Issue 172: the message says which field broke which rule, so a caller that sent it can fix it.
+  test.each<[string, Record<string, unknown>, string]>([
+    ["no offset", { createdAt: "2026-11-27T10:00:00.000" }, 'createdAt must be an ISO 8601 date-time with an explicit offset ("Z" or "+hh:mm"), as toISOString writes it'],
+    ["a number", { updatedAt: Date.UTC(2026, 0, 1) }, "updatedAt must be a Date or an ISO 8601 string"],
+    ["a missing date", { updatedAt: undefined }, "updatedAt must be a Date or an ISO 8601 string"],
+    ["an invalid Date", { createdAt: new Date(Number.NaN) }, "createdAt names a day, time, or offset that does not exist"],
+    ["before the floor", { createdAt: "2025-12-31T23:59:59.999Z" }, "createdAt is before 2026-01-01T00:00:00.000Z, earlier than any action could have dated it"],
+    ["too far ahead", { updatedAt: "3000-01-01T00:00:00.000Z" }, "updatedAt is further past the server's clock than any action could have dated it"],
+    ["a skip with no offset", { status: "skipped", rating: null, review: null, skipUntil: "2026-01-15T00:00:00" }, 'skipUntil must be an ISO 8601 date-time with an explicit offset ("Z" or "+hh:mm"), as toISOString writes it'],
+    ["a skip with no date", { status: "skipped", rating: null, review: null, skipUntil: null }, "a skipped state needs a skipUntil"],
+    ["a skip too far ahead", { status: "skipped", rating: null, review: null, skipUntil: "9999-12-31T23:59:59.999Z" }, "skipUntil is further past the server's clock than any action could have dated it"],
+  ])("names the rule for a date with %s", (_name, change, message) => {
+    expect(parseTitleRecord({ ...seen, ...change }, ref, now)).toEqual({ ok: false, error: { code: "invalid_snapshot", message } });
+  });
+
   test("the skip allowance covers a Skip made now, with room to retune SKIP_DAYS", () => {
     expect(SKIP_DAYS * DAY_MS * 2).toBeLessThan(UNDO_SKIP_ALLOWANCE_MS);
   });
 
-  test("the offset pattern is the deck engine's: undo accepts a skipUntil exactly when the deck reads it as a time", () => {
+  // Apart from a day or time that does not exist (above), which the deck reads as another day and undo refuses.
+  test("the offset pattern is the deck engine's: undo accepts a real skipUntil exactly when the deck reads it as a time", () => {
     const late = new Date("2026-03-01T00:00:00.000Z");
     for (const text of [
       "2026-01-15T00:00:00.000Z",

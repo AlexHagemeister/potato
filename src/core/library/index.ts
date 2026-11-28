@@ -19,6 +19,7 @@ export {
   getTitleStatesFor,
   getTopRatedSeen,
   getUserTitleStates,
+  hasAnyTitleRow,
   readChangedElsewhere,
 } from "./queries";
 export {
