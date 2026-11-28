@@ -220,8 +220,8 @@ export function TitleScreen({ card }: { card: Card }) {
   /**
    * A change the kept Lists rows couldn't take settled after Back. The refresh on leaving ran without it, so refresh
    * now, but only while Lists is the screen showing: a refresh starts it over from the server. On any other screen,
-   * Lists is marked to reload when Back next brings it up. Search fetches afresh on every visit, and the Lists tab
-   * reads the server when tapped.
+   * Lists is marked to reload when Back next brings it up. Search reads a row's status again when its save lands
+   * (noteTitleChange in landed), and the Lists tab reads the server when tapped.
    */
   function refreshAfterLeaving() {
     if (!gone.current) return;

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { SEARCH_QUERY_MAX_LENGTH } from "@/core/search/constants";
+import { SEARCH_QUERY_MAX_LENGTH, SEARCH_STATUS_MAX_TITLES } from "@/core/search/constants";
 import { mergeSearchPages } from "@/core/search/merge";
 import type { SearchPage, SearchResult } from "@/core/search/types";
 import { formatTitleKey, parseTitleKey } from "@/core/title-id";
@@ -19,9 +19,10 @@ import { readSearchStatuses } from "./actions";
 // query lives in the URL (?q=), so Back from a card and a reload come back to
 // the same query. Back also comes back to the same rows (Show more pages
 // included) and scroll position, kept in this module when a result is opened
-// (#69). A reload, a new query, and Clear start from the first page. A row
-// whose title was sorted since its results were read (on the card opened from
-// it) shows no status until its status is read again (library-changes).
+// (#69). A reload, a new query, and Clear start from the first page. Kept rows
+// show no status until every row's status is read again, and a row whose title
+// is sorted later (a card's save landing after Back, library-changes) is read
+// again too.
 
 /** Wait this long after the last keystroke before searching. */
 const DEBOUNCE_MS = 300;
@@ -33,8 +34,19 @@ const STATUS_WORDS: Record<TitleStatus, string> = {
   skipped: "Skipped",
 };
 
-/** `version`: the change version (library-changes) the rows' statuses are at least as new as. */
-type Results = { kind: "results"; page: SearchPage; results: SearchResult[]; more: "idle" | "loading" | "error"; version: number };
+/**
+ * `version`: the change version (library-changes) the rows' statuses are at least as new as. `recheck`: rows kept
+ * for Back, whose statuses are all read again once before any shows (a save whose answer was lost, or a change made
+ * on another device, never reaches the change log).
+ */
+type Results = {
+  kind: "results";
+  page: SearchPage;
+  results: SearchResult[];
+  more: "idle" | "loading" | "error";
+  version: number;
+  recheck?: boolean;
+};
 
 /** An answer from /api/search, with the query and attempt it answers. */
 type Fetched = { query: string; attempt: number } & (Failed | Results);
@@ -47,15 +59,15 @@ type View = { kind: "idle" } | { kind: "loading" } | Failed | (Results & { stale
 /**
  * The results showing when a result was opened, and where the list was scrolled, so Back from its card shows them
  * again (#69). Kept by a result tap, and dropped by any other link tapped on Search (a tab) and by a query edit, so
- * only Back to the screen a result was opened from shows them. It lives as long as the page does, so a reload
- * starts over.
+ * only Back to the screen a result was opened from shows them, and once: a restore drops them (Back, Forward, Back
+ * then starts from the first page). It lives as long as the page does, so a reload starts over.
  */
 let kept: { results: Fetched & Results; scrollTop: number } | null = null;
 
 /** The kept results, if they answer the query this screen arrived with and their statuses can be brought up to date. */
 function keptFor(query: string): (Fetched & Results) | null {
   if (!kept || kept.results.query !== query || titlesChangedSince(kept.results.version) === null) return null;
-  return { ...kept.results, attempt: 0, more: "idle" };
+  return { ...kept.results, attempt: 0, more: "idle", recheck: true };
 }
 
 async function fetchResults(query: string, page: number, signal: AbortSignal): Promise<SearchResponse> {
@@ -265,20 +277,24 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     };
   }, [trimmed, attempt, arrivedWith, restoredFor]);
 
-  // A title sorted since the rows' statuses were read (on the card opened from a row; its save can land after
-  // Back) shows no status until its status is read again, with no search and no TMDB call. If that read fails, or
-  // the change log can't say which titles changed, the screen searches again from the first page, as a fresh visit
-  // does.
+  // Rows kept for Back read every row's status once, and any title sorted since the rows' statuses were read (on the
+  // card opened from a row; its save can land after Back) is read again. Until its read lands a row shows no status.
+  // No search and no TMDB call. If a read fails, or the change log can't say which titles changed, the screen
+  // searches again from the first page, as a fresh visit does. A save still on its way when the read is answered is
+  // not seen until it lands (the change log notes a save only once it settles).
   const changeVersion = useSyncExternalStore(subscribeTitleChanges, getChangeVersion, getServerChangeVersion);
   const shown = fetched?.kind === "results" ? fetched : null;
   const sinceRead = shown ? titlesChangedSince(shown.version) : null;
   const lost = shown !== null && sinceRead === null;
-  const toRead = shown && sinceRead ? shown.results.map((r) => formatTitleKey(r)).filter((k) => sinceRead.has(k)) : [];
+  const recheck = shown?.recheck === true;
+  const toRead =
+    shown && (recheck || sinceRead) ? shown.results.map((r) => formatTitleKey(r)).filter((k) => recheck || sinceRead!.has(k)) : [];
   const toReadKeys = toRead.join(" ");
   const shownQuery = shown?.query;
   const shownAttempt = shown?.attempt;
   useEffect(() => {
-    if (shownQuery === undefined || (!lost && toReadKeys === "")) return;
+    // Only for the rows answering the box: not dimmed rows of an older query, nor rows behind a search already re-run.
+    if (shownQuery !== trimmed || shownAttempt !== attempt || (!lost && toReadKeys === "")) return;
     let live = true;
     const startOver = () => {
       if (!live) return;
@@ -289,7 +305,15 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     // Read before the action is sent: a sort that lands while it runs counts as newer.
     const version = getChangeVersion();
     const refs = toReadKeys.split(" ").flatMap((key) => parseTitleKey(key) ?? []);
-    const read = lost ? Promise.resolve(null) : readSearchStatuses(refs).catch(() => null);
+    // In pieces core accepts: kept rows can pass the per-read cap after many Show more taps.
+    const pieces: (typeof refs)[] = [];
+    for (let i = 0; i < refs.length; i += SEARCH_STATUS_MAX_TITLES) pieces.push(refs.slice(i, i + SEARCH_STATUS_MAX_TITLES));
+    const read = lost
+      ? Promise.resolve(null)
+      : Promise.all(pieces.map((piece) => readSearchStatuses(piece))).then(
+          (answers) => (answers.some((a) => a === null) ? null : answers.flatMap((a) => a ?? [])),
+          () => null,
+        );
     void read.then((statuses) => {
       if (!live) return;
       if (!statuses) return startOver();
@@ -303,6 +327,8 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
                 return now.has(key) ? { ...r, status: now.get(key) ?? null } : r;
               }),
               version: Math.max(f.version, version),
+              // Rows a Show more added during the read were read by that search.
+              recheck: false,
             }
           : f,
       );
@@ -310,12 +336,16 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     return () => {
       live = false;
     };
-  }, [shownQuery, shownAttempt, lost, toReadKeys, changeVersion]);
+  }, [shownQuery, shownAttempt, trimmed, attempt, lost, toReadKeys, changeVersion]);
 
-  // Back to kept rows puts the list where it was. The scroller is the shell's <main>.
+  // Back to kept rows puts the list where it was. The scroller is the shell's <main>. The kept rows serve this one
+  // Back: a later return to this history entry (Forward, say) searches from the first page.
   useLayoutEffect(() => {
     const main = list.current?.closest("main");
     if (main && restored) main.scrollTop = restored.scrollTop;
+  }, [restored]);
+  useEffect(() => {
+    if (restored) kept = null;
   }, [restored]);
 
   /** A result was tapped: keep what shows, so Back from its card comes back to it. */
@@ -329,15 +359,18 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     const controller = new AbortController();
     moreAbort.current = controller;
     const current = fetched;
-    setFetched({ ...current, more: "loading" });
+    // Applied to the rows as they are then, so a status read that lands meanwhile is kept.
+    const update = (change: (f: Fetched & Results) => Fetched & Results) =>
+      setFetched((f) => (f?.kind === "results" && f.query === current.query && f.attempt === current.attempt ? change(f) : f));
+    update((f) => ({ ...f, more: "loading" }));
     try {
       const body = await fetchResults(current.page.query, current.page.page + 1, controller.signal);
       if (controller.signal.aborted) return;
       if (!body.ok) {
-        setFetched({ ...current, more: "error" });
+        update((f) => ({ ...f, more: "error" }));
         return;
       }
-      setFetched({ ...current, page: body.page, results: mergeSearchPages(current.results, body.page.results), more: "idle" });
+      update((f) => ({ ...f, page: body.page, results: mergeSearchPages(f.results, body.page.results), more: "idle" }));
     } catch {
       // Aborted: the query changed.
     }
@@ -422,7 +455,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
           >
             {view.results.map((r) => {
               const key = formatTitleKey(r);
-              return <ResultRow key={key} result={r} unsure={sinceRead === null || sinceRead.has(key)} />;
+              return <ResultRow key={key} result={r} unsure={recheck || sinceRead === null || sinceRead.has(key)} />;
             })}
           </ul>
           {!view.stale && view.page.page < view.page.totalPages && (

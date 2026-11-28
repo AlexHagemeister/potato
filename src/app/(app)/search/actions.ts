@@ -4,9 +4,10 @@
 // resolves the user from the session cookie, never from client input, and
 // calls core, which checks the titles. It reads; it writes nothing.
 //
-// A server action, unlike the search itself (/api/search): a page's actions
-// run one at a time, in order, so a read sent on Back from a title card waits
-// behind a sort that card sent, and sees it.
+// A server action rather than a route: it is a small read the screen makes
+// after Back from a title card. It is not ordered behind a save that card
+// still has on its way (a review walk saw it answered first), so the screen
+// also reads again when that save lands (library-changes).
 
 import { getSearchStatuses, type SearchStatus } from "@/core/search";
 import { getCurrentUserForRequest } from "@/lib/current-user";

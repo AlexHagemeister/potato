@@ -126,6 +126,7 @@ function statusReader(states: readonly UserTitleState[], now: Date): (ref: Title
   };
 }
 
+/** Bad input to the search service, the query, page, or title list (getStatuses): its one input error code. */
 function invalid<T>(message: string): Result<T> {
   return fail({ code: "invalid_search_query", message });
 }
