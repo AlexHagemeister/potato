@@ -11,7 +11,14 @@ import type { TitleStatus } from "@/core/types";
 import type { SearchResponse } from "@/app/api/search/route";
 import { Poster } from "../_components/poster";
 import { Screen, ScreenTitle } from "../_shell/screen";
-import { getChangeVersion, getServerChangeVersion, subscribeTitleChanges, titlesChangedSince } from "../library-changes";
+import {
+  getChangeVersion,
+  getPendingTitles,
+  getServerChangeVersion,
+  getServerPendingTitles,
+  subscribeTitleChanges,
+  titlesChangedSince,
+} from "../library-changes";
 import { readSearchStatuses } from "./actions";
 
 // The Search tab: a query box and a list of results, each opening the full
@@ -280,9 +287,11 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
   // Rows kept for Back read every row's status once, and any title sorted since the rows' statuses were read (on the
   // card opened from a row; its save can land after Back) is read again. Until its read lands a row shows no status.
   // No search and no TMDB call. If a read fails, or the change log can't say which titles changed, the screen
-  // searches again from the first page, as a fresh visit does. A save still on its way when the read is answered is
-  // not seen until it lands (the change log notes a save only once it settles).
+  // searches again from the first page, as a fresh visit does. A row whose title has a save still on its way (tapped
+  // on the card, not yet answered) shows no status either, since any read may come before the server has the save,
+  // and reads again when it settles (#187).
   const changeVersion = useSyncExternalStore(subscribeTitleChanges, getChangeVersion, getServerChangeVersion);
+  const pending = useSyncExternalStore(subscribeTitleChanges, getPendingTitles, getServerPendingTitles);
   const shown = fetched?.kind === "results" ? fetched : null;
   const sinceRead = shown ? titlesChangedSince(shown.version) : null;
   const lost = shown !== null && sinceRead === null;
@@ -460,7 +469,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
           >
             {view.results.map((r) => {
               const key = formatTitleKey(r);
-              return <ResultRow key={key} result={r} unsure={recheck || sinceRead === null || sinceRead.has(key)} />;
+              return <ResultRow key={key} result={r} unsure={recheck || sinceRead === null || sinceRead.has(key) || pending.has(key)} />;
             })}
           </ul>
           {!view.stale && view.page.page < view.page.totalPages && (

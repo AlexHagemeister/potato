@@ -1,7 +1,7 @@
 // The title card's rule for the Undo on offer when a sort is tapped (issue 44 item 1). A tap takes the Undo toast
 // down at once. If the tap's save then fails, nothing changed, so that Undo is offered again: a failed tap never
 // costs the Undo of the tap before it (VISION invariant 2). It matters most after Remove rating, whose Undo is
-// the only way back to the rating and review.
+// the only way back to the rating and review. An Undo whose own request got no answer is offered again too.
 
 /**
  * The toast to show after a sort's save failed: the one that was up when the sort was tapped, as a new toast (a
@@ -17,4 +17,18 @@
 export function undoAfterFailedTap<T extends { id: number }>(kept: T | null, failure: { stale?: boolean }, nextId: () => number): T | null {
   if (!kept || failure.stale) return null;
   return { ...kept, id: nextId() };
+}
+
+/**
+ * The toast to show after an Undo failed (issue 176): the Undo just tapped, as a new toast with the same stored
+ * outcome, when its request got no answer at all (a dropped connection), so it can be tried again once the
+ * connection is back. After Remove rating, that Undo is the only way back to the rating and review. Null when the
+ * server answered with a refusal: trying again would be refused the same way.
+ *
+ * Trying again is safe even when the first request did reach the server and its answer was lost. The row is then
+ * already the one the Undo restores, no longer the one the action left, so core's compare-and-set refuses the second
+ * Undo as a change made since, and the card shows the row the server holds.
+ */
+export function undoAfterFailedUndo<T extends { id: number }>(spent: T, unanswered: boolean, nextId: () => number): T | null {
+  return unanswered ? { ...spent, id: nextId() } : null;
 }
