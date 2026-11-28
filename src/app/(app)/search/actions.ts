@@ -7,7 +7,8 @@
 // A server action rather than a route: it is a small read the screen makes
 // after Back from a title card. It is not ordered behind a save that card
 // still has on its way (a review walk saw it answered first), so the screen
-// also reads again when that save lands (library-changes).
+// shows no status for that title while the save is on its way, and reads it
+// again once the save settles (library-changes).
 
 import { getSearchStatuses, type SearchStatus } from "@/core/search";
 import { getCurrentUserForRequest } from "@/lib/current-user";

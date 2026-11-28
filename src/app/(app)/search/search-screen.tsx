@@ -20,6 +20,7 @@ import {
   titlesChangedSince,
 } from "../library-changes";
 import { readSearchStatuses } from "./actions";
+import { afterFailedStatusRead } from "./failed-status-read";
 
 // The Search tab: a query box and a list of results, each opening the full
 // card (VISION: Search). Results come from /api/search, which calls core. The
@@ -286,8 +287,9 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
 
   // Rows kept for Back read every row's status once, and any title sorted since the rows' statuses were read (on the
   // card opened from a row; its save can land after Back) is read again. Until its read lands a row shows no status.
-  // No search and no TMDB call. If a read fails, or the change log can't say which titles changed, the screen
-  // searches again from the first page, as a fresh visit does. A row whose title has a save still on its way (tapped
+  // No search and no TMDB call. If the change log can't say which titles changed, or the full read of rows kept for
+  // Back fails, the screen searches again from the first page, as a fresh visit does. A failed re-read of only the
+  // titles changed since keeps the rows, those titles showing no status (afterFailedStatusRead). A row whose title has a save still on its way (tapped
   // on the card, not yet answered) shows no status either, since any read may come before the server has the save,
   // and reads again when it settles (#187).
   const changeVersion = useSyncExternalStore(subscribeTitleChanges, getChangeVersion, getServerChangeVersion);
@@ -325,7 +327,10 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
         );
     void read.then((statuses) => {
       if (!live) return;
-      if (!statuses) return startOver();
+      if (!statuses) {
+        if (afterFailedStatusRead({ lost, recheck }) === "start_over") startOver();
+        return;
+      }
       const now = new Map(statuses.map((s) => [formatTitleKey(s), s.status]));
       setFetched((f) =>
         f?.kind === "results" && f.query === shownQuery && f.attempt === shownAttempt
@@ -345,7 +350,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     return () => {
       live = false;
     };
-  }, [shownQuery, shownAttempt, trimmed, attempt, lost, toReadKeys, changeVersion]);
+  }, [shownQuery, shownAttempt, trimmed, attempt, lost, recheck, toReadKeys, changeVersion]);
 
   // Back to kept rows puts the list where it was. The scroller is the shell's <main>. The kept rows serve this one
   // Back: a later return to this history entry (Forward, say) searches from the first page.

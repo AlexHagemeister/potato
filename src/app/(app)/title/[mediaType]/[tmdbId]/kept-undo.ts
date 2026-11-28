@@ -23,11 +23,16 @@ export function undoAfterFailedTap<T extends { id: number }>(kept: T | null, fai
  * The toast to show after an Undo failed (issue 176): the Undo just tapped, as a new toast with the same stored
  * outcome, when its request got no answer at all (a dropped connection), so it can be tried again once the
  * connection is back. After Remove rating, that Undo is the only way back to the rating and review. Null when the
- * server answered with a refusal: trying again would be refused the same way.
+ * server answered: a refusal because the title changed, or bad input, would be refused the same way again. One
+ * answered failure is not like that: the server's own error ("Couldn't undo. Try again."), after which nothing was
+ * written and a retry would be as safe as here. It brings no Undo back either, by choice (PR 190, judgment call 5),
+ * so that message asks for a retry the card no longer offers. Whether to offer it there too is open (issue 176).
  *
  * Trying again is safe even when the first request did reach the server and its answer was lost. The row is then
  * already the one the Undo restores, no longer the one the action left, so core's compare-and-set refuses the second
- * Undo as a change made since, and the card shows the row the server holds.
+ * Undo as a change made since, and the card shows the row the server holds. One exception, older than this rule: the
+ * Undo of a removal (Remove rating) has no row to compare, only "no row yet", so if the rating is removed again
+ * elsewhere meanwhile, the retry puts it back (issue 193).
  */
 export function undoAfterFailedUndo<T extends { id: number }>(spent: T, unanswered: boolean, nextId: () => number): T | null {
   return unanswered ? { ...spent, id: nextId() } : null;

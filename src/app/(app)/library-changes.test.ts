@@ -99,6 +99,14 @@ describe("startTitleChange (issue 187)", () => {
     expect(getPendingTitles()).not.toBe(during);
   });
 
+  test("with nothing pending, the snapshot is the server's own object, so hydration renders nothing again", () => {
+    expect(getPendingTitles()).toBe(getServerPendingTitles());
+    const finish = startTitleChange(arrival);
+    expect(getPendingTitles()).not.toBe(getServerPendingTitles());
+    finish();
+    expect(getPendingTitles()).toBe(getServerPendingTitles());
+  });
+
   test("the server renders nothing pending", () => {
     const finish = startTitleChange(arrival);
     expect(getServerPendingTitles().size).toBe(0);
