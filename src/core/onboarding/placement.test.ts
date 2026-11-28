@@ -5,7 +5,9 @@ import {
   ARROW_INSET,
   hintBoxes,
   placeHint,
+  placeTabHint,
   SPOT_GAP,
+  TAB_RING_INSET,
   type Box,
   type HintInput,
   type HintPlacement,
@@ -172,5 +174,52 @@ describe("placeHint", () => {
         }
       }
     }
+  });
+});
+
+/** The tab bar's Profile tab on the same phone: the last of four equal tabs in the 56px bar at the bottom. */
+function profileTab(width: number, height: number): Box {
+  return { top: height - 56, bottom: height, left: (width * 3) / 4, right: width };
+}
+
+describe("placeTabHint", () => {
+  for (const [w, h] of SIZES) {
+    test(`${w} by ${h}: the arrow's tip is on the Profile tab's centre, just above its ring`, () => {
+      const input = { ...phone(w, h, 0), tab: profileTab(w, h) };
+      const p = shown(placeTabHint(input));
+      const { tip } = hintBoxes(p, input);
+      expect(tip.x).toBeCloseTo((input.tab.left + input.tab.right) / 2, 6);
+      expect(tip.y).toBe(input.tab.top + TAB_RING_INSET - 2);
+      expect(p.arrowX).toBeGreaterThanOrEqual(ARROW_INSET);
+      expect(p.arrowX).toBeLessThanOrEqual(input.width - ARROW_INSET);
+    });
+
+    test(`${w} by ${h}: the label sits where a button hint's does, above the buttons, covering none and on screen`, () => {
+      const input = { ...phone(w, h, 0), tab: profileTab(w, h) };
+      const p = shown(placeTabHint(input));
+      const { label } = hintBoxes(p, input);
+      expect(p.top).toBe(shown(placeHint(phone(w, h, 3))).top);
+      for (const b of input.buttons) expect(intersects(label, b)).toBe(false);
+      expect(intersects(label, input.tab)).toBe(false);
+      expect(label.left).toBeGreaterThanOrEqual(16);
+      expect(label.right).toBeLessThanOrEqual(w - TAB_RING_INSET);
+    });
+  }
+
+  test("at 320 wide the label moves just past the row's edge so the arrow clears its rounded corner", () => {
+    const input = { ...phone(320, 568, 0), tab: profileTab(320, 568) };
+    const p = shown(placeTabHint(input));
+    expect(p.left + input.width).toBeGreaterThan(320 - 16);
+    expect(p.arrowX).toBe(input.width - ARROW_INSET);
+  });
+
+  test("it hides rather than cover the deck's top row or an error notice", () => {
+    const input = { ...phone(390, 844, 0), tab: profileTab(390, 844) };
+    const { label } = hintBoxes(shown(placeTabHint(input)), input);
+    expect(placeTabHint({ ...input, keepClear: [{ ...label, left: 100, right: 200 }] })).toEqual({ kind: "hidden" });
+  });
+
+  test("no buttons on screen: hidden", () => {
+    expect(placeTabHint({ ...phone(390, 844, 0), buttons: [], tab: profileTab(390, 844) })).toEqual({ kind: "hidden" });
   });
 });

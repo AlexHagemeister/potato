@@ -6,26 +6,19 @@ import {
   doneKey,
   FIRST_PROGRESS,
   HINTS,
+  hintToShow,
+  isFinished,
   isNewAccount,
-  isQuiet,
-  nextQuietSince,
+  isNewSort,
+  NEW_ACCOUNT_DAYS,
   parseProgress,
   progressKey,
-  QUIET_MS_BEFORE_INSTALL,
-  QUIET_MS_BEFORE_SHEET,
-  quietFor,
   readDeviceRecord,
-  remountAfterSheetSave,
-  sheetStillNeeded,
-  SORTS_BEFORE_SHEET,
   startingProgress,
-  startSortTracker,
-  trackSorts,
   writeDone,
   writeProgress,
+  type OnboardingEvent,
   type Progress,
-  type ScreenFacts,
-  type SortSignals,
 } from "./rules";
 
 class MemoryStorage implements SeenStorage {
@@ -45,223 +38,122 @@ class MemoryStorage implements SeenStorage {
   }
 }
 
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = new Date("2026-11-28T12:00:00Z");
+const ago = (ms: number) => new Date(NOW.getTime() - ms);
+
 describe("isNewAccount", () => {
-  const fresh = { titleRows: 0, country: "US", providerIds: [] };
-  test("no rows and untouched settings is new", () => {
-    expect(isNewAccount(fresh)).toBe(true);
+  test(`the window is ${NEW_ACCOUNT_DAYS} days`, () => {
+    expect(NEW_ACCOUNT_DAYS).toBe(7);
   });
-  test("any title row, skipped included, is not new", () => {
-    expect(isNewAccount({ ...fresh, titleRows: 1 })).toBe(false);
+  test("an account created just now is new", () => {
+    expect(isNewAccount({ createdAt: NOW, now: NOW })).toBe(true);
   });
-  test("saved services are not new", () => {
-    expect(isNewAccount({ ...fresh, providerIds: [8] })).toBe(false);
+  test("one millisecond short of 7 days is still new", () => {
+    expect(isNewAccount({ createdAt: ago(7 * DAY - 1), now: NOW })).toBe(true);
   });
-  test("a changed country is not new", () => {
-    expect(isNewAccount({ ...fresh, country: "GB" })).toBe(false);
+  test("exactly 7 days old is no longer new", () => {
+    expect(isNewAccount({ createdAt: ago(7 * DAY), now: NOW })).toBe(false);
+  });
+  test("an existing account, months old, is never new", () => {
+    expect(isNewAccount({ createdAt: ago(90 * DAY), now: NOW })).toBe(false);
+  });
+  test("an account a clock puts slightly in the future still counts as new", () => {
+    expect(isNewAccount({ createdAt: new Date(NOW.getTime() + 5000), now: NOW })).toBe(true);
   });
 });
 
-describe("hints", () => {
-  test("one per button, in the buttons' order on screen, Skip explained", () => {
-    expect(HINTS.map((h) => h.label)).toEqual(["Pass", "Skip", "Watchlist", "Seen it"]);
-    const skip = HINTS.find((h) => h.button === "skip")!;
+describe("the hints", () => {
+  test("one per button, in the buttons' order on screen, then the Profile tab", () => {
+    expect(HINTS.map((h) => h.target)).toEqual(["pass", "skip", "watchlist", "seen", "profile"]);
+    expect(HINTS.map((h) => h.label)).toEqual(["Pass", "Skip", "Watchlist", "Seen it", "Profile"]);
+  });
+  test("Skip is explained: no list, and it comes back", () => {
+    const skip = HINTS.find((h) => h.target === "skip")!;
     expect(skip.text).toContain("comes back");
     expect(skip.text).toContain("no list");
   });
-
+  test("the Profile hint names the country and services, and asks for nothing", () => {
+    const profile = HINTS.find((h) => h.target === "profile")!;
+    expect(profile.text).toContain("country");
+    expect(profile.text).toContain("streaming services");
+    expect(profile.text).toContain("if you like");
+  });
   test("the first hint shows first", () => {
-    expect(currentHint(FIRST_PROGRESS)?.button).toBe("pass");
-  });
-
-  test("a sort's tap moves on to the next hint without counting yet", () => {
-    const p = advance(FIRST_PROGRESS, { kind: "tapped" });
-    expect(p).toEqual({ stage: "hints", hint: 1, sorts: 0 });
-    expect(currentHint(p)?.button).toBe("skip");
-  });
-
-  test("a sort that stood counts without moving the hint", () => {
-    expect(advance(FIRST_PROGRESS, { kind: "settled" })).toEqual({ stage: "hints", hint: 0, sorts: 1 });
-  });
-
-  test("Got it moves on without counting a sort", () => {
-    expect(advance(FIRST_PROGRESS, { kind: "next" })).toEqual({ stage: "hints", hint: 1, sorts: 0 });
-  });
-
-  test("four sorts that stood end the hints and bring the sheet", () => {
-    let p: Progress = FIRST_PROGRESS;
-    for (let i = 0; i < 4; i++) p = advance(advance(p, { kind: "tapped" }), { kind: "settled" });
-    expect(currentHint(p)).toBeNull();
-    expect(p.stage).toBe("sheet");
-  });
-
-  test("taps alone (every sort undone) never bring the sheet", () => {
-    let p: Progress = FIRST_PROGRESS;
-    for (let i = 0; i < 10; i++) p = advance(p, { kind: "tapped" });
-    expect(currentHint(p)).toBeNull();
-    expect(p.stage).toBe("hints");
-    expect(p.sorts).toBe(0);
-  });
-
-  test("hiding the tips waits for the first few sorts before the sheet", () => {
-    let p = advance(FIRST_PROGRESS, { kind: "hide_hints" });
-    expect(currentHint(p)).toBeNull();
-    expect(p.stage).toBe("hints");
-    for (let i = 1; i < SORTS_BEFORE_SHEET; i++) p = advance(p, { kind: "settled" });
-    expect(p.stage).toBe("hints");
-    p = advance(p, { kind: "settled" });
-    expect(p.stage).toBe("sheet");
-  });
-
-  test("an event that changes nothing returns the same progress", () => {
-    const over: Progress = { stage: "hints", hint: HINTS.length, sorts: 0 };
-    expect(advance(over, { kind: "tapped" })).toBe(over);
-    expect(advance(over, { kind: "next" })).toBe(over);
-    expect(advance(over, { kind: "hide_hints" })).toBe(over);
-  });
-
-  test("Got it through every hint with enough sorts brings the sheet", () => {
-    let p: Progress = { stage: "hints", hint: 3, sorts: SORTS_BEFORE_SHEET };
-    p = advance(p, { kind: "next" });
-    expect(p.stage).toBe("sheet");
-  });
-
-  test("the sheet stage ignores further events", () => {
-    const sheet: Progress = { stage: "sheet", hint: HINTS.length, sorts: 4 };
-    expect(advance(sheet, { kind: "tapped" })).toBe(sheet);
-    expect(advance(sheet, { kind: "settled" })).toBe(sheet);
-    expect(advance(sheet, { kind: "hide_hints" })).toBe(sheet);
-  });
-
-  test("the hint index never runs past the end", () => {
-    let p: Progress = FIRST_PROGRESS;
-    for (let i = 0; i < 10; i++) p = advance(p, { kind: "next" });
-    expect(p.hint).toBe(HINTS.length);
+    expect(currentHint(FIRST_PROGRESS)?.target).toBe("pass");
   });
 });
 
-describe("trackSorts", () => {
-  const quietDeck: SortSignals = { toastId: null, noticeId: null, undoing: false };
-  /** Feeds the signals in turn and collects the events' kinds. */
-  function run(...steps: SortSignals[]): string[] {
-    let tracker = startSortTracker(quietDeck);
-    const kinds: string[] = [];
-    for (const step of steps) {
-      const out = trackSorts(tracker, step);
-      tracker = out.tracker;
-      kinds.push(...out.events.map((e) => e.kind));
+describe("the home-screen steps come first", () => {
+  const closed = { checked: true, open: false };
+  test("no hint before the install prompt has had its chance to open", () => {
+    expect(hintToShow(FIRST_PROGRESS, { checked: false, open: false })).toBeNull();
+  });
+  test("no hint while the install prompt is up", () => {
+    expect(hintToShow(FIRST_PROGRESS, { checked: true, open: true })).toBeNull();
+    expect(hintToShow({ hint: 4 }, { checked: true, open: true })).toBeNull();
+  });
+  test("once it is closed (or never opened: nothing to show), the hints start", () => {
+    expect(hintToShow(FIRST_PROGRESS, closed)?.target).toBe("pass");
+  });
+  test("nothing when onboarding isn't running", () => {
+    expect(hintToShow(null, closed)).toBeNull();
+  });
+});
+
+describe("advance", () => {
+  const run = (events: OnboardingEvent[], from: Progress = FIRST_PROGRESS) => events.reduce(advance, from);
+
+  test("a sort with any button moves on from each button hint, in order, to the Profile hint", () => {
+    const seen: string[] = [];
+    let p = FIRST_PROGRESS;
+    for (let i = 0; i < 4; i++) {
+      seen.push(currentHint(p)!.target);
+      p = advance(p, { kind: "tapped" });
     }
-    return kinds;
-  }
-
-  test("a sort whose toast runs out stood", () => {
-    expect(run({ ...quietDeck, toastId: 1 }, quietDeck)).toEqual(["tapped", "settled"]);
+    expect(seen).toEqual(["pass", "skip", "watchlist", "seen"]);
+    expect(currentHint(p)?.target).toBe("profile");
+    expect(isFinished(p)).toBe(false);
   });
 
-  test("an undone sort is tapped but never stands", () => {
-    expect(run({ ...quietDeck, toastId: 1 }, { ...quietDeck, undoing: true }, quietDeck)).toEqual(["tapped"]);
+  test("Got it moves on from each hint, the Profile hint fifth, with no wait for sorted cards", () => {
+    const p = run([{ kind: "next" }, { kind: "next" }, { kind: "next" }, { kind: "next" }]);
+    expect(p).toEqual({ hint: 4 });
+    expect(currentHint(p)?.target).toBe("profile");
   });
 
-  test("a failed save (toast gone, a new notice) never stands", () => {
-    expect(run({ ...quietDeck, toastId: 1 }, { ...quietDeck, noticeId: 2 })).toEqual(["tapped"]);
+  test("a sort leaves the Profile hint up", () => {
+    const at = { hint: 4 };
+    expect(advance(at, { kind: "tapped" })).toBe(at);
   });
 
-  test("a sort replaced by a newer one stood", () => {
-    expect(run({ ...quietDeck, toastId: 1 }, { ...quietDeck, toastId: 2 }, quietDeck)).toEqual([
-      "tapped",
-      "settled",
-      "tapped",
-      "settled",
-    ]);
+  test("Got it on the Profile hint finishes onboarding", () => {
+    const p = advance({ hint: 4 }, { kind: "next" });
+    expect(isFinished(p)).toBe(true);
+    expect(currentHint(p)).toBeNull();
   });
 
-  test("an older notice still up when the toast runs out doesn't make it a failure", () => {
-    const withNotice = { ...quietDeck, noticeId: 5 };
-    let tracker = startSortTracker(withNotice);
-    const kinds: string[] = [];
-    for (const step of [{ ...withNotice, toastId: 6 }, withNotice]) {
-      const out = trackSorts(tracker, step);
-      tracker = out.tracker;
-      kinds.push(...out.events.map((e) => e.kind));
+  test("Hide tips finishes onboarding from any hint, the Profile hint included", () => {
+    for (let hint = 0; hint < HINTS.length; hint++) {
+      expect(isFinished(advance({ hint }, { kind: "hide_hints" }))).toBe(true);
     }
-    expect(kinds).toEqual(["tapped", "settled"]);
   });
 
-  test("a toast already up on mount is an older sort's, and isn't counted", () => {
-    let tracker = startSortTracker({ ...quietDeck, toastId: 3 });
-    const out = trackSorts(tracker, quietDeck);
-    tracker = out.tracker;
-    expect(out.events).toEqual([]);
-  });
-
-  test("three rounds of a sort and its Undo count no sorts", () => {
-    const undo = { ...quietDeck, undoing: true };
-    const kinds = run(
-      { ...quietDeck, toastId: 1 },
-      undo,
-      quietDeck,
-      { ...quietDeck, toastId: 2 },
-      undo,
-      quietDeck,
-      { ...quietDeck, toastId: 3 },
-      undo,
-      quietDeck,
-    );
-    expect(kinds.filter((k) => k === "settled")).toEqual([]);
+  test("once finished, nothing moves", () => {
+    const done = { hint: HINTS.length };
+    for (const kind of ["tapped", "next", "hide_hints"] as const) expect(advance(done, { kind })).toBe(done);
   });
 });
 
-describe("sheetStillNeeded", () => {
-  test("no services saved yet: the sheet asks", () => {
-    expect(sheetStillNeeded({ providerIds: [] })).toBe(true);
+describe("isNewSort", () => {
+  test("a new toast id is a sort", () => {
+    expect(isNewSort(null, 1)).toBe(true);
+    expect(isNewSort(1, 2)).toBe(true);
   });
-  test("services saved elsewhere meanwhile: nothing left to ask", () => {
-    expect(sheetStillNeeded({ providerIds: [8] })).toBe(false);
-  });
-});
-
-describe("remountAfterSheetSave", () => {
-  test("left the deck while the save was on its way, and still away: the page starts over", () => {
-    expect(remountAfterSheetSave({ leftDeckWhileSaving: true, onDeck: false })).toBe(true);
-  });
-  test("left only after the save was in: the refresh alone is enough", () => {
-    expect(remountAfterSheetSave({ leftDeckWhileSaving: false, onDeck: false })).toBe(false);
-  });
-  test("back on the deck by the time it lands: nothing to start over", () => {
-    expect(remountAfterSheetSave({ leftDeckWhileSaving: true, onDeck: true })).toBe(false);
-    expect(remountAfterSheetSave({ leftDeckWhileSaving: false, onDeck: true })).toBe(false);
-  });
-});
-
-describe("quiet moments", () => {
-  const calm: ScreenFacts = { onDeck: true, visible: true, toast: false, undoing: false, notice: false, overlay: false };
-
-  test("the deck with nothing up is quiet", () => {
-    expect(isQuiet(calm)).toBe(true);
-  });
-
-  test("each thing that would be covered breaks the quiet", () => {
-    expect(isQuiet({ ...calm, onDeck: false })).toBe(false);
-    expect(isQuiet({ ...calm, visible: false })).toBe(false);
-    expect(isQuiet({ ...calm, toast: true })).toBe(false);
-    expect(isQuiet({ ...calm, undoing: true })).toBe(false);
-    expect(isQuiet({ ...calm, notice: true })).toBe(false);
-    expect(isQuiet({ ...calm, overlay: true })).toBe(false);
-  });
-
-  test("a quiet stretch starts once, ends when it breaks, and is timed from its start", () => {
-    let since = nextQuietSince(null, true, 1000);
-    expect(since).toBe(1000);
-    since = nextQuietSince(since, true, 1400);
-    expect(since).toBe(1000);
-    expect(quietFor(since, 1400, QUIET_MS_BEFORE_SHEET)).toBe(false);
-    expect(quietFor(since, 1000 + QUIET_MS_BEFORE_SHEET, QUIET_MS_BEFORE_SHEET)).toBe(true);
-    since = nextQuietSince(since, false, 2600);
-    expect(since).toBeNull();
-    expect(quietFor(since, 9999, QUIET_MS_BEFORE_INSTALL)).toBe(false);
-  });
-
-  test("the sheet waits longer than the prompt after it", () => {
-    expect(QUIET_MS_BEFORE_SHEET).toBeGreaterThan(QUIET_MS_BEFORE_INSTALL);
+  test("the same toast, or the toast going away (timer, Undo, failed save), is not", () => {
+    expect(isNewSort(1, 1)).toBe(false);
+    expect(isNewSort(1, null)).toBe(false);
+    expect(isNewSort(null, null)).toBe(false);
   });
 });
 
@@ -269,12 +161,11 @@ describe("startingProgress", () => {
   test("a new account on a clean device starts", () => {
     expect(startingProgress({ isNew: true, device: { done: false, progress: null } })).toEqual(FIRST_PROGRESS);
   });
-  test("an existing account on a clean device never starts", () => {
+  test("an existing (old) account on a clean device never starts", () => {
     expect(startingProgress({ isNew: false, device: { done: false, progress: null } })).toBeNull();
   });
-  test("progress on the device carries on, even once the account has rows", () => {
-    const progress: Progress = { stage: "hints", hint: 2, sorts: 2 };
-    expect(startingProgress({ isNew: false, device: { done: false, progress } })).toEqual(progress);
+  test("progress on the device carries on, even once the account is past the window", () => {
+    expect(startingProgress({ isNew: false, device: { done: false, progress: { hint: 2 } } })).toEqual({ hint: 2 });
   });
   test("finished on this device never starts again", () => {
     expect(startingProgress({ isNew: true, device: { done: true, progress: null } })).toBeNull();
@@ -293,14 +184,14 @@ describe("the device record", () => {
 
   test("progress round-trips, per user", () => {
     const s = new MemoryStorage();
-    writeProgress(s, "u1", { stage: "hints", hint: 2, sorts: 1 });
-    expect(readDeviceRecord(s, "u1").progress).toEqual({ stage: "hints", hint: 2, sorts: 1 });
+    writeProgress(s, "u1", { hint: 2 });
+    expect(readDeviceRecord(s, "u1").progress).toEqual({ hint: 2 });
     expect(readDeviceRecord(s, "u2")).toEqual({ done: false, progress: null });
   });
 
   test("done wins and drops the progress", () => {
     const s = new MemoryStorage();
-    writeProgress(s, "u1", { stage: "sheet", hint: 4, sorts: 4 });
+    writeProgress(s, "u1", { hint: 4 });
     expect(writeDone(s, "u1")).toBe(true);
     expect(readDeviceRecord(s, "u1")).toEqual({ done: true, progress: null });
     expect(s.map.has(progressKey("u1"))).toBe(false);
@@ -329,8 +220,14 @@ describe("the device record", () => {
     expect(readDeviceRecord(s, "u1")).toEqual({ done: null, progress: null });
   });
 
-  test("a progress value this build didn't write reads as none", () => {
-    for (const raw of ["{", "null", "[]", '{"stage":"x","hint":0,"sorts":0}', '{"stage":"hints","hint":9,"sorts":0}', '{"stage":"hints","hint":1.5,"sorts":0}']) {
+  test("a value written by the earlier build (with the services sheet) carries on at its hint", () => {
+    expect(parseProgress('{"stage":"hints","hint":2,"sorts":1}')).toEqual({ hint: 2 });
+    // Its "sheet" stage sat past the four button hints: that is now the Profile hint.
+    expect(parseProgress('{"stage":"sheet","hint":4,"sorts":4}')).toEqual({ hint: 4 });
+  });
+
+  test("a progress value this build can't use reads as none", () => {
+    for (const raw of ["{", "null", "[]", "{}", '{"hint":5}', '{"hint":-1}', '{"hint":1.5}', '{"hint":"1"}']) {
       expect(parseProgress(raw)).toBeNull();
     }
   });

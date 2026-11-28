@@ -1,216 +1,126 @@
-// First-run onboarding (issue 139): the rules, with no browser or framework code. The deck opens as usual
-// (VISION invariant 8). On the first cards, a hint points at each of the four buttons in turn. After the first few
-// sorts, one sheet asks for the country and streaming services. Then the home-screen prompt (issue 138) gets its
-// turn. Only a new account sees any of it.
+// First-run onboarding (issue 139): the rules, with no browser or framework code. Alex's order, from trying it on
+// his phone: first the instructions to save the app to the home screen (the install prompt, issue 138), then a hint
+// on each of the four card buttons in turn, then one hint on the Profile tab, where the country and streaming
+// services are set. The deck is underneath the whole time, and every step closes with one tap. Onboarding writes
+// nothing to the database: its only record is a mark on the device.
 //
-// "New" is decided from what the server already knows (isNewAccount), with no schema change. Progress lives on
-// the device, keyed by user, so a reload carries on where the person was and an existing user on a shared device
-// never inherits someone else's. Once finished, a mark on the device keeps it from coming back.
+// "New" is decided from the account's creation time, which the auth tables already keep (isNewAccount), with no
+// schema change. Progress lives on the device, keyed by user, so a reload carries on where the person was and an
+// existing user on a shared device never inherits someone else's. Once finished, a mark on the device keeps it from
+// coming back.
 
 import { INSTALL_SEEN_KEY, readSeenMark, writeSeenMark, type SeenStorage } from "../install/guide";
 
 /** The four card buttons, in their order on screen (VISION: The deck). */
 export type HintButton = "pass" | "skip" | "watchlist" | "seen";
 
+/** What a hint points at: one of the four card buttons, or the Profile tab in the tab bar. */
+export type HintTarget = HintButton | "profile";
+
 export interface Hint {
-  button: HintButton;
-  /** The button's name, as the button shows it. */
+  target: HintTarget;
+  /** The name the button or tab shows. */
   label: string;
   text: string;
 }
 
 /**
- * One hint per button, left to right, matching the buttons on screen. Skip is the least obvious, so its hint says
- * the card goes on no list and comes back later. How much later is an open tension in VISION, so no length is named.
+ * One hint per button, left to right, matching the buttons on screen, then one on the Profile tab. Skip is the least
+ * obvious, so its hint says the card goes on no list and comes back later. How much later is an open tension in
+ * VISION, so no length is named. The Profile hint is optional in tone: setting services is an extra, never required.
  */
 export const HINTS: readonly Hint[] = [
-  { button: "pass", label: "Pass", text: "Not for you. It goes to Passed and won't come back." },
-  { button: "skip", label: "Skip", text: "Not ready to decide? It goes on no list and comes back to the deck later." },
-  { button: "watchlist", label: "Watchlist", text: "You want to watch it. It goes on your Watchlist." },
-  { button: "seen", label: "Seen it", text: "You've watched it. Rate it, and it goes on your Seen list." },
+  { target: "pass", label: "Pass", text: "Not for you. It goes to Passed and won't come back." },
+  { target: "skip", label: "Skip", text: "Not ready to decide? It goes on no list and comes back to the deck later." },
+  { target: "watchlist", label: "Watchlist", text: "You want to watch it. It goes on your Watchlist." },
+  { target: "seen", label: "Seen it", text: "You've watched it. Rate it, and it goes on your Seen list." },
+  { target: "profile", label: "Profile", text: "Set your country and streaming services here, if you like." },
 ];
 
-/** Sorts made during onboarding before the services sheet may open. */
-export const SORTS_BEFORE_SHEET = 3;
+/** How long after an account is created onboarding may still start on a device that hasn't finished it. */
+export const NEW_ACCOUNT_DAYS = 7;
 
-/** The country a settings row starts with (the user_settings default). */
-export const DEFAULT_COUNTRY = "US";
-
-export interface AccountFacts {
-  /** How many title rows the user has, in any status (skipped included). */
-  titleRows: number;
-  country: string;
-  providerIds: readonly number[];
-}
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * A new account: no title rows at all, and settings never changed from the defaults (no streaming services, the
- * default country). Anyone who has sorted a single card, or saved their services, is not new.
+ * A new account: created less than NEW_ACCOUNT_DAYS ago. Not "has no rows yet": on an iPhone the home-screen app
+ * keeps its own sign-in and storage, apart from Safari's, so someone who sorted a few cards in Safari before
+ * installing still gets the hints there. An account exactly NEW_ACCOUNT_DAYS old is no longer new.
  */
-export function isNewAccount({ titleRows, country, providerIds }: AccountFacts): boolean {
-  return titleRows === 0 && providerIds.length === 0 && country === DEFAULT_COUNTRY;
+export function isNewAccount({ createdAt, now }: { createdAt: Date; now: Date }): boolean {
+  return now.getTime() - createdAt.getTime() < NEW_ACCOUNT_DAYS * DAY_MS;
 }
 
-/**
- * Where the person is. `hint` is the index into HINTS of the hint on screen, and HINTS.length once the hints are
- * over. `sorts` counts the sorts that stood since onboarding began: not undone, and not failed.
- */
+/** Where the person is: the index into HINTS of the hint on screen. HINTS.length means finished. */
 export interface Progress {
-  stage: "hints" | "sheet";
   hint: number;
-  sorts: number;
 }
 
-export const FIRST_PROGRESS: Progress = { stage: "hints", hint: 0, sorts: 0 };
+export const FIRST_PROGRESS: Progress = { hint: 0 };
 
-/** The hint to show, or null when the hints are over. */
+export function isFinished(progress: Progress): boolean {
+  return progress.hint >= HINTS.length;
+}
+
+/** The hint to show, or null once finished. */
 export function currentHint(progress: Progress): Hint | null {
-  if (progress.stage !== "hints") return null;
   return HINTS[progress.hint] ?? null;
+}
+
+/** The home-screen prompt, as far as onboarding needs to know it. */
+export interface InstallFacts {
+  /** The prompt has had its one chance to open by itself on this load (it opens first, or not at all). */
+  checked: boolean;
+  /** The prompt is on screen. */
+  open: boolean;
+}
+
+/**
+ * The hint to show now. The home-screen instructions come first: no hint shows until the prompt has had its chance
+ * to open, and none while it is up. When the prompt has nothing to show (already running from the home screen, a
+ * browser it has no steps for, or already seen on this device), it never opens and the hints start at once.
+ */
+export function hintToShow(progress: Progress | null, install: InstallFacts): Hint | null {
+  if (!progress || !install.checked || install.open) return null;
+  return currentHint(progress);
 }
 
 export type OnboardingEvent =
   /**
-   * A card was sorted, with any button. The hint on screen has been used: the person has tried a button, even if
-   * they then undo the sort.
+   * A card was sorted, with any button. A button hint has been used: the person has tried a button, even if they
+   * then undo the sort. The Profile hint is about the tab, not the buttons, so a sort leaves it up.
    */
   | { kind: "tapped" }
-  /** A sort stood: its Undo window ended with no Undo, and its save didn't fail. Only these count toward the sheet. */
-  | { kind: "settled" }
   /** The hint's "Got it". */
   | { kind: "next" }
-  /** "Hide tips": the rest of the hints go too. */
+  /** "Hide tips": the rest of the hints go too, and onboarding is finished. */
   | { kind: "hide_hints" };
 
 /**
- * The next progress. A sort or a "Got it" moves on to the next hint. Once the hints are over and enough sorts have
- * stood, the stage moves to the sheet. Pure, so the same events always give the same progress, and an event that
- * changes nothing returns the same object.
+ * The next progress. A sort or a "Got it" moves on from a button hint; only "Got it" moves on from the Profile hint,
+ * which is the last, so it finishes onboarding. Pure, so the same events always give the same progress, and an
+ * event that changes nothing returns the same object.
  */
 export function advance(progress: Progress, event: OnboardingEvent): Progress {
-  if (progress.stage !== "hints") return progress;
-  let next: Progress;
+  if (isFinished(progress)) return progress;
   switch (event.kind) {
     case "tapped":
+      if (HINTS[progress.hint]?.target === "profile") return progress;
+      return { hint: progress.hint + 1 };
     case "next":
-      if (progress.hint >= HINTS.length) return progress;
-      next = { ...progress, hint: progress.hint + 1 };
-      break;
-    case "settled":
-      next = { ...progress, sorts: progress.sorts + 1 };
-      break;
+      return { hint: progress.hint + 1 };
     case "hide_hints":
-      if (progress.hint >= HINTS.length) return progress;
-      next = { ...progress, hint: HINTS.length };
-      break;
+      return { hint: HINTS.length };
   }
-  if (next.hint >= HINTS.length && next.sorts >= SORTS_BEFORE_SHEET) next = { ...next, stage: "sheet" };
-  return next;
-}
-
-// ---- Telling a sort that stood from one undone or failed ----
-// The deck shows a new Undo toast for every sort, and only for sorts. The toast ends one of four ways: an Undo
-// (the deck clears it and starts the undo in one step), a failed save (cleared, with an error notice), a newer
-// sort (replaced), or its timer. Only the last two leave the sort standing.
-
-/** What the deck shows, for telling sorts apart. Ids are the deck's own, null when nothing shows. */
-export interface SortSignals {
-  toastId: number | null;
-  noticeId: number | null;
-  undoing: boolean;
-}
-
-export interface SortTracker {
-  last: SortSignals;
-  /** The toast of the sort whose fate isn't known yet. */
-  pending: number | null;
-}
-
-/** Starts from what the deck shows on mount. A toast already up then is an older sort's, so it isn't counted. */
-export function startSortTracker(now: SortSignals): SortTracker {
-  return { last: now, pending: null };
-}
-
-/** The tracker's next state, and the events the change means, in order. */
-export function trackSorts(tracker: SortTracker, now: SortSignals): { tracker: SortTracker; events: OnboardingEvent[] } {
-  const { last, pending } = tracker;
-  const events: OnboardingEvent[] = [];
-  let nextPending = pending;
-  if (now.toastId !== null && now.toastId !== last.toastId) {
-    // A new sort. One still pending was replaced by it, with no Undo, so it stood.
-    if (pending !== null) events.push({ kind: "settled" });
-    events.push({ kind: "tapped" });
-    nextPending = now.toastId;
-  } else if (now.toastId === null && last.toastId !== null && pending === last.toastId) {
-    const failed = now.noticeId !== null && now.noticeId !== last.noticeId;
-    if (!now.undoing && !failed) events.push({ kind: "settled" });
-    nextPending = null;
-  }
-  return { tracker: { last: now, pending: nextPending }, events };
 }
 
 /**
- * Whether the services sheet still has anything to ask, from settings read fresh as it opens. Someone who saved
- * their services elsewhere meanwhile (Profile, another device) has nothing left to answer, so onboarding finishes
- * without showing the sheet.
+ * Whether the deck's Undo toast changing from `last` to `now` means a new sort. The deck shows a new toast, with a
+ * new id, for every sort and only for sorts (Seen it once its rating is saved). Ids are the deck's own, null when no
+ * toast shows. A toast already up when onboarding mounts is an older sort's, so the caller starts from it.
  */
-export function sheetStillNeeded(settings: { providerIds: readonly number[] }): boolean {
-  return settings.providerIds.length === 0;
-}
-
-/**
- * Whether the page on screen starts over once a save made in the sheet is in. It does when the person left the
- * deck while that save was still on its way and is still off the deck: the page they reached may have read the
- * settings before the save landed, and a settings form takes its starting values once, so it would save its old
- * selection over the sheet's. On the deck nothing reads the settings that way.
- */
-export function remountAfterSheetSave(facts: { leftDeckWhileSaving: boolean; onDeck: boolean }): boolean {
-  return facts.leftDeckWhileSaving && !facts.onDeck;
-}
-
-// ---- Quiet moments ----
-// The services sheet and, after it, the home-screen prompt each cover the whole screen. Each waits for a moment
-// when it would cover nothing the person is using, by the same rule.
-
-/** What is on screen, as the shell reads it. */
-export interface ScreenFacts {
-  /** The Discover tab is showing. */
-  onDeck: boolean;
-  /** The page is in the foreground. */
-  visible: boolean;
-  /** The Undo toast is up, so Undo must stay reachable. */
-  toast: boolean;
-  /** An Undo is on its way to the server. */
-  undoing: boolean;
-  /** The deck's error notice is up. It stays until dismissed, so nothing may hide it. */
-  notice: boolean;
-  /** Another sheet or a menu is open, something is fullscreen, or the card's trailer is playing. */
-  overlay: boolean;
-}
-
-/** True when a full-screen sheet would cover nothing the person is using. */
-export function isQuiet(f: ScreenFacts): boolean {
-  return f.onDeck && f.visible && !f.toast && !f.undoing && !f.notice && !f.overlay;
-}
-
-/**
- * How long the screen must stay quiet before the services sheet opens. Long enough that a card just brought back
- * by an Undo, or just shown after a sort, gets a look before the sheet covers it.
- */
-export const QUIET_MS_BEFORE_SHEET = 1500;
-
-/** How long the screen must stay quiet, after the services sheet closes, before the home-screen prompt opens. */
-export const QUIET_MS_BEFORE_INSTALL = 700;
-
-/** When the current quiet stretch began: kept while quiet, started now when quiet begins, null when not quiet. */
-export function nextQuietSince(since: number | null, quiet: boolean, now: number): number | null {
-  if (!quiet) return null;
-  return since ?? now;
-}
-
-/** The screen has been quiet for at least `ms`. */
-export function quietFor(since: number | null, now: number, ms: number): boolean {
-  return since !== null && now - since >= ms;
+export function isNewSort(last: number | null, now: number | null): boolean {
+  return now !== null && now !== last;
 }
 
 /** What the device holds for this user. `done` is null when storage can't be read, or won't keep a write. */
@@ -222,8 +132,7 @@ export interface DeviceRecord {
 /**
  * Whether onboarding runs on this load, and from where. Null means it doesn't. Never when the device can't keep
  * a mark (it would start over on every load), never once finished, and otherwise only for a new account. Progress
- * already on the device carries on even though the account is no longer new: the sorts made during the hints gave
- * it rows.
+ * already on the device carries on even if the account has since passed NEW_ACCOUNT_DAYS.
  */
 export function startingProgress({ isNew, device }: { isNew: boolean; device: DeviceRecord }): Progress | null {
   if (device.done !== false) return null;
@@ -256,7 +165,10 @@ function rekeyed(storage: SeenStorage, key: string): SeenStorage {
   };
 }
 
-/** Reads a progress value back, or null when it is missing or not one this build wrote. */
+/**
+ * Reads a progress value back, or null when it is missing or not one this build can use. Only the hint index is
+ * read, so a value an earlier build of this PR wrote (with more fields) carries on at its hint.
+ */
 export function parseProgress(raw: string | null): Progress | null {
   if (raw === null) return null;
   let value: unknown;
@@ -266,11 +178,9 @@ export function parseProgress(raw: string | null): Progress | null {
     return null;
   }
   if (typeof value !== "object" || value === null) return null;
-  const v = value as Record<string, unknown>;
-  const whole = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max;
-  if (v.stage !== "hints" && v.stage !== "sheet") return null;
-  if (!whole(v.hint, HINTS.length) || !whole(v.sorts, 1_000_000)) return null;
-  return { stage: v.stage, hint: v.hint, sorts: v.sorts };
+  const hint = (value as Record<string, unknown>).hint;
+  if (typeof hint !== "number" || !Number.isInteger(hint) || hint < 0 || hint >= HINTS.length) return null;
+  return { hint };
 }
 
 export function readDeviceRecord(storage: SeenStorage, userId: string): DeviceRecord {

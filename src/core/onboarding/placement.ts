@@ -1,4 +1,5 @@
 // Where an onboarding hint's label goes (issue 139), from measurements alone: no browser code, so it has tests.
+// placeHint is for the four card buttons, placeTabHint for the last hint, on the Profile tab.
 //
 // The rule, from Alex: any hint that explains a UI element sits next to that element and points at it with an
 // arrow ("should be near the actual element, and point to it with an arrow"). So the label sits directly above the
@@ -28,6 +29,8 @@ export type HintPlacement =
       top: number;
       /** How far along the label's bottom edge the arrow's tip sits, from the label's left edge. */
       arrowX: number;
+      /** How far below the label's bottom edge the arrow's tip sits. */
+      arrowLength: number;
     }
   /** No clear spot: only the ring shows. */
   | { kind: "hidden" };
@@ -70,7 +73,7 @@ export function hintBoxes(p: Extract<HintPlacement, { kind: "shown" }>, input: P
   const tipX = p.left + p.arrowX;
   const arrow: Box = {
     top: label.bottom,
-    bottom: label.bottom + ARROW_HEIGHT,
+    bottom: label.bottom + p.arrowLength,
     left: tipX - ARROW_WIDTH / 2,
     right: tipX + ARROW_WIDTH / 2,
   };
@@ -92,7 +95,7 @@ export function placeHint(input: HintInput): HintPlacement {
   const left = Math.round(Math.max(rowLeft, Math.min(centre - width / 2, rowRight - width)));
   const top = Math.round(rowTop - ARROW_GAP - ARROW_HEIGHT - height);
   const arrowX = centre - left;
-  const placement = { kind: "shown" as const, left, top, arrowX };
+  const placement = { kind: "shown" as const, left, top, arrowX, arrowLength: ARROW_HEIGHT };
 
   // The arrow's base must sit on the flat bottom edge, or it would not look attached. With four buttons in a row
   // this always holds, since the edge buttons' centres sit half a button in from the row's edges.
@@ -101,6 +104,54 @@ export function placeHint(input: HintInput): HintPlacement {
 
   const { label, arrow } = hintBoxes(placement, input);
   if (buttons.some((b) => overlaps(label, b, 0) || overlaps(arrow, b, 0))) return { kind: "hidden" };
+  if (input.keepClear.some((r) => overlaps(label, r, SPOT_GAP))) return { kind: "hidden" };
+  return placement;
+}
+
+export interface TabHintInput {
+  /** The Profile tab, in the tab bar below the four buttons. */
+  tab: Box;
+  /** The four card buttons, in row order. The label sits above them, exactly where a button hint's label sits. */
+  buttons: readonly Box[];
+  /** The label's measured width and height. */
+  width: number;
+  height: number;
+  minTop: number;
+  keepClear: readonly Box[];
+}
+
+/** How far inside the tab's own box its ring is drawn, so the ring keeps off the buttons' row above the tab bar. */
+export const TAB_RING_INSET = 4;
+
+/**
+ * The Profile tab's hint. The tab sits right under the four buttons, so a label just above the tab would cover the
+ * buttons' row. The label sits where a button hint's label sits instead, above the buttons and clear of them, and
+ * its arrow runs on down to the tab: its tip is over the tab's centre, just above the tab's ring. The arrow crosses
+ * the buttons' row (over the Seen it button on a phone) but takes no taps, so every button still sorts.
+ */
+export function placeTabHint(input: TabHintInput): HintPlacement {
+  const { tab, buttons, width, height } = input;
+  if (buttons.length === 0) return { kind: "hidden" };
+  const rowLeft = Math.min(...buttons.map((b) => b.left));
+  const rowRight = Math.max(...buttons.map((b) => b.right));
+  const rowTop = Math.min(...buttons.map((b) => b.top));
+  const centre = (tab.left + tab.right) / 2;
+
+  // As for a button: centred on the target, pushed back inside the row's edges. The Profile tab's centre sits
+  // nearer the screen's edge than the last button's, so on a narrow phone the arrow would then run onto the
+  // label's rounded corner. The label then moves right just enough, as far as the tab's own right edge.
+  let left = Math.round(Math.max(rowLeft, Math.min(centre - width / 2, rowRight - width)));
+  if (centre - left > width - ARROW_INSET) left = Math.ceil(centre - (width - ARROW_INSET));
+  if (left + width > tab.right - TAB_RING_INSET) return { kind: "hidden" };
+  const top = Math.round(rowTop - ARROW_GAP - ARROW_HEIGHT - height);
+  const arrowX = centre - left;
+  const tipY = tab.top + TAB_RING_INSET - 2;
+  const placement = { kind: "shown" as const, left, top, arrowX, arrowLength: tipY - (top + height) };
+
+  if (arrowX < ARROW_INSET || arrowX > width - ARROW_INSET) return { kind: "hidden" };
+  if (top < input.minTop) return { kind: "hidden" };
+  const label: Box = { top, bottom: top + height, left, right: left + width };
+  if (buttons.some((b) => overlaps(label, b, 0)) || overlaps(label, tab, 0)) return { kind: "hidden" };
   if (input.keepClear.some((r) => overlaps(label, r, SPOT_GAP))) return { kind: "hidden" };
   return placement;
 }
