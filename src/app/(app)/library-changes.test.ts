@@ -1,12 +1,17 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import {
   getChangeVersion,
   getPendingTitles,
+  getReadAgainVersion,
   getServerPendingTitles,
+  getServerReadAgainVersion,
+  MARK_MS,
   noteTitleChange,
+  READ_AGAIN_MS,
   startTitleChange,
   subscribeTitleChanges,
   titlesChangedSince,
+  titlesToReadAgainSince,
 } from "./library-changes";
 
 // The module keeps its state for the life of the page, so each test reads versions relative to where it starts.
@@ -111,5 +116,114 @@ describe("startTitleChange (issue 187)", () => {
     const finish = startTitleChange(arrival);
     expect(getServerPendingTitles().size).toBe(0);
     finish();
+  });
+});
+
+describe("a write that never settles (issue 192)", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  test("the mark ends after MARK_MS, and the change is noted then", () => {
+    const at = getChangeVersion();
+    startTitleChange(arrival);
+    jest.advanceTimersByTime(MARK_MS - 1);
+    expect(getPendingTitles().has(arrivalKey)).toBe(true);
+    expect(getChangeVersion()).toBe(at);
+    jest.advanceTimersByTime(1);
+    expect(getPendingTitles().has(arrivalKey)).toBe(false);
+    expect(titlesChangedSince(at)).toEqual(new Set([arrivalKey]));
+  });
+
+  test("a finish after the mark ran out notes the change again, since the write may have landed", () => {
+    const finish = startTitleChange(arrival);
+    jest.advanceTimersByTime(MARK_MS);
+    const at = getChangeVersion();
+    finish();
+    expect(titlesChangedSince(at)).toEqual(new Set([arrivalKey]));
+    // And only once.
+    const after = getChangeVersion();
+    finish();
+    expect(getChangeVersion()).toBe(after);
+  });
+
+  test("a mark that ran out, finished late, leaves another write's mark on the same title alone", () => {
+    const stalled = startTitleChange(arrival);
+    jest.advanceTimersByTime(MARK_MS - 1000);
+    const second = startTitleChange(arrival);
+    jest.advanceTimersByTime(1000);
+    // The first ran out; the second is still on its way.
+    expect(getPendingTitles().has(arrivalKey)).toBe(true);
+    stalled();
+    expect(getPendingTitles().has(arrivalKey)).toBe(true);
+    second();
+    expect(getPendingTitles().has(arrivalKey)).toBe(false);
+  });
+
+  test("a write that settles in time has no expiry left behind", () => {
+    const finish = startTitleChange(arrival);
+    finish();
+    const at = getChangeVersion();
+    jest.advanceTimersByTime(MARK_MS * 2);
+    expect(getChangeVersion()).toBe(at);
+  });
+});
+
+describe("a read again after each settled write (issue 197)", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  test("READ_AGAIN_MS after the write settles, the title is asked to be read again, once", () => {
+    const at = getReadAgainVersion();
+    const finish = startTitleChange(arrival);
+    finish();
+    jest.advanceTimersByTime(READ_AGAIN_MS - 1);
+    expect(titlesToReadAgainSince(at)).toEqual(new Set());
+    jest.advanceTimersByTime(1);
+    expect(titlesToReadAgainSince(at)).toEqual(new Set([arrivalKey]));
+    jest.advanceTimersByTime(READ_AGAIN_MS * 10);
+    expect(getReadAgainVersion()).toBe(at + 1);
+  });
+
+  test("the ask is not a change: no version moves, nothing is marked, and listeners hear it", () => {
+    const finish = startTitleChange(seriesSameId);
+    finish();
+    const version = getChangeVersion();
+    const pending = getPendingTitles();
+    let heard = 0;
+    const stop = subscribeTitleChanges(() => heard++);
+    jest.advanceTimersByTime(READ_AGAIN_MS);
+    stop();
+    expect(heard).toBe(1);
+    expect(getChangeVersion()).toBe(version);
+    expect(getPendingTitles()).toBe(pending);
+  });
+
+  test("the ask names the title by media type and ID", () => {
+    const at = getReadAgainVersion();
+    startTitleChange(seriesSameId)();
+    jest.advanceTimersByTime(READ_AGAIN_MS);
+    expect(titlesToReadAgainSince(at)).toEqual(new Set(["tv:329865"]));
+  });
+
+  test("a mark that ran out asks too", () => {
+    const at = getReadAgainVersion();
+    startTitleChange(arrival);
+    jest.advanceTimersByTime(MARK_MS + READ_AGAIN_MS);
+    expect(titlesToReadAgainSince(at)).toEqual(new Set([arrivalKey]));
+  });
+
+  test("null once the log no longer reaches back", () => {
+    const at = getReadAgainVersion();
+    for (let i = 0; i < 60; i++) startTitleChange({ mediaType: "movie", tmdbId: i + 1 })();
+    jest.advanceTimersByTime(READ_AGAIN_MS);
+    expect(titlesToReadAgainSince(at)).toBeNull();
+    expect(titlesToReadAgainSince(getReadAgainVersion())).toEqual(new Set());
+    expect(getServerReadAgainVersion()).toBe(0);
   });
 });

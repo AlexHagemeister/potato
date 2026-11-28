@@ -3,17 +3,22 @@
 //
 // A title screen can sit behind another one (a "You might also like" title opened from it), and a save can settle
 // after Back has already brought the earlier screen up and its row has loaded. That row would keep showing the title
-// just sorted, so each write that settles counts here, and an open row reads again when the count moves. A title card
-// counts every write it makes once it settles, whether saved, refused, or failed: a request that failed with no
-// answer may still have reached the server. A reader whose own read then fails keeps what it showed.
+// just sorted, so each write that settles counts here, and an open row reads again when the count moves. Every write
+// counts once it settles, whether saved, refused, or failed: a request that failed with no answer may still have
+// reached the server. A reader whose own read then fails keeps what it showed.
 //
-// A title card also marks a title while its write is on its way (startTitleChange), before the server has it. A
-// screen that reads statuses then (Search, on Back from that card) would read the old row, so it shows none for that
-// title until the write settles, and reads it again then (issue 187). The mark moves no version: rows that only
-// care about settled writes (the "You might also like" row) read nothing more for it.
+// Every write to a title (a title card's, the deck's, and Lists') also marks the title while it is on its way
+// (startTitleChange), before the server has it. A screen that reads statuses then (Search, on Back from a card, or
+// after a tab switch) would read the old row, so it shows none for that title until the write settles, and reads it
+// again then (issues 187 and 191). The mark moves no version: rows that only care about settled writes (the "You
+// might also like" row) read nothing more for it. A mark lasts at most MARK_MS: a request that never settles (the
+// app suspended mid-request) would otherwise hide the title's status until a reload (issue 192). Once it runs out
+// the title counts as settled, and settles again if the answer comes after all.
 //
-// One gap stays: when a write's answer is lost, it settles here at once, and the server may not have committed it
-// yet. A read sent then can come first and show the status from before the write until the screen reads again.
+// A write whose answer was lost settles here at once, and the server may not have committed it yet, so a read sent
+// then can come first and show the status from before the write (issue 197). So each settled write also asks, once,
+// READ_AGAIN_MS later, for its title to be read again (titlesToReadAgainSince). That ask moves no version and is not
+// a change: a screen reads the title again but keeps showing the status it has meanwhile.
 
 import { formatTitleKey } from "@/core/title-id";
 import type { TitleId } from "@/core/types";
@@ -44,8 +49,8 @@ function setUnderWay(key: string, n: number) {
 }
 
 /**
- * A write to `ref` settled (or a refusal showed its row has changed), from any screen: a title card, the deck, or
- * Lists. A row read before it may still show the title.
+ * A write to `ref` settled (or a refusal showed its row has changed). A row read before it may still show the title.
+ * The screens that write (a title card, the deck, Lists) note it through startTitleChange's `finish`.
  */
 export function noteTitleChange(ref: TitleId) {
   version++;
@@ -55,23 +60,74 @@ export function noteTitleChange(ref: TitleId) {
 }
 
 /**
+ * The longest a write counts as on its way (issue 192). Long enough for any save that is answered at all; the deck's
+ * page fetch gives up after the same time (PAGE_TIMEOUT_MS in _deck/store.ts).
+ */
+export const MARK_MS = 30_000;
+/** How long after a write settles its title is read once more (issue 197): time for a write whose answer was lost to commit. */
+export const READ_AGAIN_MS = 4_000;
+
+/**
  * A write to `ref` is about to be sent. The title counts as pending (getPendingTitles) until the returned `finish` is
  * called, which the caller does once the write has settled in any way: saved, refused, or failed. `finish` also
  * notes the change (noteTitleChange), in the same step, so a screen that hid the title's status reads it again at
  * once, and never shows a status read before the write in between. A failed write is noted too: its request may
  * have reached the server all the same. Calling `finish` again does nothing.
+ *
+ * If `finish` has not been called MARK_MS after the start, the mark ends anyway and the change is noted then, as if
+ * the write had settled (issue 192). A `finish` after that notes the change once more, since the write may have
+ * landed meanwhile, and leaves other writes' marks alone. Each time the change is noted, the title is also asked to
+ * be read again READ_AGAIN_MS later (issue 197).
  */
 export function startTitleChange(ref: TitleId): () => void {
   const key = formatTitleKey(ref);
   setUnderWay(key, (underWay.get(key) ?? 0) + 1);
   notify();
+  let marked = true;
   let finished = false;
+  const settle = () => {
+    if (marked) {
+      marked = false;
+      setUnderWay(key, (underWay.get(key) ?? 1) - 1);
+    }
+    noteTitleChange(ref);
+    setTimeout(() => askToReadAgain(key), READ_AGAIN_MS);
+  };
+  const expiry = setTimeout(settle, MARK_MS);
   return () => {
     if (finished) return;
     finished = true;
-    setUnderWay(key, (underWay.get(key) ?? 1) - 1);
-    noteTitleChange(ref);
+    clearTimeout(expiry);
+    settle();
   };
+}
+
+let readAgainVersion = 0;
+/** Each ask to read a title again, by the count it raised readAgainVersion to, newest last. */
+const readAgainAt: { version: number; key: string }[] = [];
+
+function askToReadAgain(key: string) {
+  readAgainVersion++;
+  readAgainAt.push({ version: readAgainVersion, key });
+  if (readAgainAt.length > MAX_CHANGES) readAgainAt.shift();
+  notify();
+}
+
+/** Moves each time a settled write asks for its title to be read again (READ_AGAIN_MS after it settled). */
+export const getReadAgainVersion = () => readAgainVersion;
+// The server renders no ask: every page starts at 0.
+export const getServerReadAgainVersion = () => 0;
+
+/**
+ * The titles asked to be read again since `since` (a getReadAgainVersion read earlier), so a screen reads their status
+ * once more, in case its last read came before the server committed a write whose answer was lost. Unlike
+ * titlesChangedSince, these are not changes: the status a screen shows for them stays up until the read lands. Null
+ * when the log no longer reaches back that far: read every title.
+ */
+export function titlesToReadAgainSince(since: number): ReadonlySet<string> | null {
+  if (since >= readAgainVersion) return new Set();
+  if (readAgainAt.length === 0 || readAgainAt[0]!.version > since + 1) return null;
+  return new Set(readAgainAt.filter((c) => c.version > since).map((c) => c.key));
 }
 
 /** The keys (formatTitleKey) of titles with a write on its way. The same object until the set changes. */
