@@ -35,13 +35,27 @@ export const TMDB_TTL_MS = {
 /** Bumped when a cached value's shape changes, so old entries are ignored rather than misread. */
 export const TMDB_CACHE_VERSION = 1;
 
-/** Retries after an HTTP 429 or 5xx response or a timeout, before giving up. */
+/**
+ * One TMDB request, retries and waits included, gives up this long after it
+ * started (issue 108). A deck page waits on its lookups in waves of
+ * DETAILS_CONCURRENCY, so this bounds how long Discover takes to show its
+ * outage error, and how long a title read takes to fall back to a stale cached
+ * copy. Healthy TMDB answers in well under a second.
+ */
+export const TMDB_REQUEST_DEADLINE_MS = 3500;
+/**
+ * One attempt (response and body) gives up after this long and counts as
+ * retryable. Shorter than the deadline, so one stalled attempt still gets a
+ * retry. Never longer than the time left before the deadline.
+ */
+export const TMDB_REQUEST_TIMEOUT_MS = 2000;
+/** A retry starts only if at least this long is left before the deadline once its wait is over. */
+export const TMDB_MIN_ATTEMPT_MS = 1000;
+/** Retries after an HTTP 429 or 5xx response, a network error, or a timeout. The deadline usually ends retrying first. */
 export const TMDB_MAX_RETRIES = 3;
-/** One attempt (response and body) gives up after this long and counts as retryable. */
-export const TMDB_REQUEST_TIMEOUT_MS = 8000;
 /** First backoff when the response carries no Retry-After header. Doubles each retry. */
-export const TMDB_BASE_BACKOFF_MS = 1000;
-/** No single wait is longer than this, whatever Retry-After says. */
+export const TMDB_BASE_BACKOFF_MS = 500;
+/** No single wait is longer than this, whatever Retry-After says. In practice the deadline refuses a long wait first. */
 export const TMDB_MAX_BACKOFF_MS = 10_000;
 
 /** Parallel TMDB calls when a helper fans out over many titles. */
