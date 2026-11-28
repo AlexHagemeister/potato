@@ -90,8 +90,9 @@ export function seedShown(renderId: string, from: Shown) {
  *   after it, or the title has changed since, and keeps its own row. An answered save is kept only for
  *   SAVE_REPLAY_MS: a render read before it arrives well within that.
  *
- * Saves replay in the order they answered, which is the order the server took them, so a move and its Undo come back
- * as the Undo left them.
+ * Saves replay in the order they answered. For one title that is the order the server took them, because the screen
+ * starts no save on a title while another for it is under way (titlesSaving, issue 174), so a move and its Undo come
+ * back as the Undo left them. (Saves on different titles don't touch each other's rows.)
  *
  * An answered save stops replaying while its own Undo is under way (PR 158 review). The Undo restores the row exactly
  * as the save found it, `updatedAt` included, so a render read after the Undo landed shows the save's `previous`, and
@@ -119,9 +120,41 @@ const savesAnswered: Save[] = [];
 /** How long an answered save can still be replayed over a fresh render. */
 export const SAVE_REPLAY_MS = 60_000;
 const MAX_SAVES_ANSWERED = 50;
-/** Every Lists save started, from any mount, so a reload can tell one started during its read (lists-screen). */
+/**
+ * Every change to a title from this phone that a reload's read can be older than: each Lists save started, from any
+ * mount, and each title card's change the kept rows were given (applyTitleChange, issue 167). A reload that sees the
+ * count change during its read reads again (lists-screen).
+ */
 let savesStarted = 0;
 export const savesStartedCount = () => savesStarted;
+
+/*
+ * The titles with a Lists save under way, for every mount (issue 156). A row's buttons stay disabled while any save
+ * for its title is under way, so a second save on the title can't start before the first answers, from the screen
+ * that tapped or from one Back or the Lists tab brought up meanwhile. One save at a time per title also keeps the
+ * answers in the order the server took them, which the replay above relies on (issue 174).
+ */
+let underWayNow: readonly Save[] = [];
+const underWayListeners = new Set<() => void>();
+function underWayChanged() {
+  underWayNow = [...savesUnderWay];
+  for (const listener of underWayListeners) listener();
+}
+export function subscribeSaving(listener: () => void) {
+  underWayListeners.add(listener);
+  return () => {
+    underWayListeners.delete(listener);
+  };
+}
+/** The saves under way. A new array only when they change, as useSyncExternalStore needs. */
+export const getSaving = (): readonly Save[] => underWayNow;
+const NONE_SAVING: readonly Save[] = [];
+// The server never holds a save under way.
+export const getServerSaving = () => NONE_SAVING;
+/** The title keys with a save of this user's under way, from `getSaving`. */
+export function titlesSaving(userId: string, saves: readonly Save[]): ReadonlySet<string> {
+  return new Set(saves.filter((s) => s.userId === userId).map((s) => formatTitleKey(s.ref)));
+}
 
 /**
  * A Lists save is starting. `show`, if given, is how the screen shows it before it answers. `undoes`, for an Undo, is
@@ -136,6 +169,7 @@ export function startSave(
   savesStarted++;
   const save: Save = { userId, ref, show, undoes };
   savesUnderWay.push(save);
+  underWayChanged();
   return save;
 }
 
@@ -145,7 +179,10 @@ export function startSave(
  */
 export function finishSave(save: Save, outcome: ActionOutcome | null) {
   const i = savesUnderWay.indexOf(save);
-  if (i !== -1) savesUnderWay.splice(i, 1);
+  if (i !== -1) {
+    savesUnderWay.splice(i, 1);
+    underWayChanged();
+  }
   if (!outcome) {
     // An Undo the server may have taken all the same: the save it undoes can no longer prove where the title is.
     if (save.undoes) {
@@ -170,7 +207,9 @@ function forgetSaves(from: Shown) {
     const { userId, done } = savesAnswered[i];
     if (userId !== from.userId || now - done!.at > SAVE_REPLAY_MS) savesAnswered.splice(i, 1);
   }
+  const underWay = savesUnderWay.length;
   for (let i = savesUnderWay.length - 1; i >= 0; i--) if (savesUnderWay[i].userId !== from.userId) savesUnderWay.splice(i, 1);
+  if (savesUnderWay.length !== underWay) underWayChanged();
 }
 
 /**
@@ -189,6 +228,15 @@ export function withSaves(userId: string, lists: Lists): Lists {
   }
   for (const { userId: owner, show } of savesUnderWay) if (owner === userId && show) out = show(out);
   return out;
+}
+
+/**
+ * A filter load's rows start the rows over, with the Lists saves its read may be older than, as a fresh render's do
+ * (issue 168). Next usually sends a page's server actions one at a time, but after a navigation a filter load can be
+ * sent while a save is under way, read before it, and answer after it.
+ */
+export function showLoaded(from: Shown) {
+  setShown({ ...from, lists: withSaves(from.userId, from.lists) });
 }
 
 /** Whether the row shows the title exactly as `record` has it. */
@@ -256,8 +304,8 @@ export type ActedOn = { row: ListRow; filters: FilterChoice };
  * show the title (they started over meanwhile), but only while the rows have the filters it was shown under, since
  * nothing on the phone can tell whether it fits others (issues 121 and 155). Rows under other filters are left as
  * they are. On one Lists screen their filter load read the server after the save, because Next sends a page's server
- * actions one at a time (the filter load does not wait on writesSettled). After a navigation that queue can be
- * bypassed, and a filter load can read before the save: issue 168.
+ * actions one at a time. After a navigation that queue can be bypassed, and a filter load can read before the save:
+ * its rows then take the save as a fresh render's do (showLoaded, issue 168).
  */
 export function placeTitle(ref: TitleId, record: TitleRecord | null, actedOn: ActedOn) {
   if (!shownNow) return;
@@ -310,8 +358,13 @@ export function showMoved(lists: Lists, row: ListRow, to: "watchlist" | "passed"
  * Back opens on the rating and review the card saved. Core decides where the row goes (applyTitleRecord). False when
  * the kept rows neither show the title nor hold a row they dropped for it under the filters they have now, so they
  * couldn't take the change: the card then refreshes Lists instead.
+ *
+ * It counts as a change a reload under way can be older than, whether or not the kept rows took it (issue 167): that
+ * reload's rows would undo it on screen, and with nothing left to correct them, since the card asks for no refresh
+ * when the rows took it.
  */
 export function applyTitleChange(ref: TitleId, record: TitleRecord | null): boolean {
+  savesStarted++;
   if (!shownNow) return false;
   const key = formatTitleKey(ref);
   const before = shownNow.lists;
