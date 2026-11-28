@@ -7,6 +7,8 @@
 // which opens a WebSocket Pool connection for that one transaction.
 //
 // In local development both refuse any database but potato_dev (dev-guard.ts).
+// A local production-mode run (`bun run build`, `bun run start`) is checked
+// before Next starts instead (local-production-guard.ts, issue 150).
 
 import { neon, Pool, type PoolClient } from "@neondatabase/serverless";
 import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";

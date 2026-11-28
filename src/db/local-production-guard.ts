@@ -33,8 +33,8 @@ export const DATABASE_VARIABLES = ["DATABASE_URL", "DATABASE_URL_UNPOOLED"] as c
 export interface LocalProductionGuardEnv {
   /**
    * The real process environment, read before any env file is loaded. Only
-   * its Vercel markers and the override count. An env file that sets VERCEL
-   * (as `vercel env pull` can) must not switch the guard off.
+   * its Vercel markers and the override count. An env file could set VERCEL,
+   * and that must not switch the guard off.
    */
   processEnv: Readonly<Record<string, string | undefined>>;
   /**
