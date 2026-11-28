@@ -454,9 +454,11 @@ function parseSide(input: unknown, ref: TitleId, now: Date): Result<TitleRecord 
  * the row as it is now, not the statement's snapshot (issue 172).
  *
  * Each state's dates must be ones an action could have returned: a Date or a
- * string with an explicit offset, no earlier than UNDO_DATE_FLOOR and no later
- * than a little past the server's clock (validate.ts, issues 22 and 27).
- * Anything else is invalid_snapshot and nothing changes.
+ * string with an explicit offset that names a real day and time (issue 172),
+ * no earlier than UNDO_DATE_FLOOR and no later than a little past the
+ * server's clock (validate.ts, issues 22 and 27). Anything else is
+ * invalid_snapshot, with a message naming the field and the rule, and nothing
+ * changes.
  *
  * The result is itself an outcome, so passing it back redoes the action.
  */
