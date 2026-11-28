@@ -7,7 +7,7 @@
 // Dependencies are injected, so tests run with fakes. index.ts wires the real
 // ones.
 
-import { createVisibilityCheck } from "../deck/build-deck";
+import { shownStatus } from "../deck-service/user-state";
 import { fail, ok, validateUserId, type Result } from "../result";
 import type { TmdbClient } from "../tmdb/client";
 import { TMDB_MAX_PAGE } from "../tmdb/constants";
@@ -115,15 +115,10 @@ export function createSearchService(deps: SearchServiceDeps) {
   return { searchTitles, getStatuses };
 }
 
-/** A title's status for a result row, from the user's rows at `now`. */
+/** A title's status for a result row, from the user's rows at `now`, by the card's rule (shownStatus). */
 function statusReader(states: readonly UserTitleState[], now: Date): (ref: TitleId) => TitleStatus | null {
-  const statusByKey = new Map(states.map((s) => [tryFormatTitleKey(s), s.status]));
-  const visible = createVisibilityCheck(states, now);
-  return (ref) => {
-    const status = statusByKey.get(tryFormatTitleKey(ref)) ?? null;
-    // A skip that has run out puts the title back in the deck: it shows as untouched, the way the deck sees it.
-    return status === "skipped" && visible(ref) ? null : status;
-  };
+  const rowByKey = new Map(states.map((s) => [tryFormatTitleKey(s), s]));
+  return (ref) => shownStatus(ref, rowByKey.get(tryFormatTitleKey(ref)) ?? null, now);
 }
 
 /** Bad input to the search service, the query, page, or title list (getStatuses): its one input error code. */

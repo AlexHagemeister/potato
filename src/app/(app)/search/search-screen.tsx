@@ -366,6 +366,11 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     try {
       const body = await fetchResults(current.page.query, current.page.page + 1, controller.signal);
       if (controller.signal.aborted) return;
+      // The session ended while the screen stayed open: reload, as the first search does, so the shell shows sign-in.
+      if (!body.ok && body.error === "signed_out") {
+        window.location.reload();
+        return;
+      }
       if (!body.ok) {
         update((f) => ({ ...f, more: "error" }));
         return;
