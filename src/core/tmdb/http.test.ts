@@ -142,10 +142,11 @@ describe("tmdbGet deadline with a stalled TMDB (real timers, small numbers)", ()
         skipped += ms;
       },
       now,
-      // Scaled down so the test runs in well under a second: 400 ms attempts, a 1.2 s deadline, 200 ms minimum attempt.
-      timeoutMs: 400,
-      deadlineMs: 1200,
-      minAttemptMs: 200,
+      // Scaled down so the test runs in about a second: 600 ms attempts, a 1.5 s deadline, 100 ms minimum attempt.
+      // The retry is taken if the first abort lands by 900 ms (600 + 500 wait + 100 <= 1500), 300 ms of slack for a slow runner.
+      timeoutMs: 600,
+      deadlineMs: 1500,
+      minAttemptMs: 100,
     };
     return { opts, calls, elapsed: () => now() - realStart };
   }
@@ -156,9 +157,9 @@ describe("tmdbGet deadline with a stalled TMDB (real timers, small numbers)", ()
     expect(err).toBeInstanceOf(TmdbError);
     expect(err.status).toBe(0);
     expect(err.message).toContain("timed out");
-    // First attempt times out at 0.4 s, waits 0.5 s, the retry gets only the 0.3 s left.
+    // First attempt times out at 0.6 s, waits 0.5 s, the retry gets only the 0.4 s left, not a full 0.6 s.
     expect(s.calls).toHaveLength(2);
-    expect(s.elapsed()).toBeLessThan(1200 + 100); // timer slack
+    expect(s.elapsed()).toBeLessThan(1500 + 200); // timer slack
   });
 
   test("one stalled attempt is retried and the retry succeeds", async () => {
