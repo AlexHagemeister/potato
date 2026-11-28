@@ -7,7 +7,7 @@
 // stubbed fetch. The store's state is read through its own hook's server snapshot (renderToString), so store.ts
 // needs no test seam.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { JUSTWATCH_ATTRIBUTION } from "@/core/attribution";
@@ -817,5 +817,88 @@ describe("back in the foreground with Discover open (resumeDeck)", () => {
     store.resumeDeck();
     await settle();
     expect(hiddenChecks).toHaveLength(0);
+  });
+});
+
+// PR 182 review: a resume must never trade a correct locked screen for an error or a skeleton, and never reload the
+// page under the Seen it sheet.
+describe("a resume keeps what the screen shows until an answer replaces it", () => {
+  const LOCKED: DeckResponse = { ok: true, page: { kind: "locked", mode: "for_you", ratedCount: 2, required: 5, remaining: 3 } };
+
+  async function lockedDeck() {
+    deckAnswer = async () => Response.json(LOCKED);
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    await settle();
+    expect(store.viewOf(snapshot()).kind).toBe("locked");
+  }
+
+  test("a locked deck whose re-check fails stays locked, with no error", async () => {
+    await lockedDeck();
+    deckAnswer = async () => {
+      throw new TypeError("offline");
+    };
+    store.resumeDeck();
+    await settle();
+    expect(store.viewOf(snapshot()).kind).toBe("locked");
+    expect(snapshot().failed).toBe(false);
+    // The next return asks again, and an answer opens it.
+    deckAnswer = null;
+    store.resumeDeck();
+    await settle();
+    expect(top()).toBe(101);
+  });
+
+  test("a locked deck stays locked, not a skeleton, while a slow re-check is on its way", async () => {
+    await lockedDeck();
+    const reply = deferred<Response>();
+    deckAnswer = () => reply.promise;
+    store.resumeDeck();
+    await settle();
+    expect(store.viewOf(snapshot()).kind).toBe("locked");
+    reply.resolve(Response.json({ ok: true, page: { kind: "cards", cards: CARDS, nextCursor: null } }));
+    await settle();
+    expect(snapshot().gate).toBeNull();
+    expect(top()).toBe(101);
+  });
+
+  describe("a signed-out answer", () => {
+    let reloads = 0;
+    const hadWindow = "window" in globalThis;
+    beforeEach(async () => {
+      reloads = 0;
+      // A deck whose page fetch failed, so the resume's fill sends a page fetch.
+      deckAnswer = async () => {
+        throw new TypeError("offline");
+      };
+      store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+      await settle();
+      expect(snapshot().failed).toBe(true);
+      // Only after startDeck, which hooks page events when a window exists.
+      (globalThis as { window?: unknown }).window = { location: { reload: () => reloads++ } };
+      deckAnswer = async () => Response.json({ ok: false, error: "signed_out" }, { status: 401 });
+    });
+    afterEach(() => {
+      store.holdReload(false);
+      if (!hadWindow) delete (globalThis as { window?: unknown }).window;
+    });
+
+    test("reloads at once when no sheet is open", async () => {
+      store.resumeDeck();
+      await settle();
+      expect(reloads).toBe(1);
+    });
+
+    test("waits while the Seen it sheet is open, and reloads once it closes", async () => {
+      store.holdReload(true);
+      store.resumeDeck();
+      await settle();
+      expect(reloads).toBe(0);
+      store.holdReload(false);
+      expect(reloads).toBe(1);
+      // The held reload runs once.
+      store.holdReload(true);
+      store.holdReload(false);
+      expect(reloads).toBe(1);
+    });
   });
 });

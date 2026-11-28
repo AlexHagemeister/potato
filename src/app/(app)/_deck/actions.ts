@@ -14,8 +14,10 @@
 
 import {
   getTitleState,
+  isChangedElsewhere,
   markSeen,
   passTitle,
+  readChangedElsewhere,
   restoreTitleState,
   saveDeckChoice,
   skipTitle,
@@ -71,9 +73,6 @@ const SIGNED_OUT = "You're signed out. Sign in again to save.";
  */
 const CHANGED_MEANWHILE = "Couldn't save: this title changed just now. Try again.";
 
-/** An Undo refused because the title changed since the action it undoes (core's compare-and-set). */
-const UNDO_STALE: ReadonlySet<CoreError["code"]> = new Set(["wrong_state", "stale_value", "not_found"]);
-
 /** Presentation only: the words the screen shows for each core error. */
 function messageFor(error: CoreError, undo: boolean): string {
   switch (error.code) {
@@ -105,7 +104,10 @@ interface CardRefusal {
   readCurrent: boolean;
 }
 
-/** How an Undo's refusal is answered: whether to read the title's row for the screen, as for a card write. */
+/**
+ * How an Undo's refusal is answered. Which refusals mean the title changed since the action it undoes is core's
+ * rule (isChangedElsewhere), and so is the read after one (readChangedElsewhere).
+ */
 interface UndoRefusal {
   ref: TitleId;
   /** The title card shows the row from the refusal (issue 49). The deck takes the card out again, so it skips the read. */
@@ -138,8 +140,11 @@ async function run(
     if (card && result.error.code === "wrong_state") {
       return staleResult(card.stale(result.error.status), card.ref, card.readCurrent);
     }
-    if (undoOf && UNDO_STALE.has(result.error.code)) {
-      return staleResult(messageFor(result.error, true), undoOf.ref, undoOf.readCurrent);
+    if (undoOf && isChangedElsewhere(result.error)) {
+      const error = messageFor(result.error, true);
+      if (!undoOf.readCurrent) return { ok: false, error, stale: true };
+      const changed = await readChangedElsewhere(user.id, undoOf.ref, result.error);
+      return { ok: false, error, stale: true, ...(changed?.current !== undefined ? { current: changed.current } : {}) };
     }
     return { ok: false, error: messageFor(result.error, undo) };
   } catch (err) {

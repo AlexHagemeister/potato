@@ -319,7 +319,8 @@ export function TitleScreen({ card }: { card: Card }) {
   /**
    * A write or Undo refused because the title changed elsewhere: show where it is now, from the row the refusal
    * carries. If the row couldn't be read, reload the card from the server instead, once the sheet, the notice the
-   * caller shows, and any Undo on offer are gone (refreshWhenClear), so the reload drops none of them (issue 80).
+   * caller shows, and any Undo on offer are gone and no save is on its way (refreshWhenClear), so the reload drops
+   * none of them (issue 80).
    */
   function showTrueState(result: { current?: ActionOutcome["current"] }) {
     if (result.current === undefined) {

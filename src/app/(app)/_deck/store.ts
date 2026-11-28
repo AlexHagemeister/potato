@@ -67,6 +67,11 @@ import { markSeenAction, undoSortAction, type DeckActionResult, type SortKind } 
 const TOAST_MS = 4500;
 /** How long the sorted-elsewhere check may take before the deck gives up on it until the next return. */
 const CHECK_TIMEOUT_MS = 10_000;
+/**
+ * How long a page fetch may take before it counts as failed. A request that never settles (the home-screen app
+ * suspended mid-flight) would otherwise hold the fetch loop, so no later fill could run.
+ */
+const PAGE_TIMEOUT_MS = 30_000;
 /** Posters to load ahead of the card on screen. */
 const PRELOAD_AHEAD = 2;
 
@@ -164,6 +169,15 @@ let generation = 0;
 let fetchEpoch = 0;
 /** A fetch loop is running. */
 let filling = false;
+/**
+ * A locked or no_seeds deck is being asked again (recheckKept). The gate stays on screen until an answer replaces
+ * it: a page of cards, or a gate again. A failed answer leaves it.
+ */
+let gateRecheck = false;
+/** A sheet with the user's input is open on Discover (holdReload), so a signed-out answer must not reload yet. */
+let reloadHeld = false;
+/** A signed-out answer came while the reload was held. The reload runs when the hold ends. */
+let reloadPending = false;
 let lastSort: LastSort | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let nextId = 0;
@@ -249,13 +263,16 @@ export function resumeDeck() {
 
 /**
  * A return to a kept deck. A locked or no_seeds deck asks again, since ratings
- * made elsewhere may unlock it. Otherwise the queued titles are checked for
- * sorts made elsewhere (dropSortedElsewhere). The caller fills the queue.
+ * made elsewhere may unlock it, and stays on screen until the answer replaces
+ * it (gateRecheck). Otherwise the queued titles are checked for sorts made
+ * elsewhere (dropSortedElsewhere). The caller fills the queue.
  */
 function recheckKept() {
   if (state.gate) {
+    // The gate stays on screen while the deck asks again (fill), so a slow or failed answer never hides it.
     fetchEpoch++;
-    set({ gate: null, queue: restartCursor(state.queue) });
+    gateRecheck = true;
+    set({ queue: restartCursor(state.queue) });
   } else {
     void dropSortedElsewhere();
   }
@@ -445,6 +462,7 @@ function rebase(settingsKey: string, choice: DeckChoice): boolean {
   if (!change.refresh) return false;
   if (change.dropUndo) dropUndo();
   fetchEpoch++;
+  gateRecheck = false;
   set({ settingsKey, choice, queue: refreshQueue(state.queue, change.newDeal), gate: null, failed: false });
   return true;
 }
@@ -452,6 +470,7 @@ function rebase(settingsKey: string, choice: DeckChoice): boolean {
 function reset(userId: string, settingsKey: string, savedChoice: DeckChoice) {
   generation++;
   fetchEpoch++;
+  gateRecheck = false;
   lastSort = null;
   clearTimeout(toastTimer);
   // A choice still waiting was the last user's.
@@ -495,7 +514,10 @@ async function fetchPage(queue: DeckQueue, choice: DeckChoice): Promise<DeckResp
   else if (queue.shuffleSeed) params.set("shuffle", queue.shuffleSeed);
   let body: unknown;
   try {
-    const res = await fetch(`/api/deck${params.size ? `?${params}` : ""}`, { cache: "no-store" });
+    const res = await fetch(`/api/deck${params.size ? `?${params}` : ""}`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+    });
     body = await res.json();
   } catch {
     return { ok: false, error: "unavailable" };
@@ -521,6 +543,8 @@ const DECK_ERRORS: ReadonlySet<string> = new Set<DeckError>(["invalid_deck_query
  * Fetches pages until the queue has enough cards, the deck ends, or a fetch
  * fails. One loop at a time: if the queue restarts while a page is on its way
  * (a refresh, a new user), that page is thrown away and the loop asks again.
+ * A gate on screen stops the loop, unless it is being asked again
+ * (gateRecheck): then only an answer replaces it, and a failed fetch leaves it.
  */
 async function fill() {
   if (filling || !state.userId) return;
@@ -529,7 +553,7 @@ async function fill() {
   set({ fetching: true });
   try {
     // A failed fetch doesn't stop later fills: the next sort or tab visit tries again.
-    while (state.userId && !state.gate && needsMore(state.queue)) {
+    while (state.userId && (!state.gate || gateRecheck) && needsMore(state.queue)) {
       // A new deal gets its seed here, once. The queue keeps it until the next new deal.
       if (state.queue.shuffleSeed === null) set({ queue: withShuffleSeed(state.queue, newShuffleSeed) });
       const epoch = fetchEpoch;
@@ -541,9 +565,11 @@ async function fill() {
       if (!body.ok) {
         // The session ended while the app stayed open: reload, so the shell shows the sign-in screen.
         if (body.error === "signed_out") {
-          window.location.reload();
+          reloadWhenClear();
           return;
         }
+        // A failed re-check leaves the gate on screen. The next return asks again.
+        if (state.gate) return;
         // A stale cursor (an old cursor version, or settings changed): start again once, without it.
         const next = afterRefusal(state.queue, body.error, restarted);
         if (next) {
@@ -554,22 +580,48 @@ async function fill() {
         set({ failed: true });
         return;
       }
+      gateRecheck = false;
       if (body.page.kind !== "cards") {
         set({ gate: body.page, failed: false });
         return;
       }
-      set({ queue: addPage(state.queue, body.page), failed: false });
+      set({ gate: null, queue: addPage(state.queue, body.page), failed: false });
       preload();
     }
   } catch (err) {
     // An unexpected throw shows the error with Try again, not an endless skeleton. (A malformed card no longer
     // throws here: fetchPage drops it.)
     console.error("deck: fill failed:", err);
-    set({ failed: true });
+    if (!state.gate) set({ failed: true });
   } finally {
     filling = false;
+    gateRecheck = false;
     set({ fetching: false });
   }
+}
+
+/**
+ * The session ended while the app stayed open: reload, so the shell shows the sign-in screen. Not while a sheet
+ * holds the user's input (holdReload): the reload waits until it closes, so a typed review is never lost to it.
+ * Meanwhile the sheet's Save answers that the user is signed out, with the review still there to copy.
+ */
+function reloadWhenClear() {
+  if (reloadHeld) {
+    reloadPending = true;
+    return;
+  }
+  window.location.reload();
+}
+
+/**
+ * Discover's Seen it sheet opened (true) or closed (false). While it is open a signed-out answer does not reload
+ * the page (reloadWhenClear). When it closes, a reload held meanwhile runs.
+ */
+export function holdReload(held: boolean) {
+  reloadHeld = held;
+  if (held || !reloadPending) return;
+  reloadPending = false;
+  window.location.reload();
 }
 
 /** Starts loading the next posters, so the next card shows with its image. */
