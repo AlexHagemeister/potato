@@ -5,6 +5,17 @@ import nextTs from "eslint-config-next/typescript";
 const FRAMEWORK_MESSAGE =
   "src/core and src/db must not import framework or UI code (CLAUDE.md architecture rule 3).";
 
+// Package specifiers only: never a relative path (./, ../), an absolute one, or the @/ alias.
+const PACKAGE_ONLY = "^(?![./]|@/)";
+// Any path segment named react or next, or starting with react- or next-.
+const FRAMEWORK_SPECIFIER = `${PACKAGE_ONLY}(?:[^/]+/)*(?:react|next)(?:-[^/]*)?(?:/|$)`;
+const FRAMEWORK_SCOPE = "^@(?:next|vercel)/";
+const SERVER_CLIENT_ONLY = "^(?:server-only|client-only)(?:/|$)";
+// One regex for import() selectors, with each slash written \u002F.
+const DYNAMIC_IMPORT_BAN = [FRAMEWORK_SPECIFIER, FRAMEWORK_SCOPE, SERVER_CLIENT_ONLY]
+  .join("|")
+  .replaceAll("/", "\\u002F");
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -25,29 +36,33 @@ const eslintConfig = defineConfig([
   {
     files: ["src/core/**", "src/db/**"],
     rules: {
-      // Framework and UI packages, static imports. The patterns also catch any
-      // react-* package (react-dom/*, react-is) and any @vercel/* package.
+      // Framework and UI packages, static imports. FRAMEWORK_SPECIFIER bans any
+      // package specifier with a path segment named react or next, or starting
+      // with react- or next-: react-dom, react-dom/client, next/server,
+      // @tanstack/react-query, and subpath entry points of other packages such
+      // as better-auth/react and better-auth/next-js (issue 160). It skips
+      // relative paths and the @/ alias, so a local ./next-card is not banned.
+      // FRAMEWORK_SCOPE bans every @next/* and @vercel/* package.
       "no-restricted-imports": [
         "error",
         {
-          paths: ["next", "react", "react-dom", "server-only", "client-only"].map((name) => ({
+          paths: ["server-only", "client-only"].map((name) => ({
             name,
             message: FRAMEWORK_MESSAGE,
           })),
-          patterns: [
-            {
-              group: ["next/*", "next-*", "@next/*", "react/*", "react-*", "@vercel/*"],
-              message: FRAMEWORK_MESSAGE,
-            },
-          ],
+          patterns: [FRAMEWORK_SPECIFIER, FRAMEWORK_SCOPE].map((regex) => ({
+            regex,
+            message: FRAMEWORK_MESSAGE,
+          })),
         },
       ],
       "no-restricted-syntax": [
         "error",
-        // Framework and UI packages, dynamic import(), which no-restricted-imports does not see.
+        // The same bans for dynamic import(), which no-restricted-imports does not
+        // see. A selector regex can't hold a slash, so each is written \u002F.
+        // Case-insensitive, as no-restricted-imports matches by default.
         {
-          selector:
-            "ImportExpression[source.value=/^(next|react|react-dom|server-only|client-only)($|\\u002F)|^next-|^react-|^@next\\u002F|^@vercel\\u002F/]",
+          selector: `ImportExpression[source.value=/${DYNAMIC_IMPORT_BAN}/i]`,
           message: FRAMEWORK_MESSAGE,
         },
         // Only literal specifiers, so the rules above can check every dynamic import.

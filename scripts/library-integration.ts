@@ -1454,12 +1454,17 @@ try {
       for (const [k, expires] of kept) await store.set(k, { k }, expires);
 
       // The driver's count is real: with a limit of 1 and an eligible row
-      // present, it is exactly 1. If another run emptied the eligible set first
-      // (all three of this run's old rows gone), write them again and retry once.
+      // present, it is exactly 1. A count of 0 has two innocent causes on the
+      // shared database: another run emptied the eligible set first, or another
+      // run's delete picked the same oldest row in the same instant and won it
+      // (every run's oldest row has the same expiry, issue 169). So retry a few
+      // times after a short random pause, writing this run's old rows again if
+      // they are all gone. A count that stays 0 through every try, with rows
+      // eligible each time, means the count is wrong.
       let first = await store.deleteExpiredBefore(cutoff, 1);
-      if (first === 0) {
-        assert.deepEqual(await present(old), [], "a count of 0 while this run's eligible rows still exist means the count is wrong");
-        await writeOld();
+      for (let retry = 0; retry < 5 && first === 0; retry++) {
+        await new Promise((resolve) => setTimeout(resolve, 10 + Math.random() * 40));
+        if ((await present(old)).length === 0) await writeOld();
         first = await store.deleteExpiredBefore(cutoff, 1);
       }
       assert.equal(first, 1, "limit 1 with eligible rows present deletes exactly 1, and says so");
