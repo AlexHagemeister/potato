@@ -8,6 +8,7 @@ import {
   applyTitleChange,
   finishSave,
   getLiveReload,
+  getSaving,
   getShown,
   placeTitle,
   rowAsRecord,
@@ -16,8 +17,11 @@ import {
   seedShown,
   setLiveReload,
   setShown,
+  showLoaded,
   showMoved,
   startSave,
+  subscribeSaving,
+  titlesSaving,
   withSaves,
   type Lists,
 } from "./shown";
@@ -28,6 +32,7 @@ const newUser = () => `user-${++users}`;
 
 const NONE: FilterChoice = { ...DEFAULT_FILTER_CHOICE, genres: [] };
 const SERIES: FilterChoice = { ...NONE, type: "tv" };
+const MOVIES: FilterChoice = { ...NONE, type: "movie" };
 
 const FIGHT_CLUB = { mediaType: "movie", tmdbId: 550 } as const;
 const OTHER_MOVIE = { mediaType: "movie", tmdbId: 13 } as const;
@@ -598,5 +603,106 @@ describe("one placement rule for a changed row (issue 119)", () => {
     placeTitle(MATRIX, record(MATRIX, "passed", at(1)), actedOn(MATRIX, "passed", 1));
     expect(keys(shownLists(), "passed")).toEqual(["movie:13"]);
     expect(listsWith(shownLists(), "movie:603")).toEqual([]);
+  });
+});
+
+describe("saves under way, reloads, and filter loads (issues 156, 167, 168)", () => {
+  /** The lists as the server read them before Fight Club's move: on Passed since day 5. */
+  const readBefore = (): Lists => ({
+    watchlist: { rows: [row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null },
+    seen: empty(),
+    passed: { rows: [row(FIGHT_CLUB, "passed", 5)], nextCursor: null },
+  });
+  const tapped = row(FIGHT_CLUB, "passed", 5);
+  // The screen's own move, as lists-screen passes it to write() as showUnderWay.
+  const move = (l: Lists) => (l.passed.rows.some((r) => r.tmdbId === FIGHT_CLUB.tmdbId) ? showMoved(l, tapped, "watchlist") : l);
+  const moved: ActionOutcome = { previous: record(FIGHT_CLUB, "passed", at(5)), current: record(FIGHT_CLUB, "watchlist") };
+  let renders = 0;
+  const seed = (userId: string, lists: Lists = readBefore()) =>
+    seedShown(`under-way-${++renders}`, { userId, filters: NONE, lists });
+
+  test("a title with a save under way is busy for every mount until it answers (issue 156)", () => {
+    const userId = newUser();
+    seed(userId);
+    let notified = 0;
+    const unsubscribe = subscribeSaving(() => notified++);
+    const save = startSave(userId, FIGHT_CLUB, move);
+    // Every mount reads the same snapshot: the screen that tapped, or one brought up by Back or the Lists tab.
+    const during = getSaving();
+    expect(titlesSaving(userId, during).has("movie:550")).toBe(true);
+    expect(titlesSaving(userId, during).has("movie:13")).toBe(false);
+    // The snapshot stays the same object until the saves change, as useSyncExternalStore needs.
+    expect(getSaving()).toBe(during);
+    finishSave(save, moved);
+    expect(titlesSaving(userId, getSaving()).has("movie:550")).toBe(false);
+    expect(notified).toBe(2);
+    unsubscribe();
+  });
+
+  test("an Undo under way keeps its title busy, and a failed save frees it", () => {
+    const userId = newUser();
+    seed(userId);
+    const undo = startSave(userId, FIGHT_CLUB, undefined, moved);
+    expect(titlesSaving(userId, getSaving()).has("movie:550")).toBe(true);
+    finishSave(undo, null);
+    expect(titlesSaving(userId, getSaving()).has("movie:550")).toBe(false);
+  });
+
+  test("another user's save under way doesn't make a title busy", () => {
+    const userId = newUser();
+    seed(userId);
+    const save = startSave(userId, FIGHT_CLUB, move);
+    expect(titlesSaving(newUser(), getSaving()).has("movie:550")).toBe(false);
+    finishSave(save, null);
+  });
+
+  test("a title card's change counts as one a reload can be older than, taken or not (issue 167)", () => {
+    const userId = newUser();
+    seed(userId);
+    const before = savesStartedCount();
+    // The kept rows take it (the card then asks for no refresh).
+    expect(applyTitleChange(OTHER_MOVIE, record(OTHER_MOVIE, "passed"))).toBe(true);
+    expect(savesStartedCount()).toBe(before + 1);
+    // They can't take it (not shown, no dropped row): it counts too.
+    expect(applyTitleChange(A_SERIES, record(A_SERIES, "watchlist"))).toBe(false);
+    expect(savesStartedCount()).toBe(before + 2);
+  });
+
+  test("a filter load's rows take a save under way that they read before (issue 168)", () => {
+    const userId = newUser();
+    seed(userId);
+    const save = startSave(userId, FIGHT_CLUB, move);
+    showLoaded({ userId, filters: MOVIES, lists: readBefore() });
+    expect(keys(shownLists(), "watchlist")).toEqual(["movie:550", "movie:13"]);
+    expect(keys(shownLists(), "passed")).toEqual([]);
+    expect(getShown()!.filters).toEqual(MOVIES);
+    finishSave(save, null);
+  });
+
+  test("a filter load's rows take a save that answered after they were read (issue 168, the walk)", () => {
+    const userId = newUser();
+    seed(userId);
+    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
+    // The load read before the save reached the server, and its answer landed after the save's.
+    showLoaded({ userId, filters: MOVIES, lists: readBefore() });
+    expect(keys(shownLists(), "watchlist")).toEqual(["movie:550", "movie:13"]);
+    expect(keys(shownLists(), "passed")).toEqual([]);
+    expect(shownLists().watchlist.rows[0].updatedAt).toEqual(NOW);
+  });
+
+  test("a filter load that read after the save keeps its rows", () => {
+    const userId = newUser();
+    seed(userId);
+    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
+    const readAfter: Lists = {
+      watchlist: {
+        rows: [{ ...row(FIGHT_CLUB, "watchlist", 5), updatedAt: NOW }, row(OTHER_MOVIE, "watchlist", 10)],
+        nextCursor: null,
+      },
+      seen: empty(),
+      passed: empty(),
+    };
+    showLoaded({ userId, filters: MOVIES, lists: readAfter });
+    expect(shownLists()).toEqual(readAfter);
   });
 });
