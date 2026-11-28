@@ -50,17 +50,29 @@ export async function changeCountryAction(country: string): Promise<ActionResult
  * Reads the Profile settings again, for the services list's Try again after
  * TMDB failed (issue 32 item 3). A read only: it saves nothing, so a retry
  * can't change the user's settings. It returns the saved country with that
- * country's services and the country list.
+ * country's services and the country list. Its failures are worded for a
+ * load, not a save.
  */
 export async function reloadSettingsAction(): Promise<
   ActionResult<Pick<ProfileSettings, "countries" | "services" | "servicesUnavailable"> & { country: string }>
 > {
-  return run(async (userId) => {
-    const read = await getProfileSettings(userId);
-    if (!read.ok) return read;
+  const signedOut = "You're signed out. Sign in again to load your services.";
+  const failed = "Couldn't load services. Try again.";
+  const user = await getCurrentUserForRequest();
+  if (!user) return { ok: false, error: signedOut };
+  try {
+    const read = await getProfileSettings(user.id);
+    if (!read.ok) {
+      if (read.error.code === "invalid_user" || read.error.code === "unknown_user") return { ok: false, error: signedOut };
+      console.error("profile reload rejected:", read.error);
+      return { ok: false, error: failed };
+    }
     const { settings, countries, services, servicesUnavailable } = read.value;
     return { ok: true, value: { country: settings.country, countries, services, servicesUnavailable } };
-  });
+  } catch (err) {
+    console.error("profile reload failed:", err);
+    return { ok: false, error: failed };
+  }
 }
 
 /** Replaces the saved streaming services. */

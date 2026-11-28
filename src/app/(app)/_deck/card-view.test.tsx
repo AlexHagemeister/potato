@@ -42,6 +42,14 @@ describe("offer words on the card (issue 159)", () => {
     expect(offerWords(["constructor", "toString"])).toEqual([]);
   });
 
+  test("an ordinary row still shows all its offers joined by separators", () => {
+    const html = renderToStaticMarkup(
+      <CardView card={card([provider(1, "Streamer", ["subscription", "ads"], true), provider(2, "Shop", ["rent", "buy"], false)])} />,
+    );
+    expect(html).toContain('<span class="block text-sm text-muted">Subscription · Free with ads</span>');
+    expect(text(html)).toContain("|Shop: Rent, Buy|");
+  });
+
   test("a streaming row with an unknown offer shows no stray separator", () => {
     const html = renderToStaticMarkup(<CardView card={card([provider(1, "Streamer", ["subscription", NEW_OFFER], true)])} />);
     expect(html).toContain(">Subscription<");
