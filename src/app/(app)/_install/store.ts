@@ -29,9 +29,14 @@ export interface InstallState {
   promptReady: boolean;
   /** The browser's own install dialog is up. */
   prompting: boolean;
+  /**
+   * The sheet has had its one chance to open by itself on this page load. First-run onboarding (issue 139) waits
+   * for this, so its hints never show ahead of the home-screen steps, which come first.
+   */
+  checked: boolean;
 }
 
-const CLOSED: InstallState = { open: false, auto: false, promptReady: false, prompting: false };
+const CLOSED: InstallState = { open: false, auto: false, promptReady: false, prompting: false, checked: false };
 
 let state: InstallState = CLOSED;
 let deferred: BeforeInstallPromptEvent | null = null;
@@ -110,7 +115,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("appinstalled", () => {
     deferred = null;
     markSeen();
-    set(CLOSED);
+    set({ ...CLOSED, checked: true });
   });
 }
 
@@ -122,7 +127,7 @@ export function autoOpenInstallSheet() {
   if (autoChecked) return;
   const show = autoOpenPending();
   autoChecked = true;
-  if (show) set({ open: true, auto: true });
+  set(show ? { open: true, auto: true, checked: true } : { checked: true });
 }
 
 /** Opens the sheet on request (the Profile tab's row). */

@@ -154,6 +154,11 @@ export interface DeckState {
   notice: Notice | null;
   /** An undo is on its way to the server. The buttons wait, so a new sort can't race it. */
   undoing: boolean;
+  /**
+   * How many sorts have been made since the deck started for this user. Read only, for onboarding's hints: a toast
+   * put back after a failed save, or an Undo offered again, gets a new toast id but is not a sort.
+   */
+  sorts: number;
 }
 
 function initialState(userId: string | null, settingsKey: string | null, choice: DeckChoice = DEFAULT_DECK_CHOICE): DeckState {
@@ -168,6 +173,7 @@ function initialState(userId: string | null, settingsKey: string | null, choice:
     toast: null,
     notice: null,
     undoing: false,
+    sorts: 0,
   };
 }
 
@@ -702,7 +708,7 @@ export function dismissNotice(id: number) {
 
 /** A sort was made: the previous error is old news. Its toast offers Undo. */
 function sorted(kind: SortKind, card: DeckPageCard, pending: Promise<SortResult>) {
-  if (state.notice) set({ notice: null });
+  set({ notice: null, sorts: state.sorts + 1 });
   // The Undo still on offer, if any. It comes back if this sort's save fails (undoFailedLastSort).
   const displaced = lastSort;
   if (displaced) displaced.displaced = null;
