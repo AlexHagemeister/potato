@@ -1531,6 +1531,13 @@ try {
       const imdbPage = unwrap(await lib.getList(E, "watchlist", { sort: "imdb_desc", limit: 1, lookupDetails }));
       const crossed = await lib.getList(E, "watchlist", { sort: "year_desc", cursor: imdbPage.nextCursor, lookupDetails });
       assert.equal(crossed.ok, false);
+      // IMDb ratings that can't be read fail the IMDb sort, never sort every title last as unrated.
+      const ratingsDown = async (refs: readonly TitleId[], context?: { country?: string; imdbRatings?: boolean }) => {
+        if (context?.imdbRatings) throw new Error("IMDb ratings are not loaded");
+        return lookupDetails(refs, context);
+      };
+      await assert.rejects(lib.getList(E, "watchlist", { sort: "imdb_desc", lookupDetails: ratingsDown }), /not loaded/);
+      assert.deepEqual(unwrap(await lib.getList(E, "watchlist", { sort: "year_desc", lookupDetails: ratingsDown })).entries.length, 5, "a year sort reads no ratings, so it still loads");
     } finally {
       await db.delete(users).where(inArray(users.id, [E]));
     }
