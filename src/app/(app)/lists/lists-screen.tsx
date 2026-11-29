@@ -24,6 +24,7 @@ import {
 import { formatTitleKey, toTitleId } from "@/core/title-id";
 import type { ListStatus, TitleId } from "@/core/types";
 import { FilterControl } from "../_components/filter-control";
+import { rememberSeenSort } from "../_shell/seen-sort-memory";
 import { SortControl } from "../_components/sort-control";
 import { startTitleChange } from "../library-changes";
 import { Poster } from "../_components/poster";
@@ -577,6 +578,8 @@ export function ListsScreen({
     if (sorts[status] === sort) return;
     leaving.current = false;
     const next = { ...sorts, [status]: sort };
+    // The Lists tab's link carries Seen's sort from here on (seen-sort-memory.ts).
+    if (status === "seen") rememberSeenSort(sort);
     setSorts(next);
     setRefill(null);
     setDue({ filters, sorts: next, fallback: loadedView });

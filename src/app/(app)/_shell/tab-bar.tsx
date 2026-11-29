@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { listsTabHref, rememberedSeenSort, subscribeSeenSort } from "./seen-sort-memory";
 import { useSignedOutCover } from "./signed-out-cover";
 
 interface Tab {
@@ -81,6 +82,9 @@ function isActive(pathname: string, href: Tab["href"]): boolean {
 export function TabBar() {
   const pathname = usePathname();
   const covered = useSignedOutCover();
+  // The Lists tab reopens Seen in the sort last picked on this device. Null on the server and until hydration, so
+  // the first render matches the server's.
+  const seenSort = useSyncExternalStore(subscribeSeenSort, rememberedSeenSort, () => null);
   return (
     <nav
       aria-label="Main"
@@ -93,7 +97,7 @@ export function TabBar() {
           return (
             <li key={tab.href} className="flex flex-1">
               <Link
-                href={tab.href}
+                href={tab.href === "/lists" ? listsTabHref(seenSort) : tab.href}
                 aria-current={active ? "page" : undefined}
                 className={`flex flex-1 flex-col items-center justify-center gap-0.5 text-[0.6875rem] font-medium ${
                   active ? "text-foreground" : "text-muted"
