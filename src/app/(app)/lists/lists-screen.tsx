@@ -11,11 +11,20 @@ import {
   sameFilterChoice,
   type FilterChoice,
 } from "@/core/filters";
-import type { ActionOutcome } from "@/core/library/types";
-import { listFromParam, type ListRow, type ListRowsPage } from "@/core/lists";
+import type { ActionOutcome, ListSort, TitleRecord } from "@/core/library/types";
+import {
+  listFromParam,
+  listSortsFromParams,
+  listSortsToParams,
+  sameListSorts,
+  type ListRow,
+  type ListRowsPage,
+  type ListSorts,
+} from "@/core/lists";
 import { formatTitleKey, toTitleId } from "@/core/title-id";
 import type { ListStatus, TitleId } from "@/core/types";
 import { FilterControl } from "../_components/filter-control";
+import { SortControl } from "../_components/sort-control";
 import { startTitleChange } from "../library-changes";
 import { Poster } from "../_components/poster";
 import { RatingSheet } from "../_components/rating-sheet";
@@ -37,6 +46,7 @@ import {
   placeTitle,
   rowAsRecord,
   showMoved,
+  sortsOf,
   startSave,
   subscribeSaving,
   subscribeShown,
@@ -85,12 +95,15 @@ const FILTER_FAILED = "Couldn't load your lists. Try again.";
 
 /**
  * After a reload: the pages to fetch again for each list, from the fresh first
- * page's cursor, under the filters the reload used.
+ * page's cursor, under the filters the reload used and the sort the page was read in.
  */
 type Refill = {
   filters: FilterChoice;
-  jobs: Partial<Record<ListStatus, { cursor: string; have: number; want: number }>>;
+  jobs: Partial<Record<ListStatus, { cursor: string; sort: ListSort; have: number; want: number }>>;
 };
+
+/** What the rows are loaded under: the filters (all three lists) and each list's sort. */
+type View = { filters: FilterChoice; sorts: ListSorts };
 
 /**
  * Where the list's scroll position is kept, in the history entry's state. It is written as the screen is left by a
@@ -101,9 +114,9 @@ const SCROLL_KEY = "potatoListsScroll";
 /** Space between the Undo toast's top edge and a row it is kept clear of. */
 const TOAST_CLEARANCE = 12;
 
-/** The address for a list and filters, so a reload reopens both. */
-function listsUrl(status: ListStatus, filters: FilterChoice): string {
-  const params = new URLSearchParams(filterChoiceToParams(filters));
+/** The address for a list, the filters, and each list's sort, so a reload reopens them. */
+function listsUrl(status: ListStatus, filters: FilterChoice, sorts: ListSorts): string {
+  const params = new URLSearchParams({ ...filterChoiceToParams(filters), ...listSortsToParams(sorts) });
   if (status !== "watchlist") params.set("list", status);
   const query = params.toString();
   return query ? `/lists?${query}` : "/lists";
@@ -148,12 +161,12 @@ function timed<T>(action: () => Promise<T>): () => Promise<T> {
 }
 
 /**
- * Writes the address for a list and filters, so Back from a card and a reload reopen both. Next's router takes the
- * new address without a server render, so it works offline. The rows on screen are this screen's own state, not the
- * router's copy of the page.
+ * Writes the address for a list, the filters, and the sorts, so Back from a card and a reload reopen them. Next's
+ * router takes the new address without a server render, so it works offline. The rows on screen are this screen's
+ * own state, not the router's copy of the page.
  */
-function writeAddress(status: ListStatus, filters: FilterChoice) {
-  window.history.replaceState(null, "", listsUrl(status, filters));
+function writeAddress(status: ListStatus, view: View) {
+  window.history.replaceState(null, "", listsUrl(status, view.filters, view.sorts));
 }
 
 /**
@@ -172,16 +185,19 @@ function keepHistoryState(key: string, value: number) {
 
 function toLists(pages: Record<ListStatus, ListRowsPage>): Lists {
   const out = {} as Lists;
-  for (const { status } of TABS) out[status] = { rows: pages[status].rows, nextCursor: pages[status].nextCursor };
+  for (const { status } of TABS) {
+    out[status] = { rows: pages[status].rows, nextCursor: pages[status].nextCursor, sort: pages[status].sort };
+  }
   return out;
 }
 
 // Where a changed row lands is one rule, in core (applyTitleRecord, through shown.ts: placeTitle and showMoved).
 // This screen never places a row itself (issue 119).
-/** A list with the next page added, skipping rows it already shows. */
+/** A list with the next page added, skipping rows it already shows. A page read in another order changes nothing. */
 function appendPage(list: ListState, page: ListRowsPage): ListState {
+  if (page.sort !== list.sort) return list;
   const have = new Set(list.rows.map(keyOf));
-  return { rows: [...list.rows, ...page.rows.filter((r) => !have.has(keyOf(r)))], nextCursor: page.nextCursor };
+  return { ...list, rows: [...list.rows, ...page.rows.filter((r) => !have.has(keyOf(r)))], nextCursor: page.nextCursor };
 }
 interface Toast {
   id: number;
@@ -209,13 +225,14 @@ export function ListsScreen({
   filters: FilterChoice;
   hasServices: boolean;
 }) {
-  // The address names the list and the filters (issue 67). This screen writes it directly (writeAddress), so the
-  // rows it shows can be for older filters than the address names (Back to an entry whose filters were changed).
-  // Those rows are used only when they were loaded under the address's filters. Otherwise the screen loads the
-  // rows for the address.
+  // The address names the list, the filters (issue 67), and each list's sort. This screen writes it directly
+  // (writeAddress), so the rows it shows can be for older filters or sorts than the address names (Back to an entry
+  // whose filters or sorts were changed). Those rows are used only when they were loaded under the address's filters
+  // and sorts. Otherwise the screen loads the rows for the address.
   const searchParams = useSearchParams();
   const addressList = listFromParam(searchParams.get("list"));
   const addressFilters = filterChoiceFromParams(searchParams);
+  const addressSorts = listSortsFromParams(searchParams);
 
   // The rows: the server's for a render not shown yet, else the ones this screen showed last (issue 76).
   const fromRender = useMemo<Shown>(
@@ -232,25 +249,32 @@ export function ListsScreen({
     seedShown(renderId, fromRender);
   }, [renderId, userId, fromRender]);
   const lists = shown.lists;
-  // The filters the rows on screen were loaded under. A failed filter load falls back to them.
+  // The filters and sorts the rows on screen were loaded under. A failed load falls back to them.
   const loaded = shown.filters;
-  const shownFits = sameFilterChoice(loaded, addressFilters);
-  // The filters the label shows: `loaded`, or the ones a running filter load is for.
+  const loadedSorts = sortsOf(lists);
+  const loadedView: View = { filters: loaded, sorts: loadedSorts };
+  const shownFits = sameFilterChoice(loaded, addressFilters) && sameListSorts(loadedSorts, addressSorts);
+  // The filters and sorts the controls show: the loaded ones, or the ones a running load is for.
   const [filters, setFilters] = useState(addressFilters);
   const filtersRef = useRef(filters);
   useEffect(() => {
     filtersRef.current = filters;
   }, [filters]);
+  const [sorts, setSorts] = useState(addressSorts);
+  const sortsRef = useRef(sorts);
+  useEffect(() => {
+    sortsRef.current = sorts;
+  }, [sorts]);
   const [active, setActive] = useState(addressList);
   const activeRef = useRef(active);
   useEffect(() => {
     activeRef.current = active;
   }, [active]);
-  // A filter load to run (see the effect below): for a filter change, or on mount for the address's filters when
-  // the rows have other filters. While it is set, the rows stay dimmed. If it fails, the screen goes back to
-  // `fallback`, the filters of the rows it still shows.
-  const [due, setDue] = useState<{ filters: FilterChoice; fallback: FilterChoice } | null>(() =>
-    shownFits ? null : { filters: addressFilters, fallback: loaded },
+  // A filter load to run (see the effect below): for a filter or sort change, or on mount for the address's filters
+  // and sorts when the rows have others. While it is set, the rows stay dimmed. If it fails, the screen goes back to
+  // `fallback`, the filters and sorts of the rows it still shows.
+  const [due, setDue] = useState<(View & { fallback: View }) | null>(() =>
+    shownFits ? null : { filters: addressFilters, sorts: addressSorts, fallback: loadedView },
   );
   const filtering = due !== null;
   const filteringRef = useRef(filtering);
@@ -290,13 +314,14 @@ export function ListsScreen({
   if (renderId !== seen.renderId || addressKey !== seen.address) {
     setSeen({ renderId, address: addressKey });
     const newRender = renderId !== seen.renderId;
-    const sameFilters = sameFilterChoice(addressFilters, filters);
-    // This screen's own writes name the list and filters it already shows.
-    if (newRender || addressList !== active || !sameFilters) setActive(addressList);
-    if (newRender || !sameFilters) {
+    const sameView = sameFilterChoice(addressFilters, filters) && sameListSorts(addressSorts, sorts);
+    // This screen's own writes name the list, filters, and sorts it already shows.
+    if (newRender || addressList !== active || !sameView) setActive(addressList);
+    if (newRender || !sameView) {
       setFilters(addressFilters);
+      setSorts(addressSorts);
       setRefill(null);
-      setDue(shownFits ? null : { filters: addressFilters, fallback: loaded });
+      setDue(shownFits ? null : { filters: addressFilters, sorts: addressSorts, fallback: loadedView });
       setRestarts((n) => n + 1);
     }
   }
@@ -321,7 +346,7 @@ export function ListsScreen({
         while (!cancelled && cursor && have < job.want) {
           const from: string = cursor;
           const result: ActionResult<ListRowsPage> = await call(
-            () => loadMoreAction(status, from, refill.filters),
+            () => loadMoreAction(status, from, refill.filters, job.sort),
             LOAD_FAILED,
           );
           if (cancelled || !result.ok) break;
@@ -435,12 +460,14 @@ export function ListsScreen({
     }
     const seq = ++loadSeq.current;
     const writesAt = savesStartedCount();
-    // On screen: the latest filters, not this closure's, since a write can come back stale after the filters
-    // changed. After leaving (a stale save that settled late): the filters of the rows kept for Back.
-    const using = here ? filtersRef.current : getShown()?.filters;
-    const before = getShown()?.lists ?? lists;
-    if (!using) return;
-    const result = await call(() => loadListsAction(using), FILTER_FAILED);
+    // On screen: the latest filters and sorts, not this closure's, since a write can come back stale after they
+    // changed. After leaving (a stale save that settled late): the filters and sorts of the rows kept for Back.
+    const kept = getShown();
+    const using = here ? filtersRef.current : kept?.filters;
+    const usingSorts = here ? sortsRef.current : kept && sortsOf(kept.lists);
+    const before = kept?.lists ?? lists;
+    if (!using || !usingSorts) return;
+    const result = await call(() => loadListsAction(using, usingSorts), FILTER_FAILED);
     if (seq !== loadSeq.current || !result.ok) return;
     // A write made while the load ran (on this screen or a newer one, or a title card's that the kept rows were given,
     // issue 167) may have landed after the load read: its rows would undo the write. Read again instead, once the
@@ -449,16 +476,20 @@ export function ListsScreen({
     // This screen was left during the read, and a newer Lists screen is up: it reloads instead, as above.
     const liveNow = mounted.current ? null : getLiveReload();
     if (liveNow) return liveNow();
-    // The rows kept for Back can have moved on meanwhile (a fresh render, a filter load). Only rows for the same
-    // user and filters land.
+    // The rows kept for Back can have moved on meanwhile (a fresh render, a filter or sort load). Only rows for the
+    // same user, filters, and sorts land.
     const now = getShown();
-    if (!now || now.userId !== userId || !sameFilterChoice(now.filters, using)) return;
+    if (!now || now.userId !== userId || !sameFilterChoice(now.filters, using) || !sameListSorts(sortsOf(now.lists), usingSorts)) {
+      return;
+    }
     const fresh = toLists(result.value);
     const jobs: Refill["jobs"] = {};
     for (const { status } of TABS) {
       const cursor = fresh[status].nextCursor;
       const want = before[status].rows.length;
-      if (cursor && want > fresh[status].rows.length) jobs[status] = { cursor, have: fresh[status].rows.length, want };
+      if (cursor && want > fresh[status].rows.length) {
+        jobs[status] = { cursor, sort: fresh[status].sort, have: fresh[status].rows.length, want };
+      }
     }
     updateLists(() => fresh);
     clearListsStale();
@@ -492,24 +523,28 @@ export function ListsScreen({
     let cancelled = false;
     const seq = ++loadSeq.current;
     void (async () => {
-      const result = await call(timed(() => loadListsAction(due.filters)), FILTER_FAILED);
+      const result = await call(timed(() => loadListsAction(due.filters, due.sorts)), FILTER_FAILED);
       // A newer load, server data that fits the address, or leaving the screen took over.
       if (cancelled || seq !== loadSeq.current) return;
       setDue(null);
       filteringRef.current = false;
-      const settled = result.ok ? due.filters : due.fallback;
+      const settled: View = result.ok ? { filters: due.filters, sorts: due.sorts } : due.fallback;
       if (result.ok) {
         // With the Lists saves its read may be older than, as a fresh render takes them (issue 168). A load after a
         // navigation can be sent while a save is under way, read before it, and answer after it.
         showLoaded({ userId, filters: due.filters, lists: toLists(result.value) });
       } else {
-        setFilters(due.fallback);
-        // Now, not after the next render: the deferred reload below reads it.
-        filtersRef.current = due.fallback;
+        setFilters(due.fallback.filters);
+        setSorts(due.fallback.sorts);
+        // Now, not after the next render: the deferred reload below reads them.
+        filtersRef.current = due.fallback.filters;
+        sortsRef.current = due.fallback.sorts;
       }
       if (!leaving.current) writeAddress(activeRef.current, settled);
       if (result.ok) {
         reloadWanted.current = false;
+        // A save replayed over the loaded rows couldn't be placed in their order (withSaves): read them again.
+        if (listsStale()) void reload();
         return;
       }
       show(result.error);
@@ -525,12 +560,26 @@ export function ListsScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [due]);
 
-  /** New filters from the control. If the load fails, the filters of the rows on screen come back. */
+  /** New filters from the control. If the load fails, the filters and sorts of the rows on screen come back. */
   function applyFilters(next: FilterChoice) {
     leaving.current = false;
     setFilters(next);
     setRefill(null);
-    setDue({ filters: next, fallback: loaded });
+    setDue({ filters: next, sorts, fallback: loadedView });
+  }
+
+  /**
+   * A new sort for one list, from the sort control. It loads like a filter change: core sorts the whole list, so the
+   * rows come from the server, never from re-sorting the pages on the phone. If the load fails, the filters and sorts
+   * of the rows on screen come back.
+   */
+  function applySort(status: ListStatus, sort: ListSort) {
+    if (sorts[status] === sort) return;
+    leaving.current = false;
+    const next = { ...sorts, [status]: sort };
+    setSorts(next);
+    setRefill(null);
+    setDue({ filters, sorts: next, fallback: loadedView });
   }
 
   function select(status: ListStatus) {
@@ -540,7 +589,7 @@ export function ListsScreen({
     // During a filter load, the address is written when the load settles, with this list.
     if (filtering) return;
     // The rows don't depend on the list (all three are loaded), so this needs no load and works offline.
-    writeAddress(status, filters);
+    writeAddress(status, { filters, sorts });
   }
 
   /**
@@ -568,6 +617,14 @@ export function ListsScreen({
   }
 
   /**
+   * Shows a saved row where its list's order puts it (placeTitle). When that order needs a value the row doesn't
+   * carry (an IMDb sort, and a row read without IMDb ratings), the lists are read again instead of guessing a place.
+   */
+  function place(ref: TitleId, record: TitleRecord | null, actedOn: ActedOn) {
+    if (placeTitle(ref, record, actedOn).unplaced) void reload();
+  }
+
+  /**
    * Undo for a move or an edit: restore the row in core, then show the row the Undo restored, where the one rule puts
    * it (placeTitle). For a move that is back where its time sorts it, as a reload shows it; for an edit, in place.
    */
@@ -577,7 +634,7 @@ export function ListsScreen({
       const result = await write(ref, () => undoAction(ref, outcome), undefined, outcome);
       // On failure nothing was undone, so the screen already matches the server.
       if (!result.ok) return failed(result);
-      placeTitle(ref, result.value.current, actedOn);
+      place(ref, result.value.current, actedOn);
     };
   }
 
@@ -601,7 +658,7 @@ export function ListsScreen({
     // The row below it, which the toast keeps clear of once this one leaves the Watchlist.
     const index = lists.watchlist.rows.findIndex((r) => keyOf(r) === key);
     const next = index >= 0 ? lists.watchlist.rows[index + 1] : undefined;
-    placeTitle(ref, result.value.current, actedOn);
+    place(ref, result.value.current, actedOn);
     setSheet(null);
     show("Moved to Seen", undoer(ref, result.value, actedOn), next && keyOf(next));
     return null;
@@ -616,7 +673,7 @@ export function ListsScreen({
     const actedOn: ActedOn = { row, filters: loaded };
     const result = await write(ref, () => editRatingAction(ref, rating, review, shown));
     if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
-    placeTitle(ref, result.value.current, actedOn);
+    place(ref, result.value.current, actedOn);
     setSheet(null);
     show("Rating saved", undoer(ref, result.value, actedOn), keyOf(row));
     return null;
@@ -639,13 +696,13 @@ export function ListsScreen({
     const result = await write(ref, () => addToWatchlistAction(ref), move);
     if (!result.ok) {
       // Back on Passed, where its own time sorts it: where it was.
-      placeTitle(ref, rowAsRecord(row), actedOn);
+      place(ref, rowAsRecord(row), actedOn);
       return failed(result);
     }
     // The saved row, wherever the rows show the title now: the rows can have started over meanwhile with the title
     // still on Passed. A fresh render or a filter load shows the move already (withSaves), but not one that holds the
     // row only past its first page (issue 166).
-    placeTitle(ref, result.value.current, actedOn);
+    place(ref, result.value.current, actedOn);
     show("Moved to Watchlist", undoer(ref, result.value, actedOn), next && keyOf(next));
   }
 
@@ -656,7 +713,7 @@ export function ListsScreen({
     // A cursor belongs to the filters that made it. If the lists reload meanwhile, this page is dropped.
     const seq = loadSeq.current;
     setLoadingMore(true);
-    const result = await call(() => loadMoreAction(status, cursor, filters), LOAD_FAILED);
+    const result = await call(() => loadMoreAction(status, cursor, filters, lists[status].sort), LOAD_FAILED);
     setLoadingMore(false);
     if (seq !== loadSeq.current || !mounted.current) return;
     if (!result.ok) return failed(result);
@@ -689,9 +746,13 @@ export function ListsScreen({
         ))}
       </div>
 
-      {/* The deck's filters, applied to all three lists (VISION: "The filters that shape the deck also work on each list"). */}
-      <div data-slot="list-filters">
-        <FilterControl value={filters} onChange={applyFilters} hasServices={hasServices} busy={filtering} />
+      {/* The deck's filters, applied to all three lists (VISION: "The filters that shape the deck also work on each list"),
+          and the open list's sort beside them. */}
+      <div className="flex items-start gap-2">
+        <div data-slot="list-filters" className="min-w-0 flex-1">
+          <FilterControl value={filters} onChange={applyFilters} hasServices={hasServices} busy={filtering} />
+        </div>
+        <SortControl list={active} value={sorts[active]} onChange={(sort) => applySort(active, sort)} busy={filtering} />
       </div>
 
       <section
@@ -737,6 +798,7 @@ export function ListsScreen({
               <Row
                 key={keyOf(row)}
                 row={row}
+                showImdb={current.sort.startsWith("imdb_")}
                 busy={pending.has(keyOf(row))}
                 onMarkSeen={() => setSheet({ mode: "markSeen", row })}
                 onEdit={() => setSheet({ mode: "edit", row })}
@@ -798,12 +860,15 @@ export function ListsScreen({
 
 function Row({
   row,
+  showImdb,
   busy,
   onMarkSeen,
   onEdit,
   onAddToWatchlist,
 }: {
   row: ListRow;
+  /** The list is sorted by IMDb rating: the row shows its rating, so the order explains itself. */
+  showImdb: boolean;
   /** A save for the row's title is under way: its button waits. */
   busy: boolean;
   onMarkSeen: () => void;
@@ -819,6 +884,17 @@ function Row({
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 leading-snug font-semibold">{title}</p>
           <p className="text-sm text-muted">{subtitleOf(row)}</p>
+          {showImdb && (
+            <p className="text-sm text-muted" data-slot="row-imdb">
+              {typeof row.imdbRating === "number" ? (
+                <>
+                  IMDb <span className="font-semibold text-foreground">{row.imdbRating.toFixed(1)}</span>
+                </>
+              ) : (
+                "No IMDb rating"
+              )}
+            </p>
+          )}
           {row.status === "seen" && row.rating !== null && (
             <p className="mt-1 flex items-center gap-1.5">
               <Stars rating={row.rating} size={14} />

@@ -10,11 +10,12 @@
 import { attachImdbRatings, getRatingsForFilter, type RatingsDatasetProbe, type RatingsStore } from "../imdb/ratings";
 import { PostgresRatingsStore } from "../imdb/postgres";
 import { getList } from "../library/queries";
-import type { DetailsLookupContext, TitleDetailsLookup, TitleRecord } from "../library/types";
+import { DEFAULT_LIST_SORT, type DetailsLookupContext, type ListSort, type TitleDetailsLookup, type TitleRecord } from "../library/types";
 import { ok, type Result } from "../result";
 import { formatTitleKey } from "../title-id";
 import { getTmdb, posterUrl, ROW_POSTER_SIZE, type DetailsCore, type TmdbClient } from "../tmdb";
 import { LIST_STATUSES, type DeckFilters, type ImdbRating, type ListStatus, type TitleId } from "../types";
+import { listSortFor, type ListSorts } from "./sort";
 
 /** Rows per page. Enough to fill several screens, small enough that a cold metadata cache stays quick. */
 export const LISTS_PAGE_SIZE = 50;
@@ -41,10 +42,17 @@ export interface ListRow extends TitleId {
   year: number | null;
   /** A thumbnail-size poster URL, or null. */
   posterUrl: string | null;
+  /**
+   * IMDb's rating, when the read looked it up (the IMDb sort, or a minimum IMDb rating filter). Null when IMDb has
+   * none or the metadata is unknown. Absent when it wasn't read.
+   */
+  imdbRating?: number | null;
 }
 
 export interface ListRowsPage {
   status: ListStatus;
+  /** The order the rows are in. Its cursor belongs to it. */
+  sort: ListSort;
   rows: ListRow[];
   /** Pass back as `cursor` for the next page. Null on the last page. */
   nextCursor: string | null;
@@ -112,8 +120,9 @@ export function createTitleInfoLookup(
 
 const tmdbLookup: TitleInfoLookup = (refs, context) => createTitleInfoLookup(getTmdb())(refs, context);
 
-export function toListRow(record: TitleRecord, info: DetailsCore | undefined): ListRow {
-  return {
+/** `withImdb`: the read looked up IMDb ratings, so the row says what IMDb has, a rating or none. */
+export function toListRow(record: TitleRecord, info: TitleInfo | undefined, withImdb = false): ListRow {
+  const row: ListRow = {
     mediaType: record.mediaType,
     tmdbId: record.tmdbId,
     // getList only returns rows of the list it was asked for, all list statuses.
@@ -125,6 +134,8 @@ export function toListRow(record: TitleRecord, info: DetailsCore | undefined): L
     year: info?.year ?? null,
     posterUrl: info ? posterUrl(info.posterPath, ROW_POSTER_SIZE) : null,
   };
+  if (withImdb) row.imdbRating = info?.imdb?.rating ?? null;
+  return row;
 }
 
 export interface ListRowsOptions {
@@ -134,6 +145,11 @@ export interface ListRowsOptions {
    * that produced it.
    */
   filters?: DeckFilters;
+  /**
+   * The order (the library's LIST_SORTS). Defaults to the newest change first. The IMDb, year, and title sorts look
+   * up the whole list's metadata. A cursor belongs to the sort that produced it.
+   */
+  sort?: ListSort;
   /** The `nextCursor` from the previous page. */
   cursor?: string | null;
   /** Where metadata comes from. Defaults to the TMDB module (cached). Tests pass a stand-in. */
@@ -141,8 +157,9 @@ export interface ListRowsOptions {
 }
 
 /**
- * One page of a list, newest change first. The library pages and sorts. This
- * adds each row's title, year, and poster.
+ * One page of a list, in the order `sort` names (the newest change first by
+ * default). The library pages and sorts, over the whole list. This adds each
+ * row's title, year, and poster, and its IMDb rating when the read looked it up.
  */
 export async function getListRows(
   userId: string,
@@ -152,14 +169,18 @@ export async function getListRows(
   const lookup = options.lookup ?? tmdbLookup;
   // getList hands entries the deck's Candidate view of the metadata, which has
   // no poster. Keep the full objects here, keyed the same way.
-  const infos = new Map<string, DetailsCore>();
+  const infos = new Map<string, TitleInfo>();
+  let withImdb = false;
   const lookupDetails: TitleDetailsLookup = async (refs, context) => {
     const found = await lookup(refs, context);
+    if (context?.imdbRatings) withImdb = true;
     for (const [key, info] of found) infos.set(key, info);
     return found;
   };
+  const sort = options.sort ?? DEFAULT_LIST_SORT;
   const page = await getList(userId, status, {
     filters: options.filters,
+    sort,
     cursor: options.cursor,
     limit: LISTS_PAGE_SIZE,
     lookupDetails,
@@ -167,17 +188,25 @@ export async function getListRows(
   if (!page.ok) return page;
   return ok({
     status: page.value.status,
-    rows: page.value.entries.map((entry) => toListRow(entry, infos.get(formatTitleKey(entry)))),
+    sort,
+    rows: page.value.entries.map((entry) => toListRow(entry, infos.get(formatTitleKey(entry)), withImdb)),
     nextCursor: page.value.nextCursor,
   });
 }
 
-/** The first page of every list, read in parallel, so switching lists needs no request. The filters apply to all three. */
+/**
+ * The first page of every list, read in parallel, so switching lists needs no request. The filters apply to all
+ * three. Each list has its own sort (`sorts`); a sort a list doesn't offer (My rating off Seen), or none, reads the
+ * newest change first.
+ */
 export async function getAllLists(
   userId: string,
-  options: Pick<ListRowsOptions, "lookup" | "filters"> = {},
+  options: Pick<ListRowsOptions, "lookup" | "filters"> & { sorts?: Partial<ListSorts> } = {},
 ): Promise<Result<Record<ListStatus, ListRowsPage>>> {
-  const pages = await Promise.all(LIST_STATUSES.map((status) => getListRows(userId, status, options)));
+  const { sorts, ...rest } = options;
+  const pages = await Promise.all(
+    LIST_STATUSES.map((status) => getListRows(userId, status, { ...rest, sort: listSortFor(status, sorts?.[status]) })),
+  );
   const out = {} as Record<ListStatus, ListRowsPage>;
   for (const page of pages) {
     if (!page.ok) return page;

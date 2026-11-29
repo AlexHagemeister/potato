@@ -5,6 +5,8 @@
 // filters, sorts, and pages it in memory. Filters on genre, era, and services
 // need TMDB metadata, which the database does not hold, and filtering after a
 // database page would leave pages short. Loading the whole list avoids both.
+// The IMDb, year, and title sorts read the same metadata, over the whole list,
+// so each page is cut from the whole list's order, never from loaded pages.
 
 import { createFilterMatcher } from "../deck/build-deck";
 import { formatTitleKey, titleIdError } from "../title-id";
@@ -160,38 +162,127 @@ export function applyListFilters(
   });
 }
 
-/** The values a row sorts by in the updated sorts: last change, then identity. Lists rows use it too (applyTitleRecord). */
+/** True when the sort reads looked-up metadata (TMDB details, or the IMDb rating), so it needs the whole list's details. */
+export function sortNeedsDetails(sort: ListSort): boolean {
+  return sort.startsWith("imdb_") || sort.startsWith("year_") || sort.startsWith("title_");
+}
+
+/** True when the sort reads IMDb's rating, so the lookup must read IMDb's dataset (and fail when it can't). */
+export function sortNeedsImdbRatings(sort: ListSort): boolean {
+  return sort.startsWith("imdb_");
+}
+
+/**
+ * What a row sorts by: the row's own fields, plus the metadata the IMDb, year, and title sorts read. The library
+ * builds it from a row and its looked-up details (sortKey). The Lists tab builds it from a row it shows
+ * (applyTitleRecord), so a changed row lands where a server read would put it.
+ */
+export interface SortFields {
+  mediaType: TitleRecord["mediaType"];
+  tmdbId: number;
+  updatedAt: Date;
+  /** Absent when the caller doesn't have it. The created sorts then have no key. */
+  createdAt?: Date;
+  rating: number | null;
+  /** Null when the metadata is unknown. */
+  title: string | null;
+  year: number | null;
+  /** IMDb's rating. Null when IMDb has none (or the metadata is unknown). Absent when it was not read: no IMDb key. */
+  imdbRating?: number | null;
+}
+
+/**
+ * The text a title sorts by in the title sorts: accents and case folded, then compared by code unit. Never a
+ * locale collation, which can differ between the server and a browser and would then repeat or lose rows at a
+ * page boundary. Null for no title.
+ */
+export function titleSortText(title: string | null | undefined): string | null {
+  if (typeof title !== "string") return null;
+  const text = title.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  return text === "" ? null : text;
+}
+
+/**
+ * The values a row sorts by, ending in its identity so the order is total. Null when the fields lack what the sort
+ * needs (a created sort without createdAt, an IMDb sort whose rating was not read).
+ *
+ * The IMDb, year, and title keys lead with a flag, 0 with a value and 1 without, that always ascends, so a title
+ * with no value sorts last in both directions. Their ties break on identity alone, never on a time: a move the Lists
+ * tab shows before its save answers carries a provisional time, and the order must not depend on it.
+ */
+export function keyFromFields(f: SortFields, sort: ListSort): (number | string)[] | null {
+  const identity = [f.mediaType, f.tmdbId];
+  switch (sort) {
+    case "updated_desc":
+    case "updated_asc":
+      return [f.updatedAt.getTime(), ...identity];
+    case "created_desc":
+    case "created_asc":
+      return f.createdAt ? [f.createdAt.getTime(), ...identity] : null;
+    case "rating_desc":
+    case "rating_asc":
+      // Ties on rating show the most recently changed first, in both directions.
+      return [f.rating ?? 0, -f.updatedAt.getTime(), ...identity];
+    case "imdb_desc":
+    case "imdb_asc":
+      if (f.imdbRating === undefined) return null;
+      return f.imdbRating === null || !Number.isFinite(f.imdbRating) ? [1, 0, ...identity] : [0, f.imdbRating, ...identity];
+    case "year_desc":
+    case "year_asc":
+      return f.year === null || !Number.isFinite(f.year) ? [1, 0, ...identity] : [0, f.year, ...identity];
+    case "title_asc":
+    case "title_desc": {
+      const text = titleSortText(f.title);
+      return text === null ? [1, "", ...identity] : [0, text, ...identity];
+    }
+  }
+}
+
+/** The values a row sorts by in the updated sorts: last change, then identity. */
 export function updatedSortKey(row: Pick<TitleRecord, "updatedAt" | "mediaType" | "tmdbId">): (number | string)[] {
   return [row.updatedAt.getTime(), row.mediaType, row.tmdbId];
 }
 
-/** The values a row sorts by, ending in its identity so the order is total. */
-export function sortKey(row: TitleRecord, sort: ListSort): (number | string)[] {
-  const identity = [row.mediaType, row.tmdbId];
-  switch (sort) {
-    case "updated_desc":
-    case "updated_asc":
-      return updatedSortKey(row);
-    case "created_desc":
-    case "created_asc":
-      return [row.createdAt.getTime(), ...identity];
-    case "rating_desc":
-    case "rating_asc":
-      // Ties on rating show the most recently changed first, in both directions.
-      return [row.rating ?? 0, -row.updatedAt.getTime(), ...identity];
-  }
+/**
+ * The values a row sorts by, ending in its identity so the order is total. `details` is the row's looked-up
+ * metadata, which the IMDb, year, and title sorts read. Without it (TMDB has no such title, or its lookup failed)
+ * the row has no value under those sorts, and sorts last.
+ */
+export function sortKey(row: TitleRecord, sort: ListSort, details?: Candidate): (number | string)[] {
+  const key = keyFromFields(
+    {
+      mediaType: row.mediaType,
+      tmdbId: row.tmdbId,
+      updatedAt: row.updatedAt,
+      createdAt: row.createdAt,
+      rating: row.rating,
+      title: details?.title ?? null,
+      year: details?.year ?? null,
+      imdbRating: details?.imdb?.rating ?? null,
+    },
+    sort,
+  );
+  // Every field is present here, so every sort has a key.
+  return key!;
 }
 
-/** Compares two sort keys. The first value follows the sort direction. The rest always ascend. */
+/** Which value of a sort's key follows the sort's direction. The rest always ascend. */
+const directedIndex = (sort: ListSort) => (sortNeedsDetails(sort) ? 1 : 0);
+
+/**
+ * Compares two sort keys. One value follows the sort direction: the first, or for the IMDb, year, and title sorts
+ * the second, after the always-ascending "has a value" flag. The rest always ascend. Text compares by code unit.
+ */
 export function compareKeys(a: readonly (number | string)[], b: readonly (number | string)[], sort: ListSort): number {
   const descending = sort.endsWith("_desc");
+  const directed = directedIndex(sort);
   for (let i = 0; i < a.length; i++) {
     const x = a[i];
     const y = b[i];
     let c = 0;
     if (typeof x === "number" && typeof y === "number") c = x - y;
     else c = String(x) < String(y) ? -1 : String(x) > String(y) ? 1 : 0;
-    if (c !== 0) return i === 0 && descending ? -c : c;
+    if (c !== 0) return i === directed && descending ? -c : c;
   }
   return 0;
 }
@@ -199,6 +290,27 @@ export function compareKeys(a: readonly (number | string)[], b: readonly (number
 export function encodeCursor(key: CursorKey): string {
   return Buffer.from(JSON.stringify([key.sort, ...key.values]), "utf8").toString("base64url");
 }
+
+/** The shape of each sort's key before the title's identity, as sortKey builds it. A cursor must match it exactly. */
+type Slot = "number" | "flag" | "text";
+const CURSOR_SHAPE: Record<ListSort, readonly Slot[]> = {
+  updated_desc: ["number"],
+  updated_asc: ["number"],
+  created_desc: ["number"],
+  created_asc: ["number"],
+  // A rating, then a negated time.
+  rating_desc: ["number", "number"],
+  rating_asc: ["number", "number"],
+  imdb_desc: ["flag", "number"],
+  imdb_asc: ["flag", "number"],
+  year_desc: ["flag", "number"],
+  year_asc: ["flag", "number"],
+  title_asc: ["flag", "text"],
+  title_desc: ["flag", "text"],
+};
+
+const fitsSlot = (slot: Slot, v: unknown) =>
+  slot === "flag" ? v === 0 || v === 1 : slot === "text" ? typeof v === "string" : typeof v === "number" && Number.isFinite(v);
 
 /** Base64url to text, with web APIs only, so a browser can read a cursor too (applyTitleRecord). Throws on bad input. */
 function fromBase64url(text: string): string {
@@ -213,11 +325,11 @@ export function decodeCursor(cursor: unknown): CursorKey | null {
     if (!Array.isArray(parsed) || parsed.length < 2) return null;
     const [sort, ...values] = parsed as unknown[];
     if (!(LIST_SORTS as readonly unknown[]).includes(sort)) return null;
-    // Must match sortKey's shape for this sort: one or two finite numbers (a time, or a rating then a negated time),
-    // then the title's identity.
-    const leading = (sort as string).startsWith("rating_") ? 2 : 1;
+    // Must match sortKey's shape for this sort (CURSOR_SHAPE), then the title's identity.
+    const shape = CURSOR_SHAPE[sort as ListSort];
+    const leading = shape.length;
     if (values.length !== leading + 2) return null;
-    if (!values.slice(0, leading).every((v) => typeof v === "number" && Number.isFinite(v))) return null;
+    if (!shape.every((slot, i) => fitsSlot(slot, values[i]))) return null;
     const [mediaType, tmdbId] = values.slice(leading);
     if (titleIdError({ mediaType, tmdbId }) !== null) return null;
     return { sort: sort as ListSort, values: values as (number | string)[] };
@@ -236,8 +348,10 @@ export function pageRows(
   sort: ListSort,
   cursor: CursorKey | null,
   limit: number,
+  /** The whole list's details, which the IMDb, year, and title sorts read. A row missing from it sorts last. */
+  details: ReadonlyMap<string, Candidate> | null = null,
 ): { rows: TitleRecord[]; nextCursor: string | null } {
-  const keyed = rows.map((row) => ({ row, key: sortKey(row, sort) }));
+  const keyed = rows.map((row) => ({ row, key: sortKey(row, sort, details?.get(formatTitleKey(row))) }));
   keyed.sort((a, b) => compareKeys(a.key, b.key, sort));
   const start = cursor ? keyed.findIndex((k) => compareKeys(k.key, cursor.values, sort) > 0) : 0;
   if (start === -1) return { rows: [], nextCursor: null };

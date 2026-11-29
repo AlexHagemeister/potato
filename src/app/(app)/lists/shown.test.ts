@@ -71,7 +71,7 @@ function record(
   };
 }
 
-const empty = () => ({ rows: [], nextCursor: null });
+const empty = () => ({ rows: [], nextCursor: null, sort: "updated_desc" as const });
 const keys = (lists: Lists, status: ListStatus) => lists[status].rows.map((r) => `${r.mediaType}:${r.tmdbId}`);
 const shownLists = () => getShown()!.lists;
 
@@ -81,9 +81,9 @@ function seedNoFilters(userId: string) {
     userId,
     filters: NONE,
     lists: {
-      watchlist: { rows: [row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null },
+      watchlist: { rows: [row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null, sort: "updated_desc" as const },
       seen: empty(),
-      passed: { rows: [row(FIGHT_CLUB, "passed", 5)], nextCursor: null },
+      passed: { rows: [row(FIGHT_CLUB, "passed", 5)], nextCursor: null, sort: "updated_desc" as const },
     },
   });
 }
@@ -110,7 +110,7 @@ describe("a row a card dropped (issue 121)", () => {
     setShown({
       userId,
       filters: SERIES,
-      lists: { watchlist: { rows: [row(A_SERIES, "watchlist", 9)], nextCursor: null }, seen: empty(), passed: empty() },
+      lists: { watchlist: { rows: [row(A_SERIES, "watchlist", 9)], nextCursor: null, sort: "updated_desc" as const }, seen: empty(), passed: empty() },
     });
     // Search > Fight Club's card > Watchlist. The kept rows can't take it, so the card reads the server instead.
     const before = shownLists();
@@ -128,7 +128,7 @@ describe("a row a card dropped (issue 121)", () => {
     setShown({
       userId,
       filters: NONE,
-      lists: { watchlist: { rows: [row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null }, seen: empty(), passed: empty() },
+      lists: { watchlist: { rows: [row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null, sort: "updated_desc" as const }, seen: empty(), passed: empty() },
     });
     expect(applyTitleChange(FIGHT_CLUB, record(FIGHT_CLUB, "watchlist"))).toBe(true);
     expect(keys(shownLists(), "watchlist")).toEqual(["movie:550", "movie:13"]);
@@ -139,7 +139,7 @@ describe("a row a card dropped (issue 121)", () => {
     seedShown(`render-${userId}`, {
       userId,
       filters: SERIES,
-      lists: { watchlist: empty(), seen: empty(), passed: { rows: [row(A_SERIES, "passed", 5)], nextCursor: null } },
+      lists: { watchlist: empty(), seen: empty(), passed: { rows: [row(A_SERIES, "passed", 5)], nextCursor: null, sort: "updated_desc" as const } },
     });
     expect(applyTitleChange(A_SERIES, record(A_SERIES, "watchlist"))).toBe(true);
     expect(keys(shownLists(), "watchlist")).toEqual(["tv:1399"]);
@@ -151,7 +151,7 @@ describe("a row a card dropped (issue 121)", () => {
     seedShown(`render-${userId}`, {
       userId,
       filters: SERIES,
-      lists: { watchlist: empty(), seen: empty(), passed: { rows: [row(A_SERIES, "passed", 5)], nextCursor: null } },
+      lists: { watchlist: empty(), seen: empty(), passed: { rows: [row(A_SERIES, "passed", 5)], nextCursor: null, sort: "updated_desc" as const } },
     });
     expect(applyTitleChange(A_SERIES, record(A_SERIES, "skipped"))).toBe(true);
     expect(applyTitleChange(A_SERIES, record(A_SERIES, "passed", at(5)))).toBe(true);
@@ -164,9 +164,9 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
 
   /** The lists as the server read them before Fight Club's move: on Passed since day 5. */
   const readBefore = (): Lists => ({
-    watchlist: { rows: [row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null },
-    seen: { rows: [row(A_SERIES, "seen", 3)], nextCursor: null },
-    passed: { rows: [row(FIGHT_CLUB, "passed", 5)], nextCursor: null },
+    watchlist: { rows: [row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null, sort: "updated_desc" as const },
+    seen: { rows: [row(A_SERIES, "seen", 3)], nextCursor: null, sort: "updated_desc" as const },
+    passed: { rows: [row(FIGHT_CLUB, "passed", 5)], nextCursor: null, sort: "updated_desc" as const },
   });
   /** The screen's + Watchlist, as it shows it before the save answers. */
   const move = (l: Lists): Lists =>
@@ -216,7 +216,7 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
     finishSave(startSave(userId, FIGHT_CLUB, move), moved);
     const readAfter: Lists = {
       ...readBefore(),
-      watchlist: { rows: [{ ...row(FIGHT_CLUB, "watchlist", 5), updatedAt: NOW }, row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null },
+      watchlist: { rows: [{ ...row(FIGHT_CLUB, "watchlist", 5), updatedAt: NOW }, row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null, sort: "updated_desc" as const },
       passed: empty(),
     };
     seed(userId, readAfter);
@@ -230,7 +230,7 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
     finishSave(startSave(userId, FIGHT_CLUB, move), moved);
     // Another device then rated it: Seen, newer than the save.
     const later = new Date(NOW.getTime() + 60_000);
-    const changed: Lists = { ...readBefore(), seen: { rows: [{ ...row(FIGHT_CLUB, "seen", 5), updatedAt: later }], nextCursor: null }, passed: empty() };
+    const changed: Lists = { ...readBefore(), seen: { rows: [{ ...row(FIGHT_CLUB, "seen", 5), updatedAt: later }], nextCursor: null, sort: "updated_desc" as const }, passed: empty() };
     seed(userId, changed);
     expect(keys(shownLists(), "seen")).toEqual(["movie:550"]);
     expect(keys(shownLists(), "watchlist")).toEqual(["movie:13"]);
@@ -248,7 +248,7 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
     // Read between them: on the Watchlist since the move.
     seed(userId, {
       ...readBefore(),
-      watchlist: { rows: [{ ...row(FIGHT_CLUB, "watchlist", 5), updatedAt: NOW }, row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null },
+      watchlist: { rows: [{ ...row(FIGHT_CLUB, "watchlist", 5), updatedAt: NOW }, row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null, sort: "updated_desc" as const },
       passed: empty(),
     });
     expect(keys(shownLists(), "passed")).toEqual(["movie:550"]);
@@ -322,7 +322,7 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
     seed(userId, readBefore());
     expect(listsShowing("movie:550")).toEqual(["watchlist"]);
     // Read after Seen it, before its Undo landed: the render's own row stands.
-    seed(userId, { ...readBefore(), passed: empty(), seen: { rows: [...readBefore().seen.rows, { ...row(FIGHT_CLUB, "seen", 5), updatedAt: SEEN_AT, review: "Seen review." }], nextCursor: null } });
+    seed(userId, { ...readBefore(), passed: empty(), seen: { rows: [...readBefore().seen.rows, { ...row(FIGHT_CLUB, "seen", 5), updatedAt: SEEN_AT, review: "Seen review." }], nextCursor: null, sort: "updated_desc" as const } });
     expect(listsShowing("movie:550")).toEqual(["seen"]);
     // The Undo answers: every render ends on the Watchlist, where the server is.
     finishSave(undo, seenUndone);
@@ -428,9 +428,10 @@ describe("one placement rule for a changed row (issue 119)", () => {
     watchlist: {
       rows: [row(OTHER_MOVIE, "watchlist", 10), row(FIGHT_CLUB, "watchlist", 8), row(DARK_KNIGHT, "watchlist", 6)],
       nextCursor: null,
+        sort: "updated_desc" as const,
     },
-    seen: { rows: [{ ...row(A_SERIES, "seen", 3), rating: 6.5, review: "Slow start." }], nextCursor: null },
-    passed: { rows: [row(MATRIX, "passed", 4)], nextCursor: null },
+    seen: { rows: [{ ...row(A_SERIES, "seen", 3), rating: 6.5, review: "Slow start." }], nextCursor: null, sort: "updated_desc" as const },
+    passed: { rows: [row(MATRIX, "passed", 4)], nextCursor: null, sort: "updated_desc" as const },
   });
   let renders = 0;
   const seed = (userId: string, l: Lists = lists()) =>
@@ -484,6 +485,7 @@ describe("one placement rule for a changed row (issue 119)", () => {
           { ...row(A_SERIES, "seen", 3), rating: 6.5, review: 'Slow start, "then" great.\nÉté.' },
         ],
         nextCursor: null,
+        sort: "updated_desc" as const,
       },
     });
     const before = shownLists().seen.rows[1];
@@ -557,7 +559,7 @@ describe("one placement rule for a changed row (issue 119)", () => {
     seed(newUser(), {
       ...lists(),
       watchlist: empty(),
-      passed: { rows: [row(OTHER_MOVIE, "passed", 7), row(MATRIX, "passed", 4), row(DARK_KNIGHT, "passed", 2)], nextCursor: null },
+      passed: { rows: [row(OTHER_MOVIE, "passed", 7), row(MATRIX, "passed", 4), row(DARK_KNIGHT, "passed", 2)], nextCursor: null, sort: "updated_desc" as const },
     });
     const tapped = shownLists().passed.rows[1];
     setShown({ ...getShown()!, lists: showMoved(shownLists(), tapped, "watchlist") });
@@ -595,9 +597,9 @@ describe("one placement rule for a changed row (issue 119)", () => {
   test("a row that sorts past the list's cursor is left to Show more", () => {
     const last = row(OTHER_MOVIE, "passed", 10);
     seed(newUser(), {
-      watchlist: { rows: [row(MATRIX, "watchlist", 12)], nextCursor: null },
+      watchlist: { rows: [row(MATRIX, "watchlist", 12)], nextCursor: null, sort: "updated_desc" as const },
       seen: empty(),
-      passed: { rows: [last], nextCursor: encodeCursor({ sort: "updated_desc", values: updatedSortKey(last) }) },
+      passed: { rows: [last], nextCursor: encodeCursor({ sort: "updated_desc", values: updatedSortKey(last) }), sort: "updated_desc" as const },
     });
     // The Matrix had been on Passed since day 1, past the first page, before + Watchlist. Its Undo restores that.
     placeTitle(MATRIX, record(MATRIX, "passed", at(1)), actedOn(MATRIX, "passed", 1));
@@ -609,9 +611,9 @@ describe("one placement rule for a changed row (issue 119)", () => {
 describe("saves under way, reloads, and filter loads (issues 156, 167, 168)", () => {
   /** The lists as the server read them before Fight Club's move: on Passed since day 5. */
   const readBefore = (): Lists => ({
-    watchlist: { rows: [row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null },
+    watchlist: { rows: [row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null, sort: "updated_desc" as const },
     seen: empty(),
-    passed: { rows: [row(FIGHT_CLUB, "passed", 5)], nextCursor: null },
+    passed: { rows: [row(FIGHT_CLUB, "passed", 5)], nextCursor: null, sort: "updated_desc" as const },
   });
   const tapped = row(FIGHT_CLUB, "passed", 5);
   // The screen's own move, as lists-screen passes it to write() as showUnderWay.
@@ -698,6 +700,7 @@ describe("saves under way, reloads, and filter loads (issues 156, 167, 168)", ()
       watchlist: {
         rows: [{ ...row(FIGHT_CLUB, "watchlist", 5), updatedAt: NOW }, row(OTHER_MOVIE, "watchlist", 10)],
         nextCursor: null,
+        sort: "updated_desc" as const,
       },
       seen: empty(),
       passed: empty(),

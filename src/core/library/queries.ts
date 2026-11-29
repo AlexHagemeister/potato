@@ -7,7 +7,15 @@ import { MEDIA_TYPES, titleStatus } from "@/db/schema";
 import { getUserSettings } from "../settings/user-settings";
 import type { Candidate, ListStatus, MediaType, TitleId, UserTitleState } from "../types";
 import { fail, ok, validateUserId, type CoreError, type Result } from "../result";
-import { applyListFilters, filtersNeedDetails, pageRows, parseListQuery, withDetails } from "./list";
+import {
+  applyListFilters,
+  filtersNeedDetails,
+  pageRows,
+  parseListQuery,
+  sortNeedsDetails,
+  sortNeedsImdbRatings,
+  withDetails,
+} from "./list";
 import { recordFromDrizzle } from "./rows";
 import { isChangedElsewhere } from "./transitions";
 import type { DetailsLookupContext, ListOptions, ListPage, TitleRecord } from "./types";
@@ -177,6 +185,13 @@ export async function getTopRatedSeen(
  * the whole list when a filter needs it, or over the page's titles otherwise.
  * With a metadata filter, each page looks up the whole list again. That relies
  * on the TMDB module's cache to keep repeat lookups cheap.
+ *
+ * The IMDb, year, and title sorts read the same metadata, so they also look up
+ * the whole list, in the same one lookup as any filter. The IMDb sort asks the
+ * lookup for IMDb ratings, which throws when they can't be read, so the list
+ * fails instead of showing a wrong order. A sort never drops a row: a title
+ * with no value under the sort (no IMDb rating, no year, unknown metadata)
+ * sorts last in both directions.
  */
 export async function getList(
   userId: string,
@@ -189,7 +204,7 @@ export async function getList(
   if (!query.ok) return query;
   const { filters, sort, cursor, limit } = query.value;
   const lookup = options?.lookupDetails;
-  const needsDetails = filtersNeedDetails(filters);
+  const needsDetails = filtersNeedDetails(filters) || sortNeedsDetails(sort);
   if (needsDetails && !lookup) return fail({ code: "details_lookup_required" });
 
   const rows = (
@@ -213,15 +228,15 @@ export async function getList(
       if (providerIds.length === 0) return ok({ status: query.value.status, entries: [], nextCursor: null });
       context = { country: settings.value.country };
     }
-    // A minimum IMDb rating needs each title's rating from IMDb's dataset.
-    if (typeof filters.minImdbRating === "number") context = { ...context, imdbRatings: true };
+    // A minimum IMDb rating, and the IMDb sort, need each title's rating from IMDb's dataset.
+    if (typeof filters.minImdbRating === "number" || sortNeedsImdbRatings(sort)) context = { ...context, imdbRatings: true };
     details = await lookup(
       rows.map(({ mediaType, tmdbId }) => ({ mediaType, tmdbId })),
       context,
     );
   }
 
-  const page = pageRows(applyListFilters(rows, filters, details, providerIds), sort, cursor, limit);
+  const page = pageRows(applyListFilters(rows, filters, details, providerIds), sort, cursor, limit, details);
   if (!details && lookup && page.rows.length > 0) {
     details = await lookup(page.rows.map(({ mediaType, tmdbId }) => ({ mediaType, tmdbId })));
   }
