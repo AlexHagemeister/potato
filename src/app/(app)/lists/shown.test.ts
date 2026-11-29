@@ -6,10 +6,12 @@ import type { ListRow } from "@/core/lists";
 import type { ListStatus, TitleStatus } from "@/core/types";
 import {
   applyTitleChange,
+  clearListsStale,
   finishSave,
   getLiveReload,
   getSaving,
   getShown,
+  listsStale,
   placeTitle,
   rowAsRecord,
   SAVE_REPLAY_MS,
@@ -707,5 +709,73 @@ describe("saves under way, reloads, and filter loads (issues 156, 167, 168)", ()
     };
     showLoaded({ userId, filters: MOVIES, lists: readAfter });
     expect(shownLists()).toEqual(readAfter);
+  });
+});
+
+describe("a list sorted by a value a row may not carry (an IMDb sort)", () => {
+  afterEach(() => clearListsStale());
+
+  /** Watchlist by IMDb rating, its rows read with ratings; Passed by the time, its row read without (or with). */
+  const imdbLists = (passedImdb?: number): Lists => ({
+    watchlist: {
+      rows: [
+        { ...row(OTHER_MOVIE, "watchlist", 10), imdbRating: 8 },
+        { ...row(A_SERIES, "watchlist", 11), imdbRating: 6 },
+      ],
+      nextCursor: null,
+      sort: "imdb_desc",
+    },
+    seen: empty(),
+    passed: {
+      rows: [passedImdb === undefined ? row(FIGHT_CLUB, "passed", 5) : { ...row(FIGHT_CLUB, "passed", 5), imdbRating: passedImdb }],
+      nextCursor: null,
+      sort: passedImdb === undefined ? "updated_desc" : "imdb_desc",
+    },
+  });
+  const seed = (userId: string, lists: Lists) => seedShown(`imdb-${userId}`, { userId, filters: NONE, lists });
+
+  test("a Lists save whose row has no IMDb rating to place it by leaves the rows as they are, and says so", () => {
+    const userId = newUser();
+    const lists = imdbLists();
+    seed(userId, lists);
+    const actedOn = { row: lists.passed.rows[0], filters: NONE };
+    expect(placeTitle(FIGHT_CLUB, record(FIGHT_CLUB, "watchlist"), actedOn)).toEqual({ unplaced: true });
+    expect(keys(shownLists(), "passed")).toEqual(["movie:550"]);
+    expect(keys(shownLists(), "watchlist")).toEqual(["movie:13", "tv:1399"]);
+  });
+
+  test("a row read with its IMDb rating goes where the rating puts it", () => {
+    const userId = newUser();
+    const lists = imdbLists(7);
+    seed(userId, lists);
+    const actedOn = { row: lists.passed.rows[0], filters: NONE };
+    expect(placeTitle(FIGHT_CLUB, record(FIGHT_CLUB, "watchlist"), actedOn)).toEqual({ unplaced: false });
+    expect(keys(shownLists(), "watchlist")).toEqual(["movie:13", "movie:550", "tv:1399"]);
+    expect(shownLists().watchlist.rows[1].imdbRating).toBe(7);
+  });
+
+  test("+ Watchlist into such a list shows nothing before its save answers", () => {
+    const lists = imdbLists();
+    expect(showMoved(lists, lists.passed.rows[0], "watchlist")).toBe(lists);
+  });
+
+  test("a title card's change it can't place is refused, so the card refreshes Lists", () => {
+    const userId = newUser();
+    seed(userId, imdbLists());
+    const started = savesStartedCount();
+    expect(applyTitleChange(FIGHT_CLUB, record(FIGHT_CLUB, "watchlist"))).toBe(false);
+    expect(savesStartedCount()).toBe(started + 1);
+    expect(keys(shownLists(), "passed")).toEqual(["movie:550"]);
+  });
+
+  test("a fresh render's replayed save it can't place marks the lists stale, to be read again", () => {
+    const userId = newUser();
+    seed(userId, imdbLists());
+    clearListsStale();
+    const moved: ActionOutcome = { previous: record(FIGHT_CLUB, "passed", at(5)), current: record(FIGHT_CLUB, "watchlist") };
+    finishSave(startSave(userId, FIGHT_CLUB), moved);
+    const fresh = imdbLists();
+    expect(withSaves(userId, fresh)).toBe(fresh);
+    expect(listsStale()).toBe(true);
   });
 });
