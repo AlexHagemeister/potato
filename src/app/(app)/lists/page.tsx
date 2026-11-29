@@ -1,5 +1,5 @@
 import { filterChoiceFromParams, toDeckFilters } from "@/core/filters";
-import { getAllLists } from "@/core/lists";
+import { getAllLists, listSortsFromParams } from "@/core/lists";
 import { getUserSettings } from "@/core/settings/user-settings";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { SignedOutScreen } from "../_shell/signed-out";
@@ -10,12 +10,15 @@ export default async function ListsPage({ searchParams }: PageProps<"/lists">) {
   // Checked here too, not only in the shell layout, which a tab tap does not re-run.
   if (!user) return <SignedOutScreen />;
 
-  // The filter parameters (type, genre, era, imdb, mine) keep the filters across a reload. The list (?list=) is
-  // read by the screen from the address, since a tab tap changes it without a server render.
-  const filters = filterChoiceFromParams(await searchParams);
+  // The filter parameters (type, genre, era, imdb, mine) and each list's sort (wsort, ssort, psort) keep the filters
+  // and sorts across a reload. The list (?list=) is read by the screen from the address, since a tab tap changes it
+  // without a server render.
+  const params = await searchParams;
+  const filters = filterChoiceFromParams(params);
+  const sorts = listSortsFromParams(params);
 
   const [result, settings] = await Promise.all([
-    getAllLists(user.id, { filters: toDeckFilters(filters, new Date()) }),
+    getAllLists(user.id, { filters: toDeckFilters(filters, new Date()), sorts }),
     getUserSettings(user.id),
   ]);
   // unknown_user: the session outlived the user row, as on Discover.

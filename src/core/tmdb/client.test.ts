@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { MemoryCacheStore, type CacheStore } from "../cache/cache-store";
 import type { Candidate } from "../types";
 import { createTmdbClient } from "./client";
-import { TMDB_MAX_BACKOFF_MS, TMDB_TTL_MS } from "./constants";
+import { TMDB_FANOUT_CONCURRENCY, TMDB_MAX_BACKOFF_MS, TMDB_TTL_MS } from "./constants";
 import { isPermanentTmdbFailure, retryDelayMs, TmdbError } from "./http";
 import { posterUrl, logoUrl } from "./images";
 import { breakingBadDetails, json, matrixDetails, notFound, scriptedFetch, status } from "./test-fixtures";
@@ -549,6 +549,42 @@ describe("fan-out helpers", () => {
       ]),
     );
     expect([...map.keys()]).toEqual(["movie:603"]);
+  });
+
+  test("lookupTitles on a cold cache of 300 titles (a whole-list sort): bounded fan-out, 429s retried, a failure left out", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const calls = new Map<number, number>();
+    const fetchFn = async (input: string): Promise<Response> => {
+      const id = Number(new URL(input).pathname.split("/").pop());
+      const n = (calls.get(id) ?? 0) + 1;
+      calls.set(id, n);
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        if (id === 77) return status(500)();
+        if (id % 50 === 0 && n === 1) return status(429, { "retry-after": "1" })();
+        return json({ ...matrixDetails, id, title: `T${id}` })();
+      } finally {
+        inFlight--;
+      }
+    };
+    const client = createTmdbClient({
+      token: "test-token",
+      cache: new MemoryCacheStore(),
+      fetch: fetchFn,
+      now: () => new Date("2026-11-06T12:00:00Z"),
+      sleep: async () => {},
+    });
+    const ids = Array.from({ length: 300 }, (_, i) => ({ mediaType: "movie" as const, tmdbId: i + 1 }));
+    const map = await quietly(() => client.lookupTitles(ids));
+    expect(peak).toBe(TMDB_FANOUT_CONCURRENCY);
+    expect(map.size).toBe(299);
+    expect(map.has("movie:77")).toBe(false);
+    expect(map.get("movie:150")?.title).toBe("T150");
+    for (const id of [50, 100, 150, 200, 250, 300]) expect(calls.get(id)).toBe(2); // the 429, then the answer
+    expect(calls.get(1)).toBe(1);
   });
 
   test("attachProviderIds counts free and ad-supported services, not rent or buy", async () => {

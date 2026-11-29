@@ -14,12 +14,13 @@ import {
   updateRatingReview,
   type ActionOutcome,
   type CoreError,
+  type ListSort,
   type Result,
   type TitleRecord,
   type UndoInput,
 } from "@/core/library";
 import { normalizeFilterChoice, toDeckFilters, type FilterChoice } from "@/core/filters";
-import { getAllLists, getListRows, type ListRowsPage } from "@/core/lists";
+import { getAllLists, getListRows, listSortFor, normalizeListSorts, type ListRowsPage, type ListSorts } from "@/core/lists";
 import type { ListStatus, TitleId } from "@/core/types";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { COPY_REVIEW, STALE_SEEN } from "../_deck/stale-copy";
@@ -210,16 +211,27 @@ export async function undoAction(ref: TitleId, outcome: UndoInput): Promise<Acti
 /** The filters for a choice from the client. Core cleans the choice, and the server's clock dates the era. */
 const filtersFrom = (choice: unknown) => toDeckFilters(normalizeFilterChoice(choice), new Date());
 
-/** The first page of every list under these filters. */
-export async function loadListsAction(choice: FilterChoice): Promise<ActionResult<Record<ListStatus, ListRowsPage>>> {
-  return run((userId) => getAllLists(userId, { filters: filtersFrom(choice) }), { outage: "Couldn't load your lists. Try again." });
+/** The first page of every list under these filters, each in its own sort. Core checks the sorts (normalizeListSorts). */
+export async function loadListsAction(
+  choice: FilterChoice,
+  sorts: ListSorts,
+): Promise<ActionResult<Record<ListStatus, ListRowsPage>>> {
+  return run((userId) => getAllLists(userId, { filters: filtersFrom(choice), sorts: normalizeListSorts(sorts) }), {
+    outage: "Couldn't load your lists. Try again.",
+  });
 }
 
-/** The next page of a list, under the same filters as the page before. */
+/**
+ * The next page of a list, under the same filters and sort as the page before. Core refuses a cursor that belongs to
+ * another sort.
+ */
 export async function loadMoreAction(
   status: ListStatus,
   cursor: string,
   choice: FilterChoice,
+  sort: ListSort,
 ): Promise<ActionResult<ListRowsPage>> {
-  return run((userId) => getListRows(userId, status, { cursor, filters: filtersFrom(choice) }), { outage: "Couldn't load more. Try again." });
+  return run((userId) => getListRows(userId, status, { cursor, filters: filtersFrom(choice), sort: listSortFor(status, sort) }), {
+    outage: "Couldn't load more. Try again.",
+  });
 }

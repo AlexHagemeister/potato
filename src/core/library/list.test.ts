@@ -1,6 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import type { Candidate } from "../types";
-import { applyListFilters, decodeCursor, encodeCursor, filtersNeedDetails, pageRows, parseListQuery, sortKey, withDetails } from "./list";
+import {
+  applyListFilters,
+  decodeCursor,
+  encodeCursor,
+  filtersNeedDetails,
+  keyFromFields,
+  pageRows,
+  parseListQuery,
+  sortKey,
+  sortNeedsDetails,
+  sortNeedsImdbRatings,
+  titleSortText,
+  withDetails,
+} from "./list";
 import { LIST_SORTS, MAX_LIST_LIMIT, type TitleRecord } from "./types";
 
 function rec(tmdbId: number, over: Partial<TitleRecord> = {}): TitleRecord {
@@ -258,5 +271,135 @@ describe("withDetails", () => {
     const entries = withDetails([rec(1), rec(2)], new Map([["movie:1", cand(1)]]));
     expect(entries[0]!.details?.title).toBe("T1");
     expect("details" in entries[1]!).toBe(false);
+  });
+});
+
+describe("the IMDb, year, and title sorts", () => {
+  const imdb = (rating: number) => ({ rating, votes: 1000 });
+  // Two pairs tied on every value, one title with no value under any metadata sort, and one whose lookup failed.
+  const rows = [rec(1), rec(2), rec(3), rec(4), rec(5), rec(6, { mediaType: "tv" })];
+  const details = new Map<string, Candidate>([
+    ["movie:1", cand(1, { title: "Brazil", year: 1985, imdb: imdb(7.9) })],
+    ["movie:2", cand(2, { title: "alien", year: 1979, imdb: imdb(8.5) })],
+    ["movie:3", cand(3, { title: "Élan", year: 1985, imdb: imdb(7.9) })],
+    // Known to TMDB, but IMDb has no rating and TMDB no date.
+    ["movie:4", cand(4, { title: "Zardoz", year: null })],
+    // movie:5 is missing: its lookup failed, so its title, year, and rating are unknown.
+    ["tv:6", cand(6, { mediaType: "tv", title: "Alien", year: 1979, imdb: imdb(8.5) })],
+  ]);
+  type Sort = (typeof LIST_SORTS)[number];
+  const order = (sort: Sort) => ids(pageRows(rows, sort, null, 50, details).rows);
+  const detailSorts = LIST_SORTS.filter(sortNeedsDetails);
+
+  test("they need the whole list's details; the time and rating sorts don't", () => {
+    for (const sort of LIST_SORTS) {
+      expect(sortNeedsDetails(sort)).toBe(/^(imdb|year|title)_/.test(sort));
+      expect(sortNeedsImdbRatings(sort)).toBe(sort.startsWith("imdb_"));
+    }
+  });
+
+  test("IMDb rating: highest first, ties on identity, no rating last in both directions", () => {
+    expect(order("imdb_desc")).toEqual(["movie:2", "tv:6", "movie:1", "movie:3", "movie:4", "movie:5"]);
+    expect(order("imdb_asc")).toEqual(["movie:1", "movie:3", "movie:2", "tv:6", "movie:4", "movie:5"]);
+  });
+
+  test("release year: newest first, no year last in both directions", () => {
+    expect(order("year_desc")).toEqual(["movie:1", "movie:3", "movie:2", "tv:6", "movie:4", "movie:5"]);
+    expect(order("year_asc")).toEqual(["movie:2", "tv:6", "movie:1", "movie:3", "movie:4", "movie:5"]);
+  });
+
+  test("title: A to Z ignoring case and accents, unknown title last in both directions", () => {
+    expect(order("title_asc")).toEqual(["movie:2", "tv:6", "movie:1", "movie:3", "movie:4", "movie:5"]);
+    expect(order("title_desc")).toEqual(["movie:4", "movie:3", "movie:1", "movie:2", "tv:6", "movie:5"]);
+    expect(titleSortText("  Élan ")).toBe("elan");
+    expect(titleSortText("ÅNGEL")).toBe("angel");
+    expect(titleSortText("   ")).toBeNull();
+    expect(titleSortText(null)).toBeNull();
+  });
+
+  test("a sort never drops a row, even with no details at all", () => {
+    for (const sort of detailSorts) {
+      expect(pageRows(rows, sort, null, 50, null).rows).toHaveLength(rows.length);
+      expect(pageRows(rows, sort, null, 50, details).rows).toHaveLength(rows.length);
+    }
+  });
+
+  test("ties don't depend on the time: the same order whatever the rows' times", () => {
+    const retimed = rows.map((r, i) => ({ ...r, updatedAt: new Date(Date.UTC(2027, 0, 1, 0, 0, 60 - i)) }));
+    for (const sort of detailSorts) {
+      expect(ids(pageRows(retimed, sort, null, 50, details).rows)).toEqual(order(sort));
+    }
+  });
+
+  test("Show more across every boundary (tied values, a value to none) neither repeats nor loses a row", () => {
+    for (const sort of LIST_SORTS) {
+      const all = ids(pageRows(rows, sort, null, 50, details).rows);
+      for (const limit of [1, 2, 3, 4]) {
+        const got: string[] = [];
+        let cursor = null;
+        for (let i = 0; i < 20; i++) {
+          const page = pageRows(rows, sort, cursor, limit, details);
+          got.push(...ids(page.rows));
+          if (!page.nextCursor) break;
+          cursor = decodeCursor(page.nextCursor);
+          expect(cursor?.sort).toBe(sort);
+        }
+        expect(got).toEqual(all);
+      }
+    }
+  });
+
+  test("every cursor these sorts hand out reads back, with a value or without", () => {
+    for (const sort of detailSorts) {
+      for (const row of rows) {
+        const key = { sort, values: sortKey(row, sort, details.get(`${row.mediaType}:${row.tmdbId}`)) };
+        expect(decodeCursor(encodeCursor(key))).toEqual(key);
+      }
+    }
+  });
+
+  test("a cursor for one sort is refused under another, and these sorts work on every list", () => {
+    const cursor = encodeCursor({ sort: "imdb_desc", values: [0, 7.9, "movie", 1] });
+    expect(parseListQuery("watchlist", { sort: "imdb_desc", cursor }).ok).toBe(true);
+    expect(parseListQuery("watchlist", { sort: "imdb_asc", cursor })).toMatchObject({
+      ok: false,
+      error: { code: "invalid_list_query", message: "cursor belongs to a different sort" },
+    });
+    expect(parseListQuery("passed", { sort: "year_desc", cursor }).ok).toBe(false);
+    for (const status of ["watchlist", "seen", "passed"]) {
+      for (const sort of detailSorts) expect(parseListQuery(status, { sort }).ok).toBe(true);
+    }
+  });
+
+  test("a malformed cursor for these sorts is a typed refusal, never a throw", () => {
+    const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
+    const bad = [
+      ["imdb_desc", 2, 7.9, "movie", 1], // the flag is 0 or 1
+      ["imdb_desc", 0, "7.9", "movie", 1], // the rating is a number
+      ["imdb_desc", 7.9, "movie", 1], // the flag is missing
+      ["year_asc", 0, null, "movie", 1],
+      ["title_asc", 0, 5, "movie", 1], // the title is text
+      ["title_asc", "0", "alien", "movie", 1],
+      ["title_desc", 0, "alien", "person", 1],
+      ["title_desc", 0, "alien", -1, 1, "movie", 1],
+    ];
+    for (const values of bad) {
+      expect(decodeCursor(enc(values))).toBeNull();
+      expect(parseListQuery("watchlist", { sort: values[0] as Sort, cursor: enc(values) })).toMatchObject({
+        ok: false,
+        error: { code: "invalid_list_query", message: "cursor is malformed" },
+      });
+    }
+    expect(decodeCursor(enc(["title_asc", 1, "", "tv", 6]))).toEqual({ sort: "title_asc", values: [1, "", "tv", 6] });
+  });
+
+  test("keyFromFields has no key when a field the sort reads was not given", () => {
+    const f = { mediaType: "movie" as const, tmdbId: 1, updatedAt: new Date(0), rating: null, title: "A", year: 2000 };
+    expect(keyFromFields(f, "imdb_desc")).toBeNull(); // IMDb ratings were not read
+    expect(keyFromFields({ ...f, imdbRating: null }, "imdb_desc")).toEqual([1, 0, "movie", 1]);
+    expect(keyFromFields({ ...f, imdbRating: 6.1 }, "imdb_asc")).toEqual([0, 6.1, "movie", 1]);
+    expect(keyFromFields(f, "created_desc")).toBeNull();
+    expect(keyFromFields(f, "updated_desc")).toEqual([0, "movie", 1]);
+    expect(keyFromFields({ ...f, year: null, title: null }, "year_desc")).toEqual([1, 0, "movie", 1]);
   });
 });

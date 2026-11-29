@@ -2,13 +2,21 @@
 // (issues 93 and 110). Not a server module: it lives in the browser, for as long as the page does.
 
 import { sameFilterChoice, type FilterChoice } from "@/core/filters";
-import type { ActionOutcome, TitleRecord } from "@/core/library/types";
-import { applyTitleRecord, type ListRow } from "@/core/lists";
+import type { ActionOutcome, ListSort, TitleRecord } from "@/core/library/types";
+import { applyTitleRecord, placeTitleRecord, type ListRow, type ListSorts } from "@/core/lists";
 import { formatTitleKey } from "@/core/title-id";
 import { LIST_STATUSES, type ListStatus, type TitleId } from "@/core/types";
 
-export type ListState = { rows: ListRow[]; nextCursor: string | null };
+/** One list's rows, its cursor, and the order they were read in (the cursor belongs to it). */
+export type ListState = { rows: ListRow[]; nextCursor: string | null; sort: ListSort };
 export type Lists = Record<ListStatus, ListState>;
+
+/** The sort each list's rows were read in. */
+export function sortsOf(lists: Lists): ListSorts {
+  const out = {} as ListSorts;
+  for (const status of LIST_STATUSES) out[status] = lists[status].sort;
+  return out;
+}
 
 /** The rows on screen, the filters they were loaded under, and whose they are. */
 export type Shown = { userId: string; filters: FilterChoice; lists: Lists };
@@ -224,7 +232,12 @@ export function withSaves(userId: string, lists: Lists): Lists {
     // Its Undo is under way: this save waits for it (see above).
     if (savesUnderWay.some((s) => s.undoes === done!.outcome)) continue;
     const row = rowOf(out, formatTitleKey(ref));
-    if (row && sameRow(row, done!.outcome.previous)) out = applyTitleRecord(out, ref, done!.outcome.current, row);
+    if (!row || !sameRow(row, done!.outcome.previous)) continue;
+    const placed = placeTitleRecord(out, ref, done!.outcome.current, row);
+    // The save's row can't be placed in these rows' order (an IMDb sort, and a row read without IMDb ratings): the
+    // screen reads the lists again when it shows them (listsStale).
+    if (placed.unplaced) staleSinceShown = true;
+    out = placed.lists;
   }
   for (const { userId: owner, show } of savesUnderWay) if (owner === userId && show) out = show(out);
   return out;
@@ -291,8 +304,9 @@ export function updateLists(change: (lists: Lists) => Lists) {
  * a title card's save (applyTitleChange), the Lists screen's own saves and their Undos (placeTitle), the move
  * + Watchlist shows before its save answers (showMoved), and the saves a fresh render replays (withSaves). So a change
  * lands in the same place whichever screen made it. Re-sorting an in-place edit (issue 118) is then a change in core
- * alone. A list order by some key other than the time of the last change would also need showMoved's provisional
- * time replaced by that key.
+ * alone. Each list's order is its own `sort`, which applyTitleRecord reads. Only the time sorts read showMoved's
+ * provisional time: the IMDb, year, and title sorts break ties on identity, never on a time, and My rating (Seen
+ * only) never takes a showMoved row, which goes to Watchlist or Passed.
  */
 
 /** A row the Lists screen acted on, and the filters the rows showed it under. */
@@ -307,11 +321,13 @@ export type ActedOn = { row: ListRow; filters: FilterChoice };
  * actions one at a time. After a navigation that queue can be bypassed, and a filter load can read before the save:
  * its rows then take the save as a fresh render's do (showLoaded, issue 168).
  */
-export function placeTitle(ref: TitleId, record: TitleRecord | null, actedOn: ActedOn) {
-  if (!shownNow) return;
+export function placeTitle(ref: TitleId, record: TitleRecord | null, actedOn: ActedOn): { unplaced: boolean } {
+  if (!shownNow) return { unplaced: false };
   const known = sameFilterChoice(actedOn.filters, shownNow.filters) ? actedOn.row : null;
-  const lists = applyTitleRecord(shownNow.lists, ref, record, known);
+  const { lists, unplaced } = placeTitleRecord(shownNow.lists, ref, record, known);
   if (lists !== shownNow.lists) setShown({ ...shownNow, lists });
+  // The row's place in its list's order needs a value it doesn't carry: the caller reads the lists again.
+  return { unplaced };
 }
 
 /**
@@ -356,8 +372,9 @@ export function showMoved(lists: Lists, row: ListRow, to: "watchlist" | "passed"
  * A title card saved a change (issues 93 and 110): `record` is the title's row as the server now holds it. Back to
  * Lists then shows the title where it is now at once, not the row from before the card, so an Edit tapped right after
  * Back opens on the rating and review the card saved. Core decides where the row goes (applyTitleRecord). False when
- * the kept rows neither show the title nor hold a row they dropped for it under the filters they have now, so they
- * couldn't take the change: the card then refreshes Lists instead.
+ * the kept rows neither show the title nor hold a row they dropped for it under the filters they have now, or the row's
+ * place in its list's order needs a value it doesn't carry (placeTitleRecord's `unplaced`), so they couldn't take the
+ * change: the card then refreshes Lists instead.
  *
  * It counts as a change a reload under way can be older than, whether or not the kept rows took it (issue 167): that
  * reload's rows would undo it on screen, and with nothing left to correct them, since the card asks for no refresh

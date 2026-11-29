@@ -36,6 +36,8 @@ const { SKIP_DAYS } = await import("../src/core/deck/constants");
 const { createVisibilityCheck, rowVisible } = await import("../src/core/deck/build-deck");
 type TitleRecord = import("../src/core/library").TitleRecord;
 type TitleId = import("../src/core/types").TitleId;
+type DeckFilters = import("../src/core/types").DeckFilters;
+type ListSort = import("../src/core/library").ListSort;
 
 const db = getDb();
 const [{ current_database: live }] = (await db.execute(sql`select current_database()`)).rows as [{ current_database: string }];
@@ -1460,6 +1462,84 @@ try {
       assert.equal(lookups, 2, "no services: nothing can match, so no lookup");
     } finally {
       await db.delete(users).where(inArray(users.id, [D]));
+    }
+  });
+
+  await check("getList sorts the whole list by IMDb rating, year, or title, with a title missing a value last both ways", async () => {
+    const E = `itest-e-${runId}`;
+    await db.insert(users).values({ id: E, name: "Integration E", email: `${E}@example.invalid` });
+    try {
+      // Created in id order, so the newest change is the last one.
+      const [high, low, tied, unrated, failed] = [fresh(), fresh(), fresh(), fresh(), fresh()];
+      for (const ref of [high, low, tied, unrated, failed]) unwrap(await lib.watchlistTitle(E, ref, { now: tick() }));
+      const meta = new Map<number, { title: string; year: number | null; imdb?: { rating: number; votes: number } }>([
+        [high.tmdbId, { title: "Brazil", year: 1985, imdb: { rating: 8.1, votes: 9 } }],
+        [low.tmdbId, { title: "alien", year: 1979, imdb: { rating: 6, votes: 9 } }],
+        [tied.tmdbId, { title: "Élan", year: 1985, imdb: { rating: 8.1, votes: 9 } }],
+        [unrated.tmdbId, { title: "Zardoz", year: null }],
+        // `failed` is left out of every answer, as a TMDB lookup that failed for it would be.
+      ]);
+      const calls: { refs: number; context: unknown }[] = [];
+      const lookupDetails = async (refs: readonly TitleId[], context?: { country?: string; imdbRatings?: boolean }) => {
+        calls.push({ refs: refs.length, context });
+        return new Map(
+          refs
+            .filter((r) => meta.has(r.tmdbId))
+            .map((r) => [
+              `${r.mediaType}:${r.tmdbId}`,
+              { ...r, genreIds: [], popularity: 1, tmdbVoteAverage: 7, tmdbVoteCount: 10, ...meta.get(r.tmdbId)! },
+            ]),
+        );
+      };
+      const order = async (sort: ListSort, options: { limit?: number; filters?: DeckFilters } = {}) => {
+        const got: number[] = [];
+        let cursor: string | null = null;
+        do {
+          const page: Awaited<ReturnType<typeof lib.getList>> = await lib.getList(E, "watchlist", { ...options, sort, cursor, lookupDetails });
+          const p = unwrap(page);
+          got.push(...p.entries.map((e) => e.tmdbId));
+          cursor = p.nextCursor;
+        } while (cursor);
+        return got;
+      };
+      const id = (...refs: TitleId[]) => refs.map((r) => r.tmdbId);
+
+      assert.deepEqual(await lib.getList(E, "watchlist", { sort: "imdb_desc" }), { ok: false, error: { code: "details_lookup_required" } });
+      assert.deepEqual(await order("imdb_desc"), id(high, tied, low, unrated, failed));
+      assert.deepEqual(calls.at(-1), { refs: 5, context: { imdbRatings: true } }, "one lookup over the whole list, asking for IMDb ratings");
+      assert.deepEqual(await order("imdb_asc"), id(low, high, tied, unrated, failed));
+      assert.deepEqual(await order("year_desc"), id(high, tied, low, unrated, failed));
+      assert.deepEqual(calls.at(-1), { refs: 5, context: undefined }, "a year sort reads no IMDb ratings");
+      assert.deepEqual(await order("year_asc"), id(low, high, tied, unrated, failed));
+      assert.deepEqual(await order("title_asc"), id(low, high, tied, unrated, failed));
+      assert.deepEqual(await order("title_desc"), id(unrated, tied, high, low, failed));
+      for (const sort of ["imdb_desc", "imdb_asc", "year_desc", "year_asc", "title_asc", "title_desc"] as const) {
+        for (const limit of [1, 2]) {
+          const before = calls.length;
+          assert.deepEqual(await order(sort, { limit }), await order(sort), `${sort} paged by ${limit} neither repeats nor loses a row`);
+          assert.ok(calls.slice(before).every((c) => c.refs === 5), "each page sorts the whole list");
+        }
+      }
+      // With a filter: only the matching rows, in the sort's order.
+      assert.deepEqual(await order("imdb_asc", { filters: { minImdbRating: 7 } }), id(high, tied));
+      assert.deepEqual(await order("title_desc", { filters: { era: { toYear: 1980 } } }), id(low));
+      // The default sort still looks up only the page it shows.
+      const first = unwrap(await lib.getList(E, "watchlist", { limit: 2, lookupDetails }));
+      assert.deepEqual(first.entries.map((e) => e.tmdbId), id(failed, unrated), "newest change first");
+      assert.deepEqual(calls.at(-1), { refs: 2, context: undefined }, "the default sort looks up the page alone");
+      // A cursor from one sort is refused under another.
+      const imdbPage = unwrap(await lib.getList(E, "watchlist", { sort: "imdb_desc", limit: 1, lookupDetails }));
+      const crossed = await lib.getList(E, "watchlist", { sort: "year_desc", cursor: imdbPage.nextCursor, lookupDetails });
+      assert.equal(crossed.ok, false);
+      // IMDb ratings that can't be read fail the IMDb sort, never sort every title last as unrated.
+      const ratingsDown = async (refs: readonly TitleId[], context?: { country?: string; imdbRatings?: boolean }) => {
+        if (context?.imdbRatings) throw new Error("IMDb ratings are not loaded");
+        return lookupDetails(refs, context);
+      };
+      await assert.rejects(lib.getList(E, "watchlist", { sort: "imdb_desc", lookupDetails: ratingsDown }), /not loaded/);
+      assert.deepEqual(unwrap(await lib.getList(E, "watchlist", { sort: "year_desc", lookupDetails: ratingsDown })).entries.length, 5, "a year sort reads no ratings, so it still loads");
+    } finally {
+      await db.delete(users).where(inArray(users.id, [E]));
     }
   });
 

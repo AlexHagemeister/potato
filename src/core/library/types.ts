@@ -108,7 +108,12 @@ export interface RatingReviewPatch {
   review?: string | null;
 }
 
-/** List orderings. Rating sorts apply to the Seen list only. */
+/**
+ * List orderings. Rating sorts (the user's own rating) apply to the Seen list only. The IMDb, year, and title sorts
+ * read TMDB metadata (and, for IMDb, IMDb's dataset), so they need a details lookup over the whole list. Under them
+ * a title with no value (no IMDb rating, no year, or unknown metadata) stays in the list and sorts last in both
+ * directions.
+ */
 export const LIST_SORTS = [
   "updated_desc",
   "updated_asc",
@@ -116,6 +121,12 @@ export const LIST_SORTS = [
   "created_asc",
   "rating_desc",
   "rating_asc",
+  "imdb_desc",
+  "imdb_asc",
+  "year_desc",
+  "year_asc",
+  "title_asc",
+  "title_desc",
 ] as const;
 export type ListSort = (typeof LIST_SORTS)[number];
 
@@ -143,7 +154,7 @@ export interface DetailsLookupContext {
    */
   country?: string;
   /**
-   * Set when a filter reads the IMDb rating (a minimum IMDb rating). The
+   * Set when a filter or the sort reads the IMDb rating (a minimum IMDb rating, the IMDb sort). The
    * lookup must then fill each candidate's `imdb` from IMDb's dataset, leave
    * it absent for a title IMDb has no rating for, and throw when the ratings
    * can't be read, so a list never reads "no rating" on IMDb's behalf.
@@ -158,7 +169,10 @@ export interface ListOptions {
   /** The `nextCursor` from the previous page. Opaque. */
   cursor?: string | null;
   limit?: number;
-  /** Required when a filter needs metadata (genre, era, on my services). When given, each entry carries its details. */
+  /**
+   * Required when a filter needs metadata (genre, era, on my services, a minimum IMDb rating) or the sort does (IMDb,
+   * year, title). When given, each entry carries its details.
+   */
   lookupDetails?: TitleDetailsLookup;
 }
 
