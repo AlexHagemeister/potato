@@ -14,13 +14,17 @@ import { Screen, ScreenTitle } from "../_shell/screen";
 import {
   getChangeVersion,
   getPendingTitles,
+  getReadAgainVersion,
   getServerChangeVersion,
   getServerPendingTitles,
+  getServerReadAgainVersion,
   subscribeTitleChanges,
   titlesChangedSince,
+  titlesToReadAgainSince,
 } from "../library-changes";
 import { readSearchStatuses } from "./actions";
 import { afterFailedStatusRead } from "./failed-status-read";
+import { rowsToRead } from "./rows-to-read";
 
 // The Search tab: a query box and a list of results, each opening the full
 // card (VISION: Search). Results come from /api/search, which calls core. The
@@ -30,7 +34,9 @@ import { afterFailedStatusRead } from "./failed-status-read";
 // (#69). A reload, a new query, and Clear start from the first page. Kept rows
 // show no status until every row's status is read again, and a row whose title
 // is sorted later (a card's save landing after Back, library-changes) is read
-// again too.
+// again too. A row whose title had a write settle is read once more a few
+// seconds later, in case the first read beat a write whose answer was lost
+// (issue 197).
 
 /** Wait this long after the last keystroke before searching. */
 const DEBOUNCE_MS = 300;
@@ -43,9 +49,10 @@ const STATUS_WORDS: Record<TitleStatus, string> = {
 };
 
 /**
- * `version`: the change version (library-changes) the rows' statuses are at least as new as. `recheck`: rows kept
- * for Back, whose statuses are all read again once before any shows (a save whose answer was lost, or a change made
- * on another device, never reaches the change log).
+ * `version`: the change version (library-changes) the rows' statuses are at least as new as. `readAgain`: the
+ * read-again version (library-changes) they are at least as new as. `recheck`: rows kept for Back, whose statuses
+ * are all read again once before any shows (a save whose answer was lost, or a change made on another device, never
+ * reaches the change log).
  */
 type Results = {
   kind: "results";
@@ -53,6 +60,7 @@ type Results = {
   results: SearchResult[];
   more: "idle" | "loading" | "error";
   version: number;
+  readAgain: number;
   recheck?: boolean;
 };
 
@@ -261,6 +269,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
         try {
           // Read before the search, so a sort that lands while it runs counts as newer than its statuses.
           const version = getChangeVersion();
+          const readAgain = getReadAgainVersion();
           const body = await fetchResults(trimmed, 1, controller.signal);
           if (controller.signal.aborted) return;
           if (!body.ok && body.error === "signed_out") {
@@ -269,7 +278,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
           }
           setFetched(
             body.ok
-              ? { query: trimmed, attempt, kind: "results", page: body.page, results: body.page.results, more: "idle", version }
+              ? { query: trimmed, attempt, kind: "results", page: body.page, results: body.page.results, more: "idle", version, readAgain }
               : { query: trimmed, attempt, kind: "error", reason: body.error === "invalid_search_query" ? "invalid" : "unavailable" },
           );
         } catch {
@@ -288,18 +297,27 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
   // Rows kept for Back read every row's status once, and any title sorted since the rows' statuses were read (on the
   // card opened from a row; its save can land after Back) is read again. Until its read lands a row shows no status.
   // No search and no TMDB call. If the change log can't say which titles changed, the screen searches again from the
-  // first page, as a fresh visit does. A failed read keeps the rows and the scroll position, the titles it was to read
-  // showing no status until the next change sends another read (afterFailedStatusRead). A row whose title has
-  // a save still on its way (tapped on the card, not yet answered) shows no status either, since any read may come
-  // before the server has the save, and reads again when it settles (#187).
+  // first page, as a fresh visit does. A failed read keeps the rows and the scroll position (afterFailedStatusRead):
+  // a title changed since keeps showing no status, and a title asked to be read again keeps the status it showed, until
+  // the next change or ask sends another read. A failed read again is not tried a second time. A row whose title has
+  // a save still on its way (tapped on a card, the deck, or Lists, not yet answered) shows no status either, since any
+  // read may come before the server has the save, and reads again when it settles (#187, #191). A few seconds after a
+  // write settles its title is read once more, while its row keeps the status it shows (#197): the first read may
+  // have beaten a write whose answer was lost. If the log of those asks can't say which titles, every row is read
+  // once more (rowsToRead).
   const changeVersion = useSyncExternalStore(subscribeTitleChanges, getChangeVersion, getServerChangeVersion);
+  const readAgainVersion = useSyncExternalStore(subscribeTitleChanges, getReadAgainVersion, getServerReadAgainVersion);
   const pending = useSyncExternalStore(subscribeTitleChanges, getPendingTitles, getServerPendingTitles);
   const shown = fetched?.kind === "results" ? fetched : null;
   const sinceRead = shown ? titlesChangedSince(shown.version) : null;
   const lost = shown !== null && sinceRead === null;
   const recheck = shown?.recheck === true;
-  const toRead =
-    shown && (recheck || sinceRead) ? shown.results.map((r) => formatTitleKey(r)).filter((k) => recheck || sinceRead!.has(k)) : [];
+  const toRead = shown
+    ? rowsToRead(
+        shown.results.map((r) => formatTitleKey(r)),
+        { recheck, changed: sinceRead, again: titlesToReadAgainSince(shown.readAgain) },
+      )
+    : [];
   const toReadKeys = toRead.join(" ");
   const shownQuery = shown?.query;
   const shownAttempt = shown?.attempt;
@@ -315,6 +333,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     };
     // Read before the action is sent: a sort that lands while it runs counts as newer.
     const version = getChangeVersion();
+    const readAgain = getReadAgainVersion();
     const refs = toReadKeys.split(" ").flatMap((key) => parseTitleKey(key) ?? []);
     // In pieces core accepts: kept rows can pass the per-read cap after many Show more taps.
     const pieces: (typeof refs)[] = [];
@@ -341,6 +360,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
                 return now.has(key) ? { ...r, status: now.get(key) ?? null } : r;
               }),
               version: Math.max(f.version, version),
+              readAgain: Math.max(f.readAgain, readAgain),
               // Rows a Show more added during the read were read by that search.
               recheck: false,
             }
@@ -350,7 +370,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     return () => {
       live = false;
     };
-  }, [shownQuery, shownAttempt, trimmed, attempt, lost, recheck, toReadKeys, changeVersion]);
+  }, [shownQuery, shownAttempt, trimmed, attempt, lost, recheck, toReadKeys, changeVersion, readAgainVersion]);
 
   // Back to kept rows puts the list where it was. The scroller is the shell's <main>. The kept rows serve this one
   // Back: a later return to this history entry (Forward, say) searches from the first page.

@@ -1,11 +1,11 @@
 // Reads over a user's library. Each takes the user id explicitly, like the
 // actions, so the app, the API, and a future AI connection share them.
 
-import { and, asc, count, desc, eq, gte, inArray, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { MEDIA_TYPES, titleStatus } from "@/db/schema";
 import { getUserSettings } from "../settings/user-settings";
-import type { Candidate, ListStatus, MediaType, TitleId, TitleStatus, UserTitleState } from "../types";
+import type { Candidate, ListStatus, MediaType, TitleId, UserTitleState } from "../types";
 import { fail, ok, validateUserId, type CoreError, type Result } from "../result";
 import { applyListFilters, filtersNeedDetails, pageRows, parseListQuery, withDetails } from "./list";
 import { recordFromDrizzle } from "./rows";
@@ -13,7 +13,12 @@ import { isChangedElsewhere } from "./transitions";
 import type { DetailsLookupContext, ListOptions, ListPage, TitleRecord } from "./types";
 import { validateTitleRef } from "./validate";
 
-/** Every row the user has, in the shape the deck engine reads (only the fields it needs). */
+/**
+ * Every row the user has, in the shape the deck engine reads (only the fields
+ * it needs), as selected: skipUntil is null on every row but a skipped one
+ * (issue 26). A skipped row with no skipUntil, which the schema forbids,
+ * would stay off the deck: the engine hides a skip it cannot read.
+ */
 export async function getUserTitleStates(userId: string): Promise<Result<UserTitleState[]>> {
   const u = validateUserId(userId);
   if (!u.ok) return u;
@@ -26,7 +31,23 @@ export async function getUserTitleStates(userId: string): Promise<Result<UserTit
     })
     .from(titleStatus)
     .where(eq(titleStatus.userId, u.value));
-  return ok(rows.map(toUserTitleState));
+  return ok(rows);
+}
+
+/**
+ * Whether the user has any title row at all, on any list or skipped. One
+ * query that stops at the first row, for a check that only needs yes or no
+ * (a new account, issue 171), instead of reading every row to count them.
+ */
+export async function hasAnyTitleRow(userId: string): Promise<Result<boolean>> {
+  const u = validateUserId(userId);
+  if (!u.ok) return u;
+  const rows = await getDb()
+    .select({ one: sql<number>`1` })
+    .from(titleStatus)
+    .where(eq(titleStatus.userId, u.value))
+    .limit(1);
+  return ok(rows.length > 0);
 }
 
 /**
@@ -53,16 +74,7 @@ export async function getTitleStatesFor(userId: string, refs: readonly TitleId[]
     })
     .from(titleStatus)
     .where(and(eq(titleStatus.userId, u.value), or(...byType)));
-  return ok(rows.map(toUserTitleState));
-}
-
-function toUserTitleState(r: { mediaType: MediaType; tmdbId: number; status: TitleStatus; skipUntil: Date | null }): UserTitleState {
-  if (r.status === "skipped") {
-    // The schema guarantees skip_until on a skipped row. If it were ever
-    // missing, an invalid date keeps the title hidden (the deck's choice).
-    return { mediaType: r.mediaType, tmdbId: r.tmdbId, status: "skipped", skipUntil: r.skipUntil ?? "" };
-  }
-  return { mediaType: r.mediaType, tmdbId: r.tmdbId, status: r.status };
+  return ok(rows); // As selected, like getUserTitleStates.
 }
 
 /** The user's row for one title, or null when the title is on no list and not skipped. For a card opened from search. */

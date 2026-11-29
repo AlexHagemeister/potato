@@ -1,8 +1,11 @@
 "use client";
 
 // The Discover screen's client state: the card queue, the page fetches, the
-// optimistic sorts, and the one Undo on offer (the last sort's, or the sort
-// before it when the last one's save failed). It lives at module scope, not in
+// optimistic sorts, and the one Undo on offer (the last sort's, the sort
+// before it when the last one's save failed, or an Undo whose request got no
+// answer, offered again). Each write marks its title as on its way in
+// library-changes until it settles, so Search shows no stale status for it
+// (issue 191). It lives at module scope, not in
 // a component, so switching tabs and coming back shows the same card at once,
 // with no refetch. It is scoped to one user: a different user id resets it.
 // A change to the user's country or services (the settings key) refreshes the
@@ -21,7 +24,8 @@
 // actions and holds what the screen shows.
 
 import { useSyncExternalStore } from "react";
-import { noteTitleChange } from "../library-changes";
+import { undoAfterFailedUndo } from "../title/[mediaType]/[tmdbId]/kept-undo";
+import { startTitleChange } from "../library-changes";
 import {
   addPage,
   afterRefusal,
@@ -116,6 +120,11 @@ interface LastSort {
    * save fails. Read only when this sort's save fails.
    */
   displaced: LastSort | null;
+  /**
+   * On an Undo offered again after its first try got no answer (issue 176): the id of that try's error notice, taken
+   * down once a retry lands.
+   */
+  failedUndoNotice?: number;
 }
 
 export type DeckView =
@@ -179,6 +188,8 @@ let reloadHeld = false;
 /** A signed-out answer came while the reload was held. The reload runs when the hold ends. */
 let reloadPending = false;
 let lastSort: LastSort | null = null;
+/** Bumped when the Undo window ends (dropUndo), so an Undo that fails after that is not offered again. */
+let undoWindow = 0;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let nextId = 0;
 /** Titles whose sort is still saving, by key. Check again keeps them out of the new deck. */
@@ -635,9 +646,8 @@ function preload() {
   }
 }
 
-function showToast(message: string): number {
+function showToast(message: string, id = ++nextId): number {
   clearTimeout(toastTimer);
-  const id = ++nextId;
   set({ toast: { id, message } });
   toastTimer = setTimeout(() => dismissToast(id), TOAST_MS);
   return id;
@@ -649,8 +659,12 @@ export function dismissToast(id: number) {
   set({ toast: null });
 }
 
-/** Ends the Undo window: the Undo on offer goes, and with it the one a failed save could have brought back. */
+/**
+ * Ends the Undo window: the Undo on offer goes, and with it the one a failed save could have brought back, or a
+ * failed Undo still on its way (undoWindow).
+ */
 function dropUndo() {
+  undoWindow++;
   lastSort = null;
   clearTimeout(toastTimer);
   if (state.toast) set({ toast: null });
@@ -676,8 +690,10 @@ function undoFailedLastSort() {
 }
 
 /** An error stays up until dismissed or the next sort, so a sheet on top can't hide it until it expires. */
-function showNotice(message: string) {
-  set({ notice: { id: ++nextId, message } });
+function showNotice(message: string): number {
+  const id = ++nextId;
+  set({ notice: { id, message } });
+  return id;
 }
 
 export function dismissNotice(id: number) {
@@ -719,12 +735,14 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
   set({ queue: removeCard(state.queue, card) });
   preload();
 
+  // Search shows no status for the title until the save settles (library-changes, issue 191).
+  const finishChange = startTitleChange(toTitleId(card));
   // Sent now, never queued, so a reload or a closed app right after the tap can't drop it (issue 106).
   const pending = postSave<SortResult>("/api/deck/sort", { kind, title: toTitleId(card) })
     .catch((): SortResult => ({ ok: false, error: "Couldn't save. Check your connection." }))
     .then((result) => {
-      // A "You might also like" row kept for Back reads again, so it leaves this title out (library-changes).
-      noteTitleChange(toTitleId(card));
+      // Search, and a "You might also like" row kept for Back, read the title again (library-changes).
+      finishChange();
       if (gen !== generation) return result;
       saving.delete(key);
       touch(key);
@@ -770,6 +788,7 @@ export async function markCardSeen(card: DeckPageCard, rating: number, review: s
   const gen = generation;
   const key = titleKey(card);
   touch(key);
+  const finishChange = startTitleChange(toTitleId(card));
   let result: DeckActionResult;
   try {
     result = await markSeenAction(toTitleId(card), rating, review);
@@ -777,7 +796,7 @@ export async function markCardSeen(card: DeckPageCard, rating: number, review: s
     result = { ok: false, error: "Couldn't save. Check your connection." };
   }
   touch(key);
-  noteTitleChange(toTitleId(card));
+  finishChange();
   if (!result.ok && !result.stale) return result.error;
   if (gen !== generation) return result.ok ? null : result.error;
   set({ queue: removeCard(state.queue, card) });
@@ -801,11 +820,19 @@ export async function markCardSeen(card: DeckPageCard, rating: number, review: s
  * out of the deck (core's afterUndo, VISION invariant 3). If the sort's save
  * hasn't settled yet, the card comes back on top and leaves again once it
  * settles, if it must (core's keepOutAfterUndo, which never puts it back).
+ *
+ * If the Undo fails, the sort stands: the card leaves again and the error
+ * shows. When its request got no answer at all (a dropped connection), the
+ * same Undo is offered again with a full toast window, sending the same
+ * outcome (issue 176). An answer that refused it brings nothing back. A retry
+ * after a first try that did reach the server is refused by core's
+ * compare-and-set, so nothing is undone twice.
  */
 export async function undoLastSort() {
   const sort = lastSort;
   if (!sort) return;
   const gen = generation;
+  const windowAtTap = undoWindow;
   lastSort = null;
   clearTimeout(toastTimer);
   const key = titleKey(sort.card);
@@ -815,7 +842,12 @@ export async function undoLastSort() {
   const queue = known ? afterUndo(state.queue, sort.card, known.previous, new Date()) : returnToFront(state.queue, sort.card);
   set({ toast: null, undoing: true, queue });
 
+  // Search shows no status for the title until the Undo settles (library-changes, issue 191).
+  const finishChange = startTitleChange(toTitleId(sort.card));
+
   let undone: DeckActionResult;
+  // No answer came back (a dropped connection), as against an answer that refused the Undo (issue 176).
+  let unanswered = false;
   try {
     const done = await sort.pending;
     // A failed sort already put the card back and said so.
@@ -831,20 +863,36 @@ export async function undoLastSort() {
     }
     undone = await undoSortAction(toTitleId(sort.card), done.outcome);
   } catch {
+    unanswered = true;
     undone = { ok: false, error: "Couldn't undo. Check your connection." };
   } finally {
     // Settled: a check sent while the Undo was on its way may have read the
     // old row, so it must still leave the title alone (touch) once
     // undoingKey no longer covers it.
     touch(key);
-    noteTitleChange(toTitleId(sort.card));
+    finishChange();
     if (undoingKey === key) undoingKey = null;
     if (gen === generation) set({ undoing: false });
   }
-  if (gen !== generation || undone.ok) return;
+  if (gen !== generation) return;
+  if (undone.ok) {
+    // A retry landed: the notice its first try put up is no longer true.
+    if (sort.failedUndoNotice !== undefined) dismissNotice(sort.failedUndoNotice);
+    return;
+  }
   // The sort stands, so the card leaves the deck again.
   set({ queue: removeCard(state.queue, sort.card) });
-  showNotice(undone.error);
+  const notice = showNotice(undone.error);
+  // An Undo that got no answer is offered again, the same sort with the same outcome, so it can be tried once the
+  // connection is back (issue 176, the title card's rule: kept-undo.ts). Not when the Undo window ended meanwhile
+  // (new settings, dropUndo), or another Undo is on offer. A new user never gets here: reset() moves the generation,
+  // checked above.
+  if (undoWindow !== windowAtTap || lastSort !== null) return;
+  const again = undoAfterFailedUndo<LastSort>({ ...sort, displaced: null, failedUndoNotice: notice }, unanswered, () => ++nextId);
+  if (!again) return;
+  lastSort = again;
+  // The toast's id is the sort's, so the toast running out ends this Undo too (dismissToast).
+  showToast(again.message, again.id);
 }
 
 /** For keys and comparisons in components. */
