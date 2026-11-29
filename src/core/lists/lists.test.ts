@@ -60,6 +60,13 @@ describe("toListRow", () => {
   test("a title with no poster gets a null poster URL", () => {
     expect(toListRow(record, { ...info, posterPath: null }).posterUrl).toBeNull();
   });
+
+  test("a row read with IMDb ratings carries the rating, or null for none; one read without carries no field", () => {
+    expect(toListRow(record, { ...info, imdb: { rating: 8.7, votes: 2000000 } }, true).imdbRating).toBe(8.7);
+    expect(toListRow(record, info, true).imdbRating).toBeNull();
+    expect(toListRow(record, undefined, true).imdbRating).toBeNull();
+    expect("imdbRating" in toListRow(record, { ...info, imdb: { rating: 8.7, votes: 2000000 } })).toBe(false);
+  });
 });
 
 describe("createTitleInfoLookup", () => {
