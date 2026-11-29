@@ -77,8 +77,8 @@ export interface InstallFacts {
 
 /**
  * The hint to show now. The home-screen instructions come first: no hint shows until the prompt has had its chance
- * to open, and none while it is up. When the prompt has nothing to show (already running from the home screen, a
- * browser it has no steps for, or already seen on this device), it never opens and the hints start at once.
+ * to open, and none while it is up. The prompt skips opening by itself only when the app is already running from the
+ * home screen or the prompt was already seen on this device. Then it never opens and the hints start at once.
  */
 export function hintToShow(progress: Progress | null, install: InstallFacts): Hint | null {
   if (!progress || !install.checked || install.open) return null;
@@ -115,12 +115,13 @@ export function advance(progress: Progress, event: OnboardingEvent): Progress {
 }
 
 /**
- * Whether the deck's Undo toast changing from `last` to `now` means a new sort. The deck shows a new toast, with a
- * new id, for every sort and only for sorts (Seen it once its rating is saved). Ids are the deck's own, null when no
- * toast shows. A toast already up when onboarding mounts is an older sort's, so the caller starts from it.
+ * Whether the deck's sort count changing from `last` to `now` means a new sort. The deck counts each sort as it is
+ * made (Seen it once its rating is saved), and nothing else. Toast ids are not used: a toast put back after a failed
+ * save, or an Undo offered again after it got no answer, gets a new id but is not a sort. The count starts at 0 when
+ * the deck starts for a user, so a drop is a restart, not a sort. The caller starts from the count it first sees.
  */
-export function isNewSort(last: number | null, now: number | null): boolean {
-  return now !== null && now !== last;
+export function isNewSort(last: number, now: number): boolean {
+  return now > last;
 }
 
 /** What the device holds for this user. `done` is null when storage can't be read, or won't keep a write. */

@@ -36,16 +36,17 @@ export function Onboarding({ userId, isNew }: { userId: string; isNew: boolean }
     return stopOnboarding;
   }, [userId, isNew]);
 
-  // Every sort on the deck shows a new Undo toast (Seen it, once its rating is saved), so a new toast id is a sort
-  // (core's isNewSort). A toast already up when this mounts is an older sort's.
+  // The deck counts its sorts (Seen it once its rating is saved), so a higher count is a sort (core's isNewSort). Toast
+  // ids are not used: a toast put back after a failed save, or an Undo offered again, is not a sort. The count this
+  // mounts with is older sorts'.
   const mine = deck.userId === userId;
-  const toastId = mine ? (deck.toast?.id ?? null) : null;
-  const lastToast = useRef<{ id: number | null } | null>(null);
+  const sorts = mine ? deck.sorts : 0;
+  const lastSorts = useRef<number | null>(null);
   useEffect(() => {
-    const was = lastToast.current;
-    lastToast.current = { id: toastId };
-    if (was && isNewSort(was.id, toastId)) noteSort();
-  }, [toastId]);
+    const was = lastSorts.current;
+    lastSorts.current = sorts;
+    if (was !== null && isNewSort(was, sorts)) noteSort();
+  }, [sorts]);
 
   const hint = hintToShow(state.progress, install);
   const view = viewOf(deck);

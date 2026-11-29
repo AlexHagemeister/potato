@@ -1130,3 +1130,43 @@ describe("each deck write marks its title as on its way until it settles (issue 
     expect(pendingNow()).toBe(false);
   });
 });
+
+describe("the sort count onboarding reads counts sorts only, not new toasts", () => {
+  test("a failed save that puts the earlier Undo back adds no sort", async () => {
+    expect(snapshot().sorts).toBe(0);
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, { status: "passed" }) } as never });
+    await settle();
+    expect(snapshot().sorts).toBe(1);
+    const passToast = snapshot().toast!;
+    store.sortCard("skip", CARDS[1]);
+    expect(snapshot().sorts).toBe(2);
+    answerSort(1, { ok: false, error: "Couldn't save. Try again." });
+    await settle();
+    // The Pass's Undo is back as a new toast, but no new sort was made.
+    expect(snapshot().toast?.message).toBe("Passed");
+    expect(snapshot().toast?.id).not.toBe(passToast.id);
+    expect(snapshot().sorts).toBe(2);
+  });
+
+  test("an Undo with no answer, offered again, adds no sort", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } as never });
+    await settle();
+    const first = snapshot().toast!;
+    undoAnswer = async () => {
+      throw new Error("network down");
+    };
+    await store.undoLastSort();
+    expect(snapshot().toast?.id).not.toBe(first.id);
+    expect(snapshot().sorts).toBe(1);
+  });
+
+  test("a new user's deck starts the count again", async () => {
+    store.sortCard("pass", CARDS[0]);
+    expect(snapshot().sorts).toBe(1);
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    await settle();
+    expect(snapshot().sorts).toBe(0);
+  });
+});

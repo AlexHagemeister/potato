@@ -146,14 +146,19 @@ describe("advance", () => {
 });
 
 describe("isNewSort", () => {
-  test("a new toast id is a sort", () => {
-    expect(isNewSort(null, 1)).toBe(true);
-    expect(isNewSort(1, 2)).toBe(true);
+  test("the sort count going up is a sort", () => {
+    expect(isNewSort(0, 1)).toBe(true);
+    expect(isNewSort(3, 4)).toBe(true);
   });
-  test("the same toast, or the toast going away (timer, Undo, failed save), is not", () => {
+  test("a toast put back after a failed save is not a sort: the count stays put", () => {
+    // A Pass (count 1), then a Skip whose save fails (count 2): the Pass's Undo comes back with a new toast id.
+    expect(isNewSort(2, 2)).toBe(false);
+  });
+  test("an Undo offered again after it got no answer is not a sort: the count stays put", () => {
     expect(isNewSort(1, 1)).toBe(false);
-    expect(isNewSort(1, null)).toBe(false);
-    expect(isNewSort(null, null)).toBe(false);
+  });
+  test("the deck starting over for the user (count back to 0) is not a sort", () => {
+    expect(isNewSort(5, 0)).toBe(false);
   });
 });
 
