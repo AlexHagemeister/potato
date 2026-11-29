@@ -80,10 +80,11 @@ export type TitleInfoLookup = (
  * The lists' lookup over a TMDB client and the IMDb ratings store. Display
  * metadata comes from the cached details, with no streaming refresh. Only when
  * a filter asks for a country (the "on my services" filter) does it add where
- * each title streams there. Only when a filter asks for IMDb ratings (a
- * minimum IMDb rating) does it read them, through the IMDb module (CLAUDE.md
- * rule 4). It throws when the ratings can't be read, so the list shows a
- * failure instead of emptying under the filter.
+ * each title streams there. Only when a filter or a sort asks for IMDb ratings
+ * (a minimum IMDb rating, or the IMDb sort) does it read them, through the IMDb
+ * module (CLAUDE.md rule 4). It throws when the ratings can't be read, so the
+ * list shows a failure instead of emptying under the filter or showing a wrong
+ * order under the sort.
  */
 export function createTitleInfoLookup(
   tmdb: Pick<TmdbClient, "lookupTitles" | "attachProviderIds">,

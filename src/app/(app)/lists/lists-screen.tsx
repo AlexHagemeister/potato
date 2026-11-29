@@ -710,7 +710,7 @@ export function ListsScreen({
     const status = active;
     const cursor = lists[status].nextCursor;
     if (!cursor || loadingMore || filtering) return;
-    // A cursor belongs to the filters that made it. If the lists reload meanwhile, this page is dropped.
+    // A cursor belongs to the filters and the sort that made it. If the lists reload meanwhile, this page is dropped.
     const seq = loadSeq.current;
     setLoadingMore(true);
     const result = await call(() => loadMoreAction(status, cursor, filters, lists[status].sort), LOAD_FAILED);
