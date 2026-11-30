@@ -2,7 +2,8 @@ name: claude
 
 # Runs Claude Code on GitHub when Alex mentions @claude in an issue or PR
 # (a comment, a review, or a new issue's title or body). It can reply and push
-# a branch, then opens the PR itself (as the Claude app, not Alex). It never merges:
+# a branch, then opens the PR itself, all as the Claude app (not Alex, and not
+# the workflow token, so the PR's ci check runs without approval). It never merges:
 # every PR it starts still goes through the CLAUDE.md review loop and in-app
 # walk from a local session.
 #
@@ -60,6 +61,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          # Don't leave the workflow token in git config. checkout@v7 keeps it
+          # in a file pulled in by includeIf, which the action's cleanup misses,
+          # and git sends that header ahead of the app token in the origin URL.
+          # Claude's pushes then count as github-actions[bot], and GitHub holds
+          # the PR's ci run for approval (#218). Without it, pushes use the
+          # Claude app's token and ci runs by itself. The action's early fetch
+          # of the PR branch goes unauthenticated, which works only because
+          # this repo is public.
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
