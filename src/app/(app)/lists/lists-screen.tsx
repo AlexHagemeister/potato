@@ -513,23 +513,17 @@ export function ListsScreen({
   });
   useEffect(() => setLiveReload(() => void reloadRef.current()), []);
 
-  // The rows are read again when they may be behind the server without this screen knowing: shown again after being
-  // hidden (a save sent as the page was hidden has no order with the ones before it, title-saves' hookPageExit, and a
-  // title may have changed on another device), and shortly after the screen came up with the page, since a save the
-  // last page sent as it went away can land after this page's own read. One read each, not a watch. A reload waits
-  // for this screen's saves and reads again if one was made meanwhile, so it never undoes a tap on screen.
+  // The rows are read once more shortly after the screen came up with the page (a reload, or the app starting
+  // here): a save the last page sent as it went away (title-saves' hookPageExit) can land after this page's own
+  // read. One read, not a watch. A reload waits for this screen's saves and reads again if one was made meanwhile,
+  // so it never undoes a tap on screen. Not when the page is shown again after being hidden, as the title card does:
+  // every Lists save names the row it changes, so core refuses one that arrives out of order, and this read would
+  // drop the Show more pages of a list someone has scrolled down.
   useEffect(() => {
-    const onShown = () => {
-      if (document.visibilityState === "visible") void reloadRef.current();
-    };
-    document.addEventListener("visibilitychange", onShown);
     const first = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-    const withPage = first !== undefined && first.name === window.location.href;
-    const timer = withPage ? setTimeout(() => void reloadRef.current(), READ_AFTER_LOAD_MS) : undefined;
-    return () => {
-      document.removeEventListener("visibilitychange", onShown);
-      clearTimeout(timer);
-    };
+    if (first === undefined || first.name !== window.location.href) return;
+    const timer = setTimeout(() => void reloadRef.current(), READ_AFTER_LOAD_MS);
+    return () => clearTimeout(timer);
   }, []);
 
   // A title card's change these rows couldn't take settled while another screen showed (shown.ts, markListsStale).
@@ -700,8 +694,9 @@ export function ListsScreen({
       async () => handle(await write(ref, save)),
       (late) => {
         if (late !== null) {
-          if (sheetRef.current === opened && opened !== null) setSheetLate({ sheet: opened, error: late });
-          else show(late);
+          // In the sheet it came from, unless that sheet is waiting on a newer Save, whose own answer it shows.
+          if (sheetRef.current !== opened || opened === null) show(late);
+          else if (sheetWaits.current === 0) setSheetLate({ sheet: opened, error: late });
         } else if (sheetWaits.current === 0 && sheetEdits.current === edits) setSheet((open) => (open === opened ? null : open));
       },
       save.key,

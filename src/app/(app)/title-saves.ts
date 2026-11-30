@@ -53,8 +53,8 @@ let exitHooked = false;
  *
  * A save that leaves this way on a reload is sent after the reload's own request, so the page that comes up can
  * have read the title before the save landed, and shows it as it was until it is read again: a title card and the
- * Lists tab read once more shortly after they come up with the page, and when the page is shown again. The save is
- * kept, which is the point. Leaving on `beforeunload` as well was tried and did not settle that race (issue 113).
+ * Lists tab read once more shortly after they come up with the page, and a title card also when the page is shown
+ * again. The save is kept, which is the point. Leaving on `beforeunload` as well was tried and did not settle that race (issue 113).
  */
 function hookPageExit() {
   if (exitHooked || typeof window === "undefined") return;

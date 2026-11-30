@@ -344,6 +344,8 @@ export function TitleScreen({ card }: { card: Card }) {
    * failed.
    */
   async function readAgain(offer: boolean, orElse?: () => void) {
+    // A save on its way says where the title is when it answers.
+    if (unanswered.current > 0) return;
     const at = writes.current;
     let read: Awaited<ReturnType<typeof readTitleRow>>;
     try {
@@ -421,9 +423,9 @@ export function TitleScreen({ card }: { card: Card }) {
           else if (landedOk(result)) unsure.current = false;
           const handled = handle(result, latest, wait.slow);
           // No answer at all, after the card said so: the save may have landed. Or this save failed after an older
-          // one's answer was passed over. Read the title again. If that read fails after no answer, reload the card
-          // once nothing on screen would be lost (showTrueState).
-          if (latest && unsure.current) void readAgain(true, lost ? () => showTrueState({}) : undefined);
+          // one's answer was passed over. Read the title again. If that read fails too, reload the card once
+          // nothing on screen would be lost (showTrueState).
+          if (latest && unsure.current) void readAgain(true, () => showTrueState({}));
           return handled;
         }),
       onLate,
