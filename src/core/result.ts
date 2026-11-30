@@ -69,7 +69,13 @@ export type CoreError =
   /** The country is well formed, but TMDB has no streaming data for it. */
   | { code: "unknown_country"; country: string }
   /** The change saves more streaming services than one user may keep. */
-  | { code: "too_many_services"; max: number };
+  | { code: "too_many_services"; max: number }
+  /**
+   * The action belongs to a feature whose flag is off for this account
+   * (core/flags, issue 230). Callers answer as if the feature did not exist:
+   * a page or route is not found, and no wording names the feature.
+   */
+  | { code: "feature_off" };
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: CoreError };
 
