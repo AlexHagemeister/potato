@@ -9,7 +9,9 @@ import { checkVersion, dismissRefresh, refreshNow, setRunningVersion, useRefresh
  * commit the server rendered this shell with (null on a local run, where nothing is ever offered).
  *
  * It asks the server for its version when the app comes back to the foreground, and every few minutes while it
- * stays in front. Not on load: the page just came from the server, and the deck's own requests go first.
+ * stays in front. Nothing asks on purpose at load, since the page just came from the server. But `pageshow` fires
+ * after every load, and `focus` when the window gets it, so when the shell has hydrated by then one check can go out
+ * beside the deck's first requests. It is one small request and it changes nothing when the versions match.
  *
  * Where it sits: a row of its own at the top of the shell, above the screen. It covers nothing: not the card, the
  * four buttons, the tab bar, or the deck's top row where Undo shows. While it is up the screen is one row (48 px)
@@ -28,7 +30,7 @@ export function RefreshPrompt({ version }: { version: string | null }) {
       if (document.visibilityState === "visible") void checkVersion();
     };
     document.addEventListener("visibilitychange", check);
-    // A page brought back from the browser's back-forward cache, and a window that regains focus.
+    // A page shown again (from the back-forward cache, and also after any load), and a window that gets focus.
     window.addEventListener("pageshow", check);
     window.addEventListener("focus", check);
     const timer = window.setInterval(check, VERSION_CHECK_INTERVAL_MS);

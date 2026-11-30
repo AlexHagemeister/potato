@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { deployedVersion, isCheckDue, VERSION_CHECK_MIN_GAP_MS, versionToOffer } from "./refresh";
+import { deployedVersion, dismissalKey, isCheckDue, VERSION_CHECK_MIN_GAP_MS, versionToOffer } from "./refresh";
 
 describe("the version a server runs", () => {
   test("the deployment's commit, or null when there is none or it is empty", () => {
@@ -20,8 +20,19 @@ describe("when to offer a refresh", () => {
   });
 
   test("dismissed for that version it stays away, and a later version is offered again", () => {
-    expect(versionToOffer({ running: "aaa", latest: "bbb", dismissed: "bbb" })).toBeNull();
-    expect(versionToOffer({ running: "aaa", latest: "ccc", dismissed: "bbb" })).toBe("ccc");
+    const dismissed = dismissalKey("aaa", "bbb");
+    expect(versionToOffer({ running: "aaa", latest: "bbb", dismissed })).toBeNull();
+    expect(versionToOffer({ running: "aaa", latest: "ccc", dismissed })).toBe("ccc");
+  });
+
+  test("a rollback to a version once dismissed is offered: the dismissal was for another running version", () => {
+    // Dismissed bbb while running aaa. Later the app loads ccc, and production rolls back to bbb.
+    const dismissed = dismissalKey("aaa", "bbb");
+    expect(versionToOffer({ running: "ccc", latest: "bbb", dismissed })).toBe("bbb");
+    // And dismissing that offer holds for it alone.
+    expect(versionToOffer({ running: "ccc", latest: "bbb", dismissed: dismissalKey("ccc", "bbb") })).toBeNull();
+    // A bare version dismisses nothing.
+    expect(versionToOffer({ running: "aaa", latest: "bbb", dismissed: "bbb" })).toBe("bbb");
   });
 
   test("an unknown version on either side never prompts: a local run, a failed check, an odd answer", () => {

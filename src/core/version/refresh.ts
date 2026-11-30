@@ -25,15 +25,28 @@ function known(version: unknown): version is string {
 /**
  * The version to offer a reload for, or null for no prompt. Offered when the
  * server's version is known and differs from the one this app is running (a
- * rollback counts: different, not newer), unless the person dismissed the
- * prompt for exactly that version. An unknown version on either side never
- * prompts, so a failed check or a local run shows nothing.
+ * rollback counts: different, not newer), unless the person dismissed
+ * exactly this offer: that version, while running this one (`dismissed` is
+ * a dismissalKey). An unknown version on either side never prompts, so a
+ * failed check or a local run shows nothing.
  */
 export function versionToOffer(input: { running: unknown; latest: unknown; dismissed: unknown }): string | null {
   const { running, latest, dismissed } = input;
   if (!known(running) || !known(latest)) return null;
-  if (latest === running || latest === dismissed) return null;
+  if (latest === running || dismissed === dismissalKey(running, latest)) return null;
   return latest;
+}
+
+/**
+ * What a dismissal records: the version that was offered and the version the
+ * app was running when it was. Both, because a dismissal is about one offer.
+ * Recording the offered version alone would also silence a later rollback to
+ * it: dismiss B while running A, load C some day, production rolls back to B,
+ * and the app running C must be offered B. A commit holds no space, so the
+ * pair can't be read two ways.
+ */
+export function dismissalKey(running: string, offered: string): string {
+  return `${running} ${offered}`;
 }
 
 /** How often an open, visible app asks for the latest version. */
@@ -42,10 +55,20 @@ export const VERSION_CHECK_INTERVAL_MS = 5 * 60 * 1000;
 /** The shortest time between two checks, so a burst of foreground events asks once. */
 export const VERSION_CHECK_MIN_GAP_MS = 30 * 1000;
 
-/** Whether enough time has passed since the last check to ask again. */
-export function isCheckDue(lastCheckedAt: number | null, now: number): boolean {
-  return lastCheckedAt === null || now - lastCheckedAt >= VERSION_CHECK_MIN_GAP_MS;
+/**
+ * How long one check may take. A request that has not answered by then is
+ * given up, so a check that never settles can't block every later one.
+ */
+export const VERSION_CHECK_TIMEOUT_MS = 10 * 1000;
+
+/**
+ * Whether enough time has passed since the last answered check to ask again.
+ * Only an answer counts: a check that failed (the network is often not up yet
+ * when a phone app returns to the foreground) leaves the next one due at once.
+ */
+export function isCheckDue(lastAnsweredAt: number | null, now: number): boolean {
+  return lastAnsweredAt === null || now - lastAnsweredAt >= VERSION_CHECK_MIN_GAP_MS;
 }
 
-/** The device's record of the version whose prompt was dismissed. */
+/** The device's record of the dismissed offer (a dismissalKey). */
 export const REFRESH_DISMISSED_KEY = "potato:refresh-dismissed";

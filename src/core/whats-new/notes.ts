@@ -64,9 +64,24 @@ const NOTE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:
 // backslash, a space, or a control character.
 const IN_APP_PATH_PATTERN = /^\/(?![/\\])[^\\\s\u0000-\u001f\u007f]*$/;
 
-/** Whether the path opens a place inside the app and can never leave it. */
+// A "." or ".." segment ("/./x", "/a/..", "/..?x"). A browser resolves these
+// away, so the path would open somewhere other than where it reads.
+const DOT_SEGMENT_PATTERN = /\/\.{1,2}(?:[/?#]|$)/;
+
+/**
+ * Whether the path opens a place inside the app and can never leave it. Also
+ * refused, though they stay in the app: a "//" anywhere and dot segments
+ * ("/.//example.com" resolves to "/example.com"), so a typo fails the test
+ * instead of landing on Not Found.
+ */
 export function isInAppPath(path: unknown): path is string {
-  return typeof path === "string" && path.length <= 200 && IN_APP_PATH_PATTERN.test(path);
+  return (
+    typeof path === "string" &&
+    path.length <= 200 &&
+    IN_APP_PATH_PATTERN.test(path) &&
+    !path.includes("//") &&
+    !DOT_SEGMENT_PATTERN.test(path)
+  );
 }
 
 /** The note's date as a time, or null when it is not a valid ISO time with an offset. */

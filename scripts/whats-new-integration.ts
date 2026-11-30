@@ -43,9 +43,19 @@ if (live !== REQUIRED_DATABASE) {
 }
 console.log(`Connected to ${live}.`);
 
+// Every time in this script comes from the database's clock, never this
+// machine's: grants and releases are stamped by the database's now(), and
+// the checks compare account creation times with them. A local clock that
+// runs a few seconds off would otherwise fail check 6.
+const dbNow = async () => {
+  const value = (await db.execute<{ now: Date | string }>(sql`select now() as now`)).rows[0]?.now;
+  if (value === undefined) throw new Error("the database did not answer select now()");
+  return new Date(value).getTime();
+};
+
 const runId = randomUUID().slice(0, 8);
 const DAY = 24 * 60 * 60 * 1000;
-const now = Date.now();
+const now = await dbNow();
 const daysAgo = (n: number) => new Date(now - n * DAY);
 const user = (key: string, createdAt: Date) => ({
   id: `itest-news-${key}-${runId}`,
@@ -138,7 +148,7 @@ try {
   // 5. Early access: the note shows once, and its time is the grant's.
   ok(await admin.grantFlag(NAMES, FLAG, EARLY.email));
   const grantedAt = await flagOnSince(EARLY.id, FLAG);
-  assert.ok(grantedAt instanceof Date && Math.abs(grantedAt.getTime() - Date.now()) < 5 * 60 * 1000);
+  assert.ok(grantedAt instanceof Date && grantedAt.getTime() >= now && grantedAt.getTime() <= (await dbNow()));
   assert.equal(await flags.isOn(EARLY.id, FLAG), true);
   assert.deepEqual(await shown(EARLY.id), [BUTTON.id, PLAIN.id, FLAGGED.id]);
   assert.deepEqual(await shown(OLD.id), [BUTTON.id]);
@@ -155,7 +165,7 @@ try {
   assert.deepEqual(await shown(OLD.id), [BUTTON.id, FLAGGED.id]);
   assert.deepEqual(await shown(MID.id), [FLAGGED.id]);
   assert.deepEqual(await shown(FRESH.id), [FLAGGED.id]);
-  const AFTER = user("after", new Date(Date.now() + 60 * 1000));
+  const AFTER = user("after", new Date((await dbNow()) + 60 * 1000));
   await db.insert(users).values(AFTER);
   try {
     assert.equal(await flags.isOn(AFTER.id, FLAG), true);

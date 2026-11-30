@@ -10,6 +10,27 @@ describe("the notes in code", () => {
   test("every note keeps the rules: a well-formed id used once, a real date, short text, an in-app button, a known flag", () => {
     expect(noteListProblems(RELEASE_NOTES, FEATURE_FLAGS)).toEqual([]);
   });
+
+  // A date only decides which accounts are too new for a note, so a note dated ahead (a planned time, a wrong
+  // offset) would greet every new signup until then. The rule is about this list alone: the development-only
+  // notes for a walk are dated ahead on purpose.
+  const datedAhead = (notes: readonly { id: string; date: string }[], now: Date) =>
+    notes.filter((note) => (noteDate(note.date)?.getTime() ?? Infinity) > now.getTime()).map((note) => note.id);
+
+  test("no note is dated in the future", () => {
+    expect(datedAhead(RELEASE_NOTES, new Date())).toEqual([]);
+  });
+
+  test("that check names a note dated ahead, and passes one dated now or before", () => {
+    const now = new Date("2026-12-02T18:00:00Z");
+    const notes = [
+      { id: "before", date: "2026-12-02T17:59:59Z" },
+      { id: "now", date: "2026-12-02T18:00:00Z" },
+      { id: "ahead", date: "2026-12-02T18:00:01Z" },
+      { id: "ahead-by-offset", date: "2026-12-02T18:00:00-08:00" },
+    ];
+    expect(datedAhead(notes, now)).toEqual(["ahead", "ahead-by-offset"]);
+  });
 });
 
 describe("the rules a note must keep", () => {
@@ -50,7 +71,7 @@ describe("the rules a note must keep", () => {
 
 describe("a button's path stays inside the app", () => {
   test("paths inside the app pass", () => {
-    for (const path of ["/", "/profile", "/lists?list=seen", "/title/movie/603", "/profile#username"]) {
+    for (const path of ["/", "/profile", "/lists?list=seen", "/title/movie/603", "/profile#username", "/a.b/c", "/.well-known/x", "/v1..2"]) {
       expect(isInAppPath(path)).toBe(true);
     }
   });
@@ -68,6 +89,16 @@ describe("a button's path stays inside the app", () => {
       "/pro file",
       "/profile\n",
       "/a\\b",
+      "/.//example.com",
+      "/profile//settings",
+      "/lists?next=//example.com",
+      "/./profile",
+      "/../profile",
+      "/lists/..",
+      "/lists/.",
+      "/lists/../profile",
+      "/..?x=1",
+      "/.#top",
       `/${"a".repeat(200)}`,
       7,
       null,

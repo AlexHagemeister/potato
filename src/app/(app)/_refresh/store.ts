@@ -10,7 +10,13 @@
 // version, but the code in this page is still the old one.
 
 import { useSyncExternalStore } from "react";
-import { isCheckDue, REFRESH_DISMISSED_KEY, versionToOffer } from "@/core/version/refresh";
+import {
+  dismissalKey,
+  isCheckDue,
+  REFRESH_DISMISSED_KEY,
+  VERSION_CHECK_TIMEOUT_MS,
+  versionToOffer,
+} from "@/core/version/refresh";
 
 interface RefreshState {
   /** The version to offer a reload for, or null for no prompt. */
@@ -22,7 +28,7 @@ const NO_OFFER: RefreshState = { offer: null };
 let state: RefreshState = NO_OFFER;
 let running: string | null = null;
 let latest: string | null = null;
-let lastCheckedAt: number | null = null;
+let lastAnsweredAt: number | null = null;
 let checking = false;
 const listeners = new Set<() => void>();
 
@@ -61,23 +67,29 @@ export function setRunningVersion(version: string | null) {
  * Asks the server which version it runs now. Never cached (the route says
  * no-store, and so does this request). A failed or odd answer changes
  * nothing. Skipped when there is nothing to compare with, when a check is
- * already out, or when the last one was moments ago.
+ * already out, or when the last answer came moments ago. Only an answer
+ * starts that wait: after a failed check the next one goes out at once, so
+ * an app that returns to the foreground before its network does is not kept
+ * waiting. A request that has not answered within the timeout is given up.
  */
 export async function checkVersion(now: number = Date.now()) {
-  if (running === null || checking || !isCheckDue(lastCheckedAt, now)) return;
+  if (running === null || checking || !isCheckDue(lastAnsweredAt, now)) return;
   checking = true;
-  lastCheckedAt = now;
   try {
-    const response = await fetch("/api/version", { cache: "no-store" });
+    const response = await fetch("/api/version", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(VERSION_CHECK_TIMEOUT_MS),
+    });
     if (!response.ok) return;
     const body: unknown = await response.json();
+    lastAnsweredAt = now;
     const sha = typeof body === "object" && body !== null ? (body as { sha?: unknown }).sha : null;
     if (typeof sha === "string" && sha.length > 0) {
       latest = sha;
       update();
     }
   } catch {
-    // Offline, or the server is mid-deploy. The next check asks again.
+    // Offline, timed out, or the server is mid-deploy. The next check asks again.
   } finally {
     checking = false;
   }
@@ -85,10 +97,10 @@ export async function checkVersion(now: number = Date.now()) {
 
 /** Hides the prompt for the version on offer, on this device, until a different version goes out. */
 export function dismissRefresh() {
-  if (!state.offer) return;
-  dismissed = state.offer;
+  if (!state.offer || running === null) return;
+  dismissed = dismissalKey(running, state.offer);
   try {
-    window.localStorage.setItem(REFRESH_DISMISSED_KEY, state.offer);
+    window.localStorage.setItem(REFRESH_DISMISSED_KEY, dismissed);
   } catch {
     // Kept for this page in `dismissed` above.
   }
@@ -100,10 +112,11 @@ export function refreshNow() {
   window.location.reload();
 }
 
+/** The version on offer now, or null. */
+export function currentOffer(): string | null {
+  return state.offer;
+}
+
 export function useRefreshOffer(): string | null {
-  return useSyncExternalStore(
-    subscribe,
-    () => state.offer,
-    () => null,
-  );
+  return useSyncExternalStore(subscribe, currentOffer, () => null);
 }

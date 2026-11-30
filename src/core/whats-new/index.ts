@@ -13,7 +13,7 @@ import { createWhatsNew } from "./whats-new";
 export { createWhatsNew, MAX_NOTE_IDS, type ShownNote, type WhatsNew, type WhatsNewStore } from "./whats-new";
 export { type NoteButton, type ReleaseNote } from "./notes";
 
-// The development-only seam (dev-notes.ts): extra notes for a walk.
+// The development-only seam (dev-notes.ts): notes for a walk, in place of the real list.
 const dev = devWhatsNewNotes(
   {
     // Literal member access on purpose: Next.js replaces process.env.NODE_ENV
@@ -30,7 +30,7 @@ if (dev.problems.length > 0) {
 }
 
 const whatsNew = createWhatsNew({
-  notes: dev.notes ? [...RELEASE_NOTES, ...dev.notes] : RELEASE_NOTES,
+  notes: dev.notes ?? RELEASE_NOTES,
   flagOnSince,
   store: postgresWhatsNewStore,
 });
