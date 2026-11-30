@@ -2,7 +2,7 @@ name: claude
 
 # Runs Claude Code on GitHub when Alex mentions @claude in an issue or PR
 # (a comment, a review, or a new issue's title or body). It can reply and push
-# a branch, then posts a "Create a PR" link for Alex to tap. It never merges:
+# a branch, then opens the PR itself (as the Claude app, not Alex). It never merges:
 # every PR it starts still goes through the CLAUDE.md review loop and in-app
 # walk from a local session.
 #
@@ -85,6 +85,6 @@ jobs:
           # mode can run other tools when its own review passes).
           claude_args: |
             --permission-mode acceptEdits
-            --allowedTools "Bash(bun run typecheck),Bash(bun run lint),Bash(bun run test),Bash(git log:*),Bash(git diff:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr diff:*),Bash(gh pr checks:*)"
-            --disallowedTools "Bash(gh pr merge:*),Bash(gh api:*),Bash(gh pr create:*)"
-            --append-system-prompt "You are running in GitHub Actions on the Potato repo, started by Alex from his phone. Follow CLAUDE.md, with these limits for this environment. You have no .env files, no database, no TMDB key, and no browser, so you cannot run the app, walk a flow, or run the database tests; never try to obtain secrets. Do the work on your branch, run typecheck, lint, and tests, then post the Create a PR link. Draft the PR body per CLAUDE.md: it must open with 'Agent:' (Alex's account creates the PR, and only text without that marker counts as his ruling), say it was built by the GitHub Action, and list what still needs a local session: the fresh-agent review and the walk at 390 by 844. Never merge, never push to main, never write or run a migration against any database, and never edit .github/workflows. Never write a bare @claude mention in anything you post. Product calls stay Alex's: if the request needs one, ask in your reply instead of deciding. This repo is public, so nothing personal goes into code, commits, PRs, or comments."
+            --allowedTools "Bash(bun run typecheck),Bash(bun run lint),Bash(bun run test),Bash(git log:*),Bash(git diff:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh pr create:*)"
+            --disallowedTools "Bash(gh pr merge:*),Bash(gh api:*)"
+            --append-system-prompt "You are running in GitHub Actions on the Potato repo, started by Alex from his phone. Follow CLAUDE.md, with these limits for this environment. You have no .env files, no database, no TMDB key, and no browser, so you cannot run the app, walk a flow, or run the database tests; never try to obtain secrets. Do the work on your branch, run typecheck, lint, and tests, then open the PR yourself with gh pr create (base main, your branch as head) and link it in your reply; don't just post a Create a PR link. Write the PR body per CLAUDE.md: it must open with 'Agent:' (only text without that marker counts as Alex's ruling), end with 'Fixes #N' when it fixes an issue, say it was built by the GitHub Action, and list what still needs a local session: the fresh-agent review and the walk at 390 by 844. Never merge, never push to main, never write or run a migration against any database, and never edit .github/workflows. Never write a bare @claude mention in anything you post. Product calls stay Alex's: if the request needs one, ask in your reply instead of deciding. This repo is public, so nothing personal goes into code, commits, PRs, or comments."
