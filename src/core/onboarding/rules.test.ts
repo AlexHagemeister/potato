@@ -84,20 +84,28 @@ describe("the hints", () => {
   });
 });
 
-describe("the home-screen steps come first", () => {
+describe("the home-screen steps come first, then What's new", () => {
   const closed = { checked: true, open: false };
+  const none = { pending: false };
   test("no hint before the install prompt has had its chance to open", () => {
-    expect(hintToShow(FIRST_PROGRESS, { checked: false, open: false })).toBeNull();
+    expect(hintToShow(FIRST_PROGRESS, { checked: false, open: false }, none)).toBeNull();
   });
   test("no hint while the install prompt is up", () => {
-    expect(hintToShow(FIRST_PROGRESS, { checked: true, open: true })).toBeNull();
-    expect(hintToShow({ hint: 4 }, { checked: true, open: true })).toBeNull();
+    expect(hintToShow(FIRST_PROGRESS, { checked: true, open: true }, none)).toBeNull();
+    expect(hintToShow({ hint: 4 }, { checked: true, open: true }, none)).toBeNull();
   });
   test("once it is closed (or never opened: nothing to show), the hints start", () => {
-    expect(hintToShow(FIRST_PROGRESS, closed)?.target).toBe("pass");
+    expect(hintToShow(FIRST_PROGRESS, closed, none)?.target).toBe("pass");
+  });
+  test("no hint while What's new is waiting or up, at any step, and the hints start once it is closed", () => {
+    expect(hintToShow(FIRST_PROGRESS, closed, { pending: true })).toBeNull();
+    expect(hintToShow({ hint: 4 }, closed, { pending: true })).toBeNull();
+    // Waiting behind the install prompt: still no hint.
+    expect(hintToShow(FIRST_PROGRESS, { checked: true, open: true }, { pending: true })).toBeNull();
+    expect(hintToShow(FIRST_PROGRESS, closed, none)?.target).toBe("pass");
   });
   test("nothing when onboarding isn't running", () => {
-    expect(hintToShow(null, closed)).toBeNull();
+    expect(hintToShow(null, closed, none)).toBeNull();
   });
 });
 

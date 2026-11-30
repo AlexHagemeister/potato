@@ -15,18 +15,21 @@ import {
 import { HINTS, hintToShow, isNewSort, type Hint } from "@/core/onboarding/rules";
 import { titleKey, useDeck, viewOf } from "../_deck/store";
 import { useInstallState } from "../_install/store";
+import { useWhatsNew } from "../_whats-new/store";
 import { hideHints, nextHint, noteSort, startOnboarding, stopOnboarding, useOnboarding } from "./store";
 
 /**
  * First-run onboarding (issue 139), a layer in the app shell, in Alex's order: the home-screen steps first (the
  * install prompt, which opens by itself over the deck as it always has), then a hint on each of the four card
- * buttons, then one on the Profile tab. The hints wait until the install prompt has had its chance and is closed.
+ * buttons, then one on the Profile tab. The hints wait until the install prompt has had its chance and is closed,
+ * and until What's new (issue 231), which comes after the prompt, is closed too.
  * The deck is underneath throughout (VISION invariant 8), and nothing here is modal. Only a new account sees the
  * hints (core's rules), and only once per device.
  */
 export function Onboarding({ userId, isNew }: { userId: string; isNew: boolean }) {
   const state = useOnboarding();
   const install = useInstallState();
+  const whatsNew = useWhatsNew();
   const deck = useDeck();
   const pathname = usePathname();
   const onDeck = pathname === "/";
@@ -48,7 +51,7 @@ export function Onboarding({ userId, isNew }: { userId: string; isNew: boolean }
     if (was !== null && isNewSort(was, sorts)) noteSort();
   }, [sorts]);
 
-  const hint = hintToShow(state.progress, install);
+  const hint = hintToShow(state.progress, install, { pending: whatsNew.notes.length > 0 });
   const view = viewOf(deck);
   if (!hint || !state.progress || !onDeck || !mine || view.kind !== "card") return null;
   return <HintLayer hint={hint} index={state.progress.hint} measureKey={`${titleKey(view.card)}:${state.progress.hint}`} />;

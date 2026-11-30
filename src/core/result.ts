@@ -75,6 +75,8 @@ export type CoreError =
   | { code: "invalid_username"; reason: UsernameProblem }
   /** Another user holds this username. The user keeps the one they had, if any. */
   | { code: "username_taken" }
+  /** The What's-new notes to record as closed are not a list of strings, or the list is too long (whats-new). */
+  | { code: "invalid_note_ids" }
   /**
    * The action belongs to a feature whose flag is off for this account
    * (core/flags, issue 230). Callers answer as if the feature did not exist:

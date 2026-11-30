@@ -86,6 +86,8 @@ Grant only flags whose code is already on production. The tool refuses a name th
 3. Run `bun run flags:prod list` and check the flag shows as released.
 4. Tell Alex it is released. Agents can't sign in on production, so the last check is his: an account that had no grant now shows the feature.
 
+If a What's-new note in `src/core/whats-new/notes.ts` names the flag, the release is also what sends that note out: every account that existed before the release and had no grant sees it on its next app load, and accounts with a grant, who saw it then, do not see it again. So a feature's note (text approved by Alex, see CLAUDE.md "What's new and the refresh prompt") should be merged and deployed before the release.
+
 The release is live on every account's next request. If something is wrong, `bun run flags:prod unrelease <flag> --alex-approved` takes it back at once: the flag is again on only for the accounts with a grant. Taking a release back is also Alex's call, and the tool refuses it on production without the option. Type the name with care and read the answer: the tool refuses a name it does not know, and "No change" for a real flag means it was not released.
 
 ## Remove a flag once it's released
@@ -93,7 +95,7 @@ The release is live on every account's next request. If something is wrong, `bun
 A flag is scaffolding. Once Alex has released the feature and it has settled, remove the flag. This is a code change, and the order matters.
 
 1. Check `bun run flags:prod list` shows the flag as released. Never remove an unreleased flag's checks: that would show the feature to everyone, which is a release.
-2. In one PR: delete every check of the flag (`requireFlag`, `requestFlags.orNotFound`, `offResponse`, `isOn`, and any props that carried the answer), delete the tests of its off side, and delete its name from `FEATURE_FLAGS`. The typecheck then finds any check you missed, because the name is no longer valid.
+2. In one PR: delete every check of the flag (`requireFlag`, `requestFlags.orNotFound`, `offResponse`, `isOn`, and any props that carried the answer), delete the tests of its off side, and delete its name from `FEATURE_FLAGS`. The typecheck then finds any check you missed, because the name is no longer valid. In the same PR, for each What's-new note in `src/core/whats-new/notes.ts` that names the flag: delete its `flag` field, and set its `date` to the flag's release time, which `bun run flags:prod list` prints, when that is later than the date the note has. Keep the note's id. Why: once the flag's rows are gone the note's date alone decides who was too new to see it, and an unchanged earlier date would show the note to accounts created between that date and the release.
 3. Merge it and wait for the production deploy to finish.
 4. Only then delete the flag's rows: `bun run flags:prod forget <flag>`, from a checkout of up-to-date main. The tool refuses while the name is still in the code of the checkout it runs from. On production it first fetches origin/main and refuses unless the checkout's `src/core/flags/registry.ts` is the same file, because a branch or worktree cut before the flag was added lacks the name too, and from there `forget` would delete a live flag's grants and release.
 5. Run `bun run flags:prod list` and check the name is gone, with no leftover-rows warning. A skipped `forget` leaves rows that would switch on any later flag given the same name.
