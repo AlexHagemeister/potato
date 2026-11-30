@@ -15,8 +15,8 @@ import { USERNAME_RULE, usernameDraftProblem } from "./username-copy";
  * it is refused under the field at once. The server checks again and decides
  * whether the name is taken.
  */
-export default function UsernameRow({ initialUsername }: { initialUsername: string | null }) {
-  const [saved, setSaved] = useState(initialUsername);
+export default function UsernameRow({ initial }: { initial: string | null }) {
+  const [saved, setSaved] = useState(initial);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);

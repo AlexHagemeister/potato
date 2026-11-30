@@ -12,6 +12,7 @@ import dynamic from "next/dynamic";
 // would leave its name in this loader.
 const Row = dynamic(() => import("./username-row"));
 
-export function EarlyRow({ initialUsername }: { initialUsername: string | null }) {
-  return <Row initialUsername={initialUsername} />;
+// The prop is named `initial` for the same reason: prop names survive the build.
+export function EarlyRow({ initial }: { initial: string | null }) {
+  return <Row initial={initial} />;
 }

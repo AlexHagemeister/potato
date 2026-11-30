@@ -44,7 +44,7 @@ export default async function ProfilePage() {
         <SignOutButton />
       </section>
 
-      {username?.ok && <EarlyRow initialUsername={username.value} />}
+      {username?.ok && <EarlyRow initial={username.value} />}
 
       <SettingsForm
         initialCountry={profile.settings.country}
