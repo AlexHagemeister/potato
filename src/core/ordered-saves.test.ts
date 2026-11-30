@@ -139,3 +139,164 @@ describe("orderedSaves", () => {
     expect(h.names()).toEqual(["a"]);
   });
 });
+
+// A save that replaces whatever row is there (a title card's Pass, Skip, Watchlist) and left in a flush, ahead of an
+// older save still on its way: the older one may land last, so the newer one is sent once more after it.
+describe("orderedSaves: a save sent again after a flush put it ahead of an older one", () => {
+  /** As harness(), with saves that may be sent again. Each send of a save is named `name` then `name again`. */
+  function repeating() {
+    const lane = orderedSaves();
+    const sent: { name: string; answer: (value?: string) => Promise<void> }[] = [];
+    const results: string[] = [];
+    function save(key: string, name: string, repeat: boolean) {
+      let sends = 0;
+      const send = () =>
+        new Promise<string>((resolve) => {
+          const mine = sends++ === 0 ? name : `${name} again`;
+          sent.push({
+            name: mine,
+            answer: async (value = mine) => {
+              resolve(value);
+              await ticks();
+            },
+          });
+        });
+      const again = repeat
+        ? { landed: (first: string) => !first.startsWith("refused"), answer: (first: string, second: string) => `${first} + ${second}` }
+        : undefined;
+      return lane.send(key, send, again).then((value) => results.push(value));
+    }
+    return { lane, save, sent, results, names: () => sent.map((s) => s.name) };
+  }
+
+  test("the older save answers last: the newer one is sent again after it, and answers with both", async () => {
+    const h = repeating();
+    void h.save("movie:1", "watchlist", true);
+    void h.save("movie:1", "pass", true);
+    h.lane.flush();
+    expect(h.names()).toEqual(["watchlist", "pass"]);
+    await h.sent[1].answer();
+    // Its answer waits: the older save may still land on top of it.
+    expect(h.results).toEqual([]);
+    await h.sent[0].answer();
+    expect(h.names()).toEqual(["watchlist", "pass", "pass again"]);
+    expect(h.results).toEqual(["watchlist"]);
+    await h.sent[2].answer();
+    expect(h.results).toEqual(["watchlist", "pass + pass again"]);
+  });
+
+  test("the older save answers first: the newer one is still sent again, since answers do not show which landed last", async () => {
+    const h = repeating();
+    void h.save("movie:1", "watchlist", true);
+    void h.save("movie:1", "pass", true);
+    h.lane.flush();
+    await h.sent[0].answer();
+    expect(h.names()).toEqual(["watchlist", "pass"]);
+    await h.sent[1].answer();
+    expect(h.names()).toEqual(["watchlist", "pass", "pass again"]);
+    await h.sent[2].answer();
+    expect(h.results).toEqual(["watchlist", "pass + pass again"]);
+  });
+
+  test("with no flush nothing is sent again", async () => {
+    const h = repeating();
+    void h.save("movie:1", "watchlist", true);
+    void h.save("movie:1", "pass", true);
+    await h.sent[0].answer();
+    await h.sent[1].answer();
+    await ticks();
+    expect(h.names()).toEqual(["watchlist", "pass"]);
+    expect(h.results).toEqual(["watchlist", "pass"]);
+  });
+
+  test("a newer save made meanwhile is the last word: the flushed one is not sent again, and the newer one waits its turn", async () => {
+    const h = repeating();
+    void h.save("movie:1", "watchlist", true);
+    void h.save("movie:1", "pass", true);
+    h.lane.flush();
+    await h.sent[1].answer();
+    void h.save("movie:1", "skip", true);
+    expect(h.names()).toEqual(["watchlist", "pass"]);
+    await h.sent[0].answer();
+    expect(h.names()).toEqual(["watchlist", "pass", "skip"]);
+    await h.sent[2].answer();
+    expect(h.results).toEqual(["watchlist", "pass", "skip"]);
+  });
+
+  test("a save made while the flushed one is being sent again waits behind it", async () => {
+    const h = repeating();
+    void h.save("movie:1", "watchlist", true);
+    void h.save("movie:1", "pass", true);
+    h.lane.flush();
+    await h.sent[1].answer();
+    await h.sent[0].answer();
+    void h.save("movie:1", "skip", true);
+    expect(h.names()).toEqual(["watchlist", "pass", "pass again"]);
+    await h.sent[2].answer();
+    expect(h.names()).toEqual(["watchlist", "pass", "pass again", "skip"]);
+    await h.sent[3].answer();
+    expect(h.results).toEqual(["watchlist", "pass + pass again", "skip"]);
+  });
+
+  test("a save is sent again once at most", async () => {
+    const h = repeating();
+    void h.save("movie:1", "watchlist", true);
+    void h.save("movie:1", "pass", true);
+    h.lane.flush();
+    await h.sent[1].answer();
+    await h.sent[0].answer();
+    h.lane.flush();
+    await h.sent[2].answer();
+    await ticks();
+    expect(h.names()).toEqual(["watchlist", "pass", "pass again"]);
+  });
+
+  test("a save the server refused is not sent again, and answers at once", async () => {
+    const h = repeating();
+    void h.save("movie:1", "watchlist", true);
+    void h.save("movie:1", "pass", true);
+    h.lane.flush();
+    await h.sent[1].answer("refused pass");
+    expect(h.results).toEqual(["refused pass"]);
+    await h.sent[0].answer();
+    expect(h.names()).toEqual(["watchlist", "pass"]);
+  });
+
+  test("a save that may not be sent again answers at once and is left alone", async () => {
+    const h = repeating();
+    void h.save("movie:1", "watchlist", true);
+    void h.save("movie:1", "seen", false);
+    h.lane.flush();
+    await h.sent[1].answer();
+    expect(h.results).toEqual(["seen"]);
+    await h.sent[0].answer();
+    expect(h.names()).toEqual(["watchlist", "seen"]);
+  });
+
+  test("of three flushed together, only the newest is sent again, after both older ones", async () => {
+    const h = repeating();
+    void h.save("movie:1", "watchlist", true);
+    void h.save("movie:1", "pass", true);
+    void h.save("movie:1", "skip", true);
+    h.lane.flush();
+    await h.sent[2].answer();
+    await h.sent[0].answer();
+    expect(h.names()).toEqual(["watchlist", "pass", "skip"]);
+    await h.sent[1].answer();
+    expect(h.names()).toEqual(["watchlist", "pass", "skip", "skip again"]);
+    await h.sent[3].answer();
+    expect(h.results).toEqual(["watchlist", "pass", "skip + skip again"]);
+  });
+
+  test("a save made after the lane emptied while one waits to be sent again still stops it", async () => {
+    const h = repeating();
+    void h.save("movie:1", "watchlist", false);
+    void h.save("movie:1", "pass", true);
+    h.lane.flush();
+    await h.sent[1].answer();
+    // Every request for the title has ended but the older one. A new save still counts as newer than "pass".
+    void h.save("movie:1", "skip", true);
+    await h.sent[0].answer();
+    expect(h.names()).toEqual(["watchlist", "pass", "skip"]);
+  });
+});

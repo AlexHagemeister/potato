@@ -139,6 +139,68 @@ describe("boundedSaves", () => {
     expect(await second).toEqual({ timedOut: false, result: "two" });
   });
 
+  test("the same save made again after a different one for its title starts a new save: it does not wait on the old one", async () => {
+    const t = fakeTimers();
+    const saves = boundedSaves(LIMIT, t.timers);
+    const watchlist = slowSave();
+    const pass = slowSave();
+    const again = slowSave();
+    const late: string[] = [];
+    // Watchlist, Pass, Watchlist again on one title, each tapped after the wait before it ran out.
+    void saves.run("watchlist", watchlist.start, (r) => late.push(`first ${r}`), "movie:1");
+    await t.runOut();
+    void saves.run("pass", pass.start, undefined, "movie:1");
+    await t.runOut();
+    const third = saves.run("watchlist", again.start, (r) => late.push(`third ${r}`), "movie:1");
+    expect([watchlist.starts(), pass.starts(), again.starts()]).toEqual([1, 1, 1]);
+    // Each save answers its own taps: the first has none waiting, the third has its tap.
+    await watchlist.answer("one");
+    expect(late).toEqual(["first one"]);
+    await again.answer("three");
+    expect(await third).toEqual({ timedOut: false, result: "three" });
+    expect(late).toEqual(["first one"]);
+  });
+
+  test("the same save made again while it is still the newest for its title waits on it", async () => {
+    const t = fakeTimers();
+    const saves = boundedSaves(LIMIT, t.timers);
+    const pass = slowSave();
+    const watchlist = slowSave();
+    void saves.run("pass", pass.start, undefined, "movie:1");
+    void saves.run("watchlist", watchlist.start, undefined, "movie:1");
+    await t.runOut();
+    const again = saves.run("watchlist", watchlist.start, undefined, "movie:1");
+    expect(watchlist.starts()).toBe(1);
+    await watchlist.answer("saved");
+    expect(await again).toEqual({ timedOut: false, result: "saved" });
+  });
+
+  test("a save for another title in between changes nothing", async () => {
+    const t = fakeTimers();
+    const saves = boundedSaves(LIMIT, t.timers);
+    const pass = slowSave();
+    const other = slowSave();
+    void saves.run("pass", pass.start, undefined, "movie:1");
+    void saves.run("other", other.start, undefined, "movie:2");
+    void saves.run("pass", pass.start, undefined, "movie:1");
+    expect(pass.starts()).toBe(1);
+  });
+
+  test("the older save ending does not free the signature the newer one holds", async () => {
+    const t = fakeTimers();
+    const saves = boundedSaves(LIMIT, t.timers);
+    const first = slowSave();
+    const pass = slowSave();
+    const second = slowSave();
+    void saves.run("watchlist", first.start, undefined, "movie:1");
+    void saves.run("pass", pass.start, undefined, "movie:1");
+    void saves.run("watchlist", second.start, undefined, "movie:1");
+    await first.answer("one");
+    // Tapped once more: it waits on the second Watchlist, still the newest, and starts nothing.
+    void saves.run("watchlist", second.start, undefined, "movie:1");
+    expect(second.starts()).toBe(1);
+  });
+
   test("a start that rejects leaves its tap to run out its limit, and frees the signature", async () => {
     const t = fakeTimers();
     const saves = boundedSaves(LIMIT, t.timers);

@@ -69,7 +69,7 @@ import type { ChoiceSaveResult } from "@/app/api/deck/choice/route";
 import type { HiddenResponse } from "@/app/api/deck/hidden/route";
 import type { DeckResponse } from "@/app/api/deck/route";
 import { postSave } from "@/lib/post-save";
-import { bounded, deckSeen, deckSort, deckUndo, NO_ANSWER_SAVE, NO_ANSWER_UNDO, type TitleSave } from "../title-saves";
+import { bounded, deckSort, deckUndo, NO_ANSWER_SAVE, NO_ANSWER_UNDO, seenSheet, type SheetSaves, type TitleSave } from "../title-saves";
 import type { DeckActionResult, SortKind } from "./saves";
 
 /** How long the Undo toast stays up. An error notice stays until dismissed or the next sort. */
@@ -681,8 +681,8 @@ function dropUndo() {
  * newer sort was made, or the settings or the user changed. A new mode, new filters, or a new deal in between
  * change nothing here, as for any Undo (core's deckInputChange): the earlier card comes back on top of the new deck.
  *
- * The title card has no such time limit (title-screen.tsx): its buttons wait for the save, so nothing else can
- * happen in between, while the deck moves on and its Undo window is the toast's.
+ * The title card has no such time limit (title-screen.tsx): it shows no toast, and its Undo stays on the card until
+ * the next tap, while the deck moves on and its Undo window is the toast's.
  */
 function undoFailedLastSort() {
   const earlier = lastSort?.displaced ?? null;
@@ -704,7 +704,7 @@ export function dismissNotice(id: number) {
 }
 
 /** A sort was made: the previous error is old news. Its toast offers Undo. */
-function sorted(kind: SortKind, card: DeckPageCard, pending: Promise<SortResult>) {
+function sorted(kind: SortKind, card: DeckPageCard, pending: Promise<SortResult>): LastSort {
   set({ notice: null, sorts: state.sorts + 1 });
   // The Undo still on offer, if any. It comes back if this sort's save fails (undoFailedLastSort).
   const displaced = lastSort;
@@ -717,6 +717,7 @@ function sorted(kind: SortKind, card: DeckPageCard, pending: Promise<SortResult>
     sort.settled = result;
   });
   void fill();
+  return sort;
 }
 
 /**
@@ -754,8 +755,10 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
       if (!result.ok) {
         // Only this sort's own Undo goes away. A newer sort keeps its toast, but can no longer bring this one's
         // Undo back. If this was the last sort, the Undo its toast replaced is offered again (issue 44).
-        if (lastSort?.card === card) undoFailedLastSort();
-        else if (lastSort?.displaced?.card === card) lastSort.displaced = null;
+        // Told apart by the sort itself, not its card: a Seen it for this same card that landed late has an Undo of
+        // its own, and this failure must not take it (the card stayed in the deck while that save had no answer).
+        if (lastSort === mine) undoFailedLastSort();
+        else if (lastSort?.displaced === mine) lastSort.displaced = null;
         if (result.stale) {
           // The title was sorted elsewhere and core left it there (issues 74 and 83). It is on a list or skipped
           // until later, so the card stays out of the deck (VISION invariant 3), even if an Undo tapped meanwhile
@@ -775,7 +778,7 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
       return result;
     });
 
-  sorted(kind, card, pending);
+  const mine = sorted(kind, card, pending);
 }
 
 /**
@@ -795,26 +798,35 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
  * answer comes with nobody waiting, `onLate` gets what the sheet would have:
  * null once saved (the card has left, so the sheet should close), or the
  * error, which also shows as a notice. Save tapped again with the same rating
- * and review meanwhile sends nothing new: it waits on the same save.
+ * and review meanwhile sends nothing new: it waits on the same save. `opened`
+ * is the same object for every Save of one opening of the sheet.
  */
 export async function markCardSeen(
   card: DeckPageCard,
   rating: number,
   review: string | null,
   onLate?: (error: string | null) => void,
+  opened: object = {},
 ): Promise<string | null> {
   const gen = generation;
-  const save = deckSeen(toTitleId(card), rating, review);
+  // One open sheet's saves: a second Save follows from what the first one left (title-saves' ratingSheet). Not kept
+  // past the sheet: after an Undo the card can come back, and its next sheet starts from the title as it is then.
+  if (seenSaves?.opened !== opened) seenSaves = { opened, sheet: seenSheet(toTitleId(card)) };
+  const save = seenSaves.sheet.save(rating, review ?? "");
   const waited = await bounded.run(
-    save.signature,
+    `deck ${save.signature}`,
     (wait) => saveCardSeen(card, save, wait),
     (error) => {
       if (error !== null && gen === generation) showNotice(error);
       onLate?.(error);
     },
+    save.key,
   );
   return waited.timedOut ? NO_ANSWER_SAVE : waited.result;
 }
+
+/** The saves of the Seen it sheet last saved from. `opened` stands for one opening of the sheet. */
+let seenSaves: { opened: object; sheet: SheetSaves<DeckActionResult> } | null = null;
 
 /** Sends a Seen it save and handles its answer, whenever it comes. Resolves to the error, or null once saved. */
 async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult>, wait: SaveWait): Promise<string | null> {
@@ -911,12 +923,13 @@ export async function undoLastSort() {
       // An Undo offered again and tapped while its first request is still on its way sends nothing new: it waits
       // on that request (bounded-saves).
       const waited = await bounded.run(
-        save.signature,
+        `deck ${save.signature}`,
         () => {
           sent = true;
           return save.send().finally(finishChange);
         },
         (late) => undoneLate(sort, late, done.outcome.previous, shown, gen),
+        save.key,
       );
       if (waited.timedOut) {
         unanswered = true;

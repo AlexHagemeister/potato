@@ -12,7 +12,7 @@
 
 import { titleIdError } from "../title-id";
 import type { TitleId, TitleStatus } from "../types";
-import type { ActionOutcome, TitleRecord } from "./types";
+import type { ActionOutcome, ReviewVisibility, TitleRecord } from "./types";
 
 /** Every status, typed so a new one fails the typecheck here. */
 const STATUSES: Record<TitleStatus, true> = { watchlist: true, passed: true, seen: true, skipped: true };
@@ -31,7 +31,10 @@ export function readTitleRecord(value: unknown): TitleRecord | undefined {
   if (typeof r.status !== "string" || !Object.hasOwn(STATUSES, r.status)) return undefined;
   if (r.rating !== null && (typeof r.rating !== "number" || !Number.isFinite(r.rating))) return undefined;
   if (r.review !== null && typeof r.review !== "string") return undefined;
-  if (r.reviewVisibility !== "private") return undefined;
+  // Any visibility is a row. Only "private" exists today, but a server newer than this client may send another, and
+  // that must not turn a save that landed into "no answer". It is kept as sent, so an Undo hands back the row as it
+  // was, and the server, which knows its own values, checks it (validate.ts).
+  if (typeof r.reviewVisibility !== "string") return undefined;
   const skipUntil = r.skipUntil === null ? null : readDate(r.skipUntil);
   const createdAt = readDate(r.createdAt);
   const updatedAt = readDate(r.updatedAt);
@@ -42,7 +45,7 @@ export function readTitleRecord(value: unknown): TitleRecord | undefined {
     status: r.status as TitleStatus,
     rating: r.rating,
     review: r.review,
-    reviewVisibility: "private",
+    reviewVisibility: r.reviewVisibility as ReviewVisibility,
     skipUntil,
     createdAt,
     updatedAt,

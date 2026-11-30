@@ -50,13 +50,19 @@ describe("readTitleRecord", () => {
     ["a rating that is text", { ...RECORD, rating: "8" }],
     ["a rating that is not finite", { ...RECORD, rating: Number.NaN }],
     ["a review that is a number", { ...RECORD, review: 5 }],
-    ["an unknown visibility", { ...RECORD, reviewVisibility: "public" }],
+    ["a visibility that is not text", { ...RECORD, reviewVisibility: 1 }],
+    ["no visibility", { ...RECORD, reviewVisibility: undefined }],
     ["a bad date", { ...RECORD, updatedAt: "yesterday" }],
     ["a missing date", { ...RECORD, createdAt: undefined }],
     ["a bad skip date", { ...RECORD, skipUntil: "soon" }],
   ])("%s is not a row", (_name, value) => {
     expect(readTitleRecord(value)).toBeUndefined();
   });
+});
+
+test("a visibility this client does not know is still a row, kept as sent", () => {
+  const read = readTitleRecord(JSON.parse(JSON.stringify({ ...RECORD, reviewVisibility: "friends" })));
+  expect(read).toEqual({ ...RECORD, reviewVisibility: "friends" as never });
 });
 
 describe("readTitleRecordOrNull", () => {

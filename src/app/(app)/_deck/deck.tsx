@@ -177,6 +177,8 @@ export function Deck({
   // failed Pass puts another card on top meanwhile. The sheet covers the
   // screen, so nothing else can be sorted while it is open.
   const [seenCard, setSeenCard] = useState<DeckPageCard | null>(null);
+  /** Stands for this opening of the Seen it sheet: its saves follow from one another (the store's markCardSeen). */
+  const seenOpened = useRef<object>({});
   /** Saves from the Seen it sheet whose answer it is still waiting for. */
   const seenWaits = useRef(0);
   /** Counts changes to the open sheet's rating or review, so a save that lands late can tell whether any came after it. */
@@ -212,8 +214,10 @@ export function Deck({
 
   function onTap(kind: SortKind) {
     if (!card) return;
-    if (kind === "seen") setSeenCard(card);
-    else sortCard(kind, card);
+    if (kind === "seen") {
+      seenOpened.current = {};
+      setSeenCard(card);
+    } else sortCard(kind, card);
   }
 
   return (
@@ -275,14 +279,20 @@ export function Deck({
           onSave={async (rating, review) => {
             seenWaits.current++;
             const edits = seenEdits.current;
-            const error = await markCardSeen(seenCard, rating, review === "" ? null : review, (late) => {
-              // The save landed after its wait ran out. The card has left the deck, so its sheet closes, unless
-              // another Save from it is still waiting for its own answer, which the sheet then shows, or the rating
-              // or review was changed since that Save: then the sheet stays open, so nothing typed is dropped.
-              if (late === null && seenWaits.current === 0 && seenEdits.current === edits) {
-                setSeenCard((open) => (open === seenCard ? null : open));
-              }
-            });
+            const error = await markCardSeen(
+              seenCard,
+              rating,
+              review === "" ? null : review,
+              (late) => {
+                // The save landed after its wait ran out. The card has left the deck, so its sheet closes, unless
+                // another Save from it is still waiting for its own answer, which the sheet then shows, or the rating
+                // or review was changed since that Save: then the sheet stays open, so nothing typed is dropped.
+                if (late === null && seenWaits.current === 0 && seenEdits.current === edits) {
+                  setSeenCard((open) => (open === seenCard ? null : open));
+                }
+              },
+              seenOpened.current,
+            );
             seenWaits.current--;
             if (!error) setSeenCard(null);
             return error;

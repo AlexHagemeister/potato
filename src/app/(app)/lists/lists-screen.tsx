@@ -61,7 +61,17 @@ import {
   type Shown,
 } from "./shown";
 import { SAVE_LIMIT_MS } from "@/lib/post-save";
-import { bounded, listsSeen, listsUndo, listsWatchlist, NO_ANSWER_SAVE, NO_ANSWER_UNDO, ratingEdit, type TitleSave } from "../title-saves";
+import {
+  bounded,
+  editSheet,
+  listsSeenSheet,
+  listsUndo,
+  listsWatchlist,
+  NO_ANSWER_SAVE,
+  NO_ANSWER_UNDO,
+  type SheetSaves,
+  type TitleSave,
+} from "../title-saves";
 import { loadListsAction, loadMoreAction } from "./actions";
 import type { ActionResult } from "./saves";
 
@@ -137,6 +147,9 @@ async function call<T>(action: () => Promise<ActionResult<T>>, outage = SAVE_FAI
  * when it is made (title-saves.ts, issue 113), so several can be on their way at once.
  */
 const writesInFlight = new Set<Promise<unknown>>();
+
+/** How long after coming up with the page the lists are read again (the title card's rule, title-screen.tsx). */
+const READ_AFTER_LOAD_MS = 2000;
 
 async function writesSettled() {
   while (writesInFlight.size > 0) await Promise.allSettled([...writesInFlight]);
@@ -500,6 +513,25 @@ export function ListsScreen({
   });
   useEffect(() => setLiveReload(() => void reloadRef.current()), []);
 
+  // The rows are read again when they may be behind the server without this screen knowing: shown again after being
+  // hidden (a save sent as the page was hidden has no order with the ones before it, title-saves' hookPageExit, and a
+  // title may have changed on another device), and shortly after the screen came up with the page, since a save the
+  // last page sent as it went away can land after this page's own read. One read each, not a watch. A reload waits
+  // for this screen's saves and reads again if one was made meanwhile, so it never undoes a tap on screen.
+  useEffect(() => {
+    const onShown = () => {
+      if (document.visibilityState === "visible") void reloadRef.current();
+    };
+    document.addEventListener("visibilitychange", onShown);
+    const first = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    const withPage = first !== undefined && first.name === window.location.href;
+    const timer = withPage ? setTimeout(() => void reloadRef.current(), READ_AFTER_LOAD_MS) : undefined;
+    return () => {
+      document.removeEventListener("visibilitychange", onShown);
+      clearTimeout(timer);
+    };
+  }, []);
+
   // A title card's change these rows couldn't take settled while another screen showed (shown.ts, markListsStale).
   useEffect(() => {
     if (listsStale()) void reload();
@@ -627,6 +659,19 @@ export function ListsScreen({
     return result;
   }
 
+  /** The open sheet, for an answer that comes late. */
+  const sheetRef = useRef(sheet);
+  useEffect(() => {
+    sheetRef.current = sheet;
+  });
+  /** A late Save's error, for the sheet it came from while that one is still open. */
+  const [sheetLate, setSheetLate] = useState<{ sheet: Sheet; error: string } | null>(null);
+  /** The saves of the open sheet: made at its first Save, and replaced when another sheet opens (title-saves' ratingSheet). */
+  const sheetSaves = useRef<{ sheet: Sheet; saves: SheetSaves<ActionResult<ActionOutcome>> } | null>(null);
+  function savesOf(opened: Sheet, make: () => SheetSaves<ActionResult<ActionOutcome>>) {
+    if (sheetSaves.current?.sheet !== opened) sheetSaves.current = { sheet: opened, saves: make() };
+    return sheetSaves.current.saves;
+  }
   /** Saves from the rating sheet whose answer it is still waiting for. */
   const sheetWaits = useRef(0);
   /** Counts changes to the open sheet's rating or review, so a save that lands late can tell whether any came after it. */
@@ -638,8 +683,8 @@ export function ListsScreen({
    * then it gets a message saying so, and its buttons come back with the rating and review still there. The save
    * carries on. If it then lands, the sheet closes, unless it is waiting on another save, whose answer it shows, or
    * its rating or review was changed since that Save: then it stays open, so nothing typed is dropped.
-   * A late error shows in the toast. Save tapped again with nothing changed sends nothing new: it waits on the
-   * first save (bounded-saves).
+   * A late error shows in the sheet while it is still open, since the sheet covers the toast, and in the toast
+   * otherwise. Save tapped again with nothing changed sends nothing new: it waits on the first save (bounded-saves).
    */
   async function saveFromSheet(
     ref: TitleId,
@@ -649,13 +694,17 @@ export function ListsScreen({
     const opened = sheet;
     const edits = sheetEdits.current;
     sheetWaits.current++;
+    setSheetLate(null);
     const waited = await bounded.run(
-      save.signature,
+      `lists ${save.signature}`,
       async () => handle(await write(ref, save)),
       (late) => {
-        if (late !== null) show(late);
-        else if (sheetWaits.current === 0 && sheetEdits.current === edits) setSheet((open) => (open === opened ? null : open));
+        if (late !== null) {
+          if (sheetRef.current === opened && opened !== null) setSheetLate({ sheet: opened, error: late });
+          else show(late);
+        } else if (sheetWaits.current === 0 && sheetEdits.current === edits) setSheet((open) => (open === opened ? null : open));
       },
+      save.key,
     );
     sheetWaits.current--;
     if (waited.timedOut) return NO_ANSWER_SAVE;
@@ -688,8 +737,8 @@ export function ListsScreen({
   /**
    * A rating sheet's save refused because the title changed elsewhere (issues 79 and 103). The sheet stays open with
    * the message and what the user typed, so a review is still there to copy, and the lists reload behind it to show
-   * where the title is now. The sheet keeps the row it opened with, so its next Save is refused too, until the user
-   * cancels and opens it again on the row as it is now.
+   * where the title is now. The sheet keeps the row it opened with, or the one its own earlier Save left, so its next
+   * Save is refused too, until the user cancels and opens it again on the row as it is now.
    */
   function refusedInSheet(result: { error: string }): string {
     void reload();
@@ -700,7 +749,8 @@ export function ListsScreen({
     const ref = toTitleId(row);
     const key = keyOf(row);
     const actedOn: ActedOn = { row, filters: loaded };
-    return saveFromSheet(ref, listsSeen(ref, rating, review), (result) => {
+    if (!sheet) return "Couldn't save. Try again.";
+    return saveFromSheet(ref, savesOf(sheet, () => listsSeenSheet(ref)).save(rating, review), (result) => {
       if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
       // The row below it, which the toast keeps clear of once this one leaves the Watchlist.
       const index = lists.watchlist.rows.findIndex((r) => keyOf(r) === key);
@@ -718,7 +768,8 @@ export function ListsScreen({
     if (row.rating === null) return "Couldn't save. Try again.";
     const shown = { rating: row.rating, review: row.review };
     const actedOn: ActedOn = { row, filters: loaded };
-    return saveFromSheet(ref, ratingEdit(ref, rating, review, shown), (result) => {
+    if (!sheet) return "Couldn't save. Try again.";
+    return saveFromSheet(ref, savesOf(sheet, () => editSheet(ref, shown)).save(rating, review), (result) => {
       if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
       place(ref, result.value.current, actedOn);
       show("Rating saved", undoer(ref, result.value, actedOn), keyOf(row));
@@ -900,6 +951,7 @@ export function ListsScreen({
             sheet.mode === "markSeen" ? saveMarkSeen(sheet.row, rating, review) : saveEdit(sheet.row, rating, review)
           }
           onEdit={() => sheetEdits.current++}
+          lateError={sheetLate?.sheet === sheet ? sheetLate.error : null}
         />
       )}
     </Screen>

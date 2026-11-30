@@ -293,6 +293,30 @@ describe("Undo of a sort of a title that already had a row sends that row back e
     expect(undosSent()).toEqual([{ ref: { mediaType: "movie", tmdbId: 101 }, outcome }]);
     expect(top()).toBe(101);
   });
+
+  test("Seen it still unanswered, then Pass on the same card: the refused Pass leaves the Seen save's Undo alone", async () => {
+    const c = CARDS[0];
+    const seen = row(101, { status: "seen", rating: 8, review: null });
+    const answer = deferred<DeckActionResult>();
+    seenAnswer = () => answer.promise as never;
+    // The sheet was cancelled while its save had no answer, so the card is still in the deck.
+    const saving = store.markCardSeen(c, 8, null);
+    store.sortCard("pass", c);
+    await settle();
+    // The Pass waits for the Seen save, which is for the same title.
+    expect(sortRequests).toHaveLength(0);
+    answer.resolve({ ok: true, outcome: { previous: null, current: seen } as never });
+    expect(await saving).toBeNull();
+    await settle();
+    expect(snapshot().toast?.message).toBe("Marked as seen");
+    answerSort(0, { ok: false, error: "Not passed: you already marked this Seen.", stale: true, current: seen as never });
+    await settle();
+    // The Undo on offer is still the Seen save's own, not the failed Pass's.
+    expect(snapshot().toast?.message).toBe("Marked as seen");
+    expect(snapshot().notice?.message).toBe("Not passed: you already marked this Seen.");
+    await store.undoLastSort();
+    expect(undosSent()).toEqual([{ ref: { mediaType: "movie", tmdbId: 101 }, outcome: { previous: null, current: seen } }]);
+  });
 });
 
 describe("Undo while the sort's save is still on its way", () => {
