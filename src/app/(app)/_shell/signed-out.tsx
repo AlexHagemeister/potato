@@ -13,7 +13,8 @@ import { SignedOutCoverMark } from "./signed-out-cover";
  *
  * Every signed-out URL gets the same page, a shared title link included: the
  * layout cannot tell which URL it is on, and someone who follows a link to
- * Potato is the person the page is for. Sign-in returns to the deck.
+ * Potato is the person the page is for. The address stays as it was, and
+ * sign-in returns to it (issue 152): the button reads it when tapped.
  */
 export function SignedOutScreen() {
   return (
