@@ -1,7 +1,7 @@
 // The walk kit: manage a per-agent test user in potato_dev (issue 59).
 //
 //   bun run dev:user show  <slug>   count the user's rows
-//   bun run dev:user reset <slug>   delete its title rows and settings
+//   bun run dev:user reset <slug>   delete its title rows, settings, and username
 //   bun run dev:user seed  <slug>   write two titles to each list (overwrites rows for those titles)
 //   bun run dev:user delete <slug>  delete the user and everything it owns
 //
@@ -41,7 +41,7 @@ if (urlRefusal) fail(`Refusing to run: ${urlRefusal}.`);
 process.env.DATABASE_URL = url;
 
 const { getDb } = await import("../src/db/client");
-const { titleStatus, userSettings, users } = await import("../src/db/schema");
+const { titleStatus, userSettings, usernames, users } = await import("../src/db/schema");
 const { skipUntilFrom } = await import("../src/core/deck/constants");
 
 const db = getDb();
@@ -67,10 +67,12 @@ async function show(userId: string): Promise<void> {
     .select({ userId: userSettings.userId })
     .from(userSettings)
     .where(eq(userSettings.userId, userId));
+  const username = await db.select({ userId: usernames.userId }).from(usernames).where(eq(usernames.userId, userId));
   console.log(
     `  watchlist ${byStatus.watchlist ?? 0}, passed ${byStatus.passed ?? 0}, ` +
       `seen ${byStatus.seen ?? 0}, skipped ${byStatus.skipped ?? 0}; ` +
-      `settings ${settings.length > 0 ? "saved" : "default"}`,
+      `settings ${settings.length > 0 ? "saved" : "default"}; ` +
+      `username ${username.length > 0 ? "set" : "none"}`,
   );
 }
 
@@ -110,7 +112,9 @@ switch (target.command) {
       .delete(userSettings)
       .where(eq(userSettings.userId, userId))
       .returning({ userId: userSettings.userId });
-    console.log(`  deleted ${titles.length} title rows and ${settings.length} settings row`);
+    // The username too (issue 222), so a walk starts with none and the name is free again.
+    const names = await db.delete(usernames).where(eq(usernames.userId, userId)).returning({ userId: usernames.userId });
+    console.log(`  deleted ${titles.length} title rows, ${settings.length} settings row, and ${names.length} username`);
     await show(userId);
     break;
   }

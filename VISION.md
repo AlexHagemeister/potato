@@ -90,6 +90,14 @@ The four card buttons sit just above the tab bar. Both rows are within thumb rea
 
 You sign in with Google. Everything you do is saved to your profile and follows you across devices. Settings hold your country and the streaming services you use. These drive the streaming info on each card and the "on my services" filter.
 
+## Friends
+
+You can pick a username in Profile and change it later. People add each other as friends by username, and both have to agree. There is no following: you choose who sees your lists.
+
+A friend sees your Watchlist, your Seen list with your ratings, and your Passed list. A friend does not see your skipped titles or your settings.
+
+No one has to pick a username or add a friend.
+
 ## Your data and your AI
 
 Your lists, ratings, and reviews are yours, and you can connect them to the AI assistant of your choice. The AI reads them and writes to them.
@@ -116,7 +124,6 @@ Each invariant carries its reason. Work items cite them by number.
 
 ## Non-goals for the first version
 
-- Social features of any kind.
 - Swipe gestures. The first version uses buttons.
 - A native mobile app.
 - A box office discovery mode.
@@ -131,7 +138,7 @@ Each invariant carries its reason. Work items cite them by number.
 
 Nothing in this part is built or committed. When it is time for one of these, it becomes a work item. Until then it is a direction, not a plan.
 
-- **Social.** Profiles other people can see, friends, following other people's ratings and reviews, maybe a feed of what friends are watching. This is the long-term endgame.
+- **Social.** Profiles other people can see, following other people's ratings and reviews, maybe a feed of what friends are watching. This is the long-term endgame.
 - **Swipe gestures.** Left to pass and right to watchlist, alongside or instead of the buttons, once real use shows how the buttons feel.
 - **A native mobile app,** with the web app as its spec.
 - **Richer onboarding.** A first run that asks for favorite genres or has you rate a few favorites, so "for you" works sooner.

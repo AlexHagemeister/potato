@@ -11,3 +11,6 @@ export function pgErrorCode(error: unknown): string | undefined {
 
 /** foreign_key_violation: here, a user id with no users row. */
 export const FOREIGN_KEY_VIOLATION = "23503";
+
+/** unique_violation: a unique index already holds this value. */
+export const UNIQUE_VIOLATION = "23505";

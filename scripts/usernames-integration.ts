@@ -1,0 +1,194 @@
+// Integration checks for usernames against the real table (issue 222).
+//
+// Runs only against potato_dev, never production:
+//   bun run test:db:usernames
+// It reads the URL from .env.development.local alone, refuses any URL whose
+// database is not potato_dev, and checks current_database() over the same
+// connection before writing anything. It uses three throwaway test users,
+// grants them the real `friends` flag (so the app's own bound functions are
+// what runs), and deletes the users at the end. Their grants and usernames go
+// with them.
+//
+// Not a *.test.ts file, so CI's `bun test` (which has no database) skips it.
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
+import { inArray, sql } from "drizzle-orm";
+
+const REQUIRED_DATABASE = "potato_dev";
+const env = parseEnv(readFileSync(".env.development.local", "utf8"));
+const url = env.DATABASE_URL;
+if (!url) throw new Error(".env.development.local has no DATABASE_URL");
+if (decodeURIComponent(new URL(url).pathname.replace(/^\//, "")) !== REQUIRED_DATABASE) {
+  console.error(`Refusing to run: .env.development.local does not name "${REQUIRED_DATABASE}".`);
+  process.exit(1);
+}
+process.env.DATABASE_URL = url;
+
+const { getDb } = await import("../src/db/client");
+const { users } = await import("../src/db/schema");
+const { FEATURE_FLAGS } = await import("../src/core/flags");
+const admin = await import("../src/core/flags/admin");
+const { getUsername, setUsername } = await import("../src/core/usernames");
+const { postgresUsernameStore } = await import("../src/core/usernames/postgres");
+const { pgErrorCode } = await import("../src/core/pg-error");
+
+const db = getDb();
+const live = (await db.execute<{ name: string }>(sql`select current_database() as name`)).rows[0]?.name;
+if (live !== REQUIRED_DATABASE) {
+  console.error(`Refusing to run: connected to "${live}", not "${REQUIRED_DATABASE}".`);
+  process.exit(1);
+}
+console.log(`Connected to ${live}.`);
+
+const runId = randomUUID().slice(0, 8);
+const user = (key: string) => ({ id: `itest-names-${key}-${runId}`, email: `dev-test-names-${key}-${runId}@example.com`, name: `Names ${key}` });
+const A = user("a");
+const B = user("b");
+const C = user("c");
+const GHOST = `itest-names-ghost-${runId}`; // never inserted
+/** A valid username no other run uses: 13 to 16 characters. */
+const name = (key: string) => `it_${runId}_${key}`;
+
+const FEATURE_OFF = { ok: false, error: { code: "feature_off" } };
+const TAKEN = { ok: false, error: { code: "username_taken" } };
+const saved = (username: string | null) => ({ ok: true, value: username });
+
+async function row(userId: string): Promise<{ username: string; updated: string } | undefined> {
+  const result = await db.execute<{ username: string; updated: string }>(
+    sql`select username, updated_at::text as updated from usernames where user_id = ${userId}`,
+  );
+  return result.rows[0];
+}
+const holders = async (username: string) =>
+  (await db.execute<{ user_id: string }>(sql`select user_id from usernames where lower(username) = lower(${username})`)).rows.map((r) => r.user_id);
+/** The SQLSTATE a statement fails with, or null when it succeeds. */
+async function sqlState(run: () => Promise<unknown>): Promise<string | null> {
+  try {
+    await run();
+    return null;
+  } catch (error) {
+    return pgErrorCode(error) ?? "unknown";
+  }
+}
+const grant = async (email: string) => {
+  const result = await admin.grantFlag(FEATURE_FLAGS, "friends", email);
+  if (!result.ok) throw new Error(`grant failed: ${result.reason}`);
+};
+
+let checks = 0;
+const check = (label: string) => console.log(`  ok ${++checks}: ${label}`);
+
+await db.insert(users).values([A, B, C]);
+try {
+  // 1. Flag off: refused, and nothing is written.
+  assert.deepEqual(await getUsername(A.id), FEATURE_OFF);
+  assert.deepEqual(await setUsername(A.id, name("a")), FEATURE_OFF);
+  assert.deepEqual(await setUsername(A.id, "NOT valid!"), FEATURE_OFF);
+  assert.equal(await row(A.id), undefined);
+  check("with the friends flag off, reading and setting are refused and no row is written");
+
+  await grant(A.email);
+  await grant(B.email);
+
+  // 2. Flag on: none until set, then saved.
+  assert.deepEqual(await getUsername(A.id), saved(null));
+  assert.deepEqual(await setUsername(A.id, name("a")), saved(name("a")));
+  assert.deepEqual(await getUsername(A.id), saved(name("a")));
+  assert.equal((await row(A.id))?.username, name("a"));
+  // C has no grant: still refused, whatever A did.
+  assert.deepEqual(await setUsername(C.id, name("c")), FEATURE_OFF);
+  check("with the flag on, a user has no username until they set one, and the grant is per account");
+
+  // 3. Invalid names are refused and nothing changes.
+  for (const bad of ["ab", "a".repeat(21), name("A").toUpperCase(), "po tato", "potato!", ""]) {
+    const result = await setUsername(B.id, bad);
+    assert.equal(result.ok, false);
+    assert.equal(!result.ok && result.error.code, "invalid_username");
+  }
+  assert.equal(await row(B.id), undefined);
+  check("too short, too long, capitals, spaces, and symbols are refused and nothing is saved");
+
+  // 4. Taken, in any letter case.
+  assert.deepEqual(await setUsername(B.id, name("a")), TAKEN);
+  const shouted = await setUsername(B.id, name("a").toUpperCase());
+  assert.equal(!shouted.ok && shouted.error.code, "invalid_username");
+  assert.equal(await row(B.id), undefined);
+  assert.deepEqual(await holders(name("a")), [A.id]);
+  check("a taken username is refused, typed as saved or in capitals, and the holder keeps it");
+
+  // 5. The database refuses on its own, with core bypassed.
+  assert.equal(await sqlState(() => db.execute(sql`insert into usernames (user_id, username) values (${B.id}, ${name("a")})`)), "23505");
+  assert.equal(
+    await sqlState(() => db.execute(sql`insert into usernames (user_id, username) values (${B.id}, ${name("a").toUpperCase()})`)),
+    "23514",
+  );
+  for (const bad of ["ab", "a".repeat(21), "Potato", "po tato", "potato!", "potato\n"]) {
+    assert.equal(await sqlState(() => db.execute(sql`insert into usernames (user_id, username) values (${B.id}, ${bad})`)), "23514");
+  }
+  assert.deepEqual(await setUsername(B.id, name("b")), saved(name("b")));
+  assert.equal(await sqlState(() => db.execute(sql`update usernames set username = ${name("a")} where user_id = ${B.id}`)), "23505");
+  assert.equal(await sqlState(() => db.execute(sql`update usernames set username = ${name("a").toUpperCase()} where user_id = ${B.id}`)), "23514");
+  assert.equal(await sqlState(() => db.execute(sql`insert into usernames (user_id, username) values (${B.id}, ${name("x")})`)), "23505");
+  assert.equal((await row(B.id))?.username, name("b"));
+  check("raw SQL can't store a duplicate, a capitalized, or a malformed username, or a second row for one user");
+
+  // 6. Two claims at the same moment: exactly one wins, every round.
+  for (let round = 0; round < 8; round++) {
+    const wanted = name(`r${round}`);
+    const before = { a: (await row(A.id))?.username, b: (await row(B.id))?.username };
+    const [a, b] = await Promise.all([setUsername(A.id, wanted), setUsername(B.id, wanted)]);
+    assert.equal([a, b].filter((r) => r.ok).length, 1, `round ${round}: exactly one claim wins`);
+    const loser = a.ok ? b : a;
+    assert.deepEqual(loser, TAKEN);
+    const owners = await holders(wanted);
+    assert.equal(owners.length, 1);
+    assert.equal(owners[0], a.ok ? A.id : B.id);
+    // The loser keeps the username it had.
+    assert.equal((await row(a.ok ? B.id : A.id))?.username, a.ok ? before.b : before.a);
+  }
+  check("two simultaneous claims of one username never both win (8 rounds), and the loser keeps its own");
+
+  // 7. A change frees the old name.
+  assert.deepEqual(await setUsername(A.id, name("old")), saved(name("old")));
+  assert.deepEqual(await setUsername(B.id, name("old")), TAKEN);
+  assert.deepEqual(await setUsername(A.id, name("new")), saved(name("new")));
+  assert.deepEqual(await getUsername(A.id), saved(name("new")));
+  assert.deepEqual(await setUsername(B.id, name("old")), saved(name("old")));
+  assert.deepEqual(await setUsername(A.id, name("old")), TAKEN);
+  assert.deepEqual(await getUsername(A.id), saved(name("new")));
+  check("after a change the old username can be claimed by someone else, and each user has one row");
+
+  // 8. The same name again writes nothing.
+  const first = await row(A.id);
+  assert.deepEqual(await setUsername(A.id, name("new")), saved(name("new")));
+  assert.deepEqual(await row(A.id), first);
+  check("setting the username you already have succeeds and leaves the row as it was");
+
+  // 9. An id with no user.
+  assert.equal(await postgresUsernameStore.claim(GHOST, name("ghost")), "unknown_user");
+  assert.deepEqual(await holders(name("ghost")), []);
+  check("a claim for an id with no user row is unknown_user and writes nothing");
+
+  // 10. A revoke hides the username and refuses changes. The row stays, so the name stays held.
+  const revoked = await admin.revokeFlag(FEATURE_FLAGS, "friends", A.email);
+  assert.equal(revoked.ok && revoked.value, "revoked");
+  assert.deepEqual(await getUsername(A.id), FEATURE_OFF);
+  assert.deepEqual(await setUsername(A.id, name("after")), FEATURE_OFF);
+  assert.equal((await row(A.id))?.username, name("new"));
+  assert.deepEqual(await setUsername(B.id, name("new")), TAKEN);
+  check("after a revoke the server refuses on the next call, and the saved username stays held");
+
+  // 11. Deleting an account frees its username.
+  await db.delete(users).where(inArray(users.id, [A.id]));
+  assert.equal(await row(A.id), undefined);
+  assert.deepEqual(await setUsername(B.id, name("new")), saved(name("new")));
+  check("deleting an account deletes its username, which can then be claimed");
+
+  console.log(`All ${checks} username checks passed.`);
+} finally {
+  await db.delete(users).where(inArray(users.id, [A.id, B.id, C.id]));
+  console.log("Cleaned up the test users, their grants, and their usernames.");
+}
