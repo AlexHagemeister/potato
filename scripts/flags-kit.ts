@@ -15,7 +15,10 @@ export const TARGETS = {
 } as const;
 export type TargetName = keyof typeof TARGETS;
 
-/** The option a production release needs. It stands for Alex having said to release this flag. */
+/**
+ * The option a production release needs, and taking one back. It stands for
+ * Alex having said to do exactly that to this flag.
+ */
 export const RELEASE_APPROVAL = "--alex-approved";
 
 export const USAGE = `Usage: bun run flags <command>        potato_dev (the default)
@@ -23,13 +26,20 @@ export const USAGE = `Usage: bun run flags <command>        potato_dev (the defa
 
 Commands:
   list                    what's in early access: each flag, whether it is
-                          released, and the accounts that have it
+                          released, and the accounts that have it. Also
+                          warns about rows left under names not in code
+  check-name <flag>       before adding a flag: fails if the database still
+                          holds rows for that name
   grant <flag> <email>    turn the flag on for one account
   revoke <flag> <email>   take that account's grant away
-  release <flag>          turn the flag on for every account. Only on Alex's
-                          word. On production it needs ${RELEASE_APPROVAL}
+  release <flag>          turn the flag on for every account
   unrelease <flag>        take a release back (grants are untouched)
-  forget <flag>           delete every row for a flag removed from code
+  forget <flag>           delete every row for a flag removed from code.
+                          On production the checkout's flag list must
+                          match origin/main's
+
+release and unrelease happen only on Alex's word. On production each needs
+${RELEASE_APPROVAL}.
 
 <flag> is a name in src/core/flags/registry.ts. <email> is the account's exact
 sign-in email. It is read from the command line and written nowhere: never
@@ -38,7 +48,7 @@ put a real account's email in code, a commit, a PR, or an issue.`;
 export type FlagsCommand =
   | { kind: "list" }
   | { kind: "grant" | "revoke"; flag: string; email: string }
-  | { kind: "release" | "unrelease" | "forget"; flag: string };
+  | { kind: "check-name" | "release" | "unrelease" | "forget"; flag: string };
 
 export type ParseResult =
   | { ok: true; target: TargetName; command: FlagsCommand }
@@ -51,16 +61,18 @@ const bad = (error: string): ParseResult => ({ ok: false, error });
  * never guessed: the package scripts fill it in (`flags` gives dev,
  * `flags:prod` gives prod), so reaching production takes a different command,
  * not a missing argument.
+ *
+ * The one option is RELEASE_APPROVAL, matched exactly. Every other argument
+ * is positional, a leading dash included, so an email that starts with a
+ * dash is still an email and a mistyped option fails as an extra argument.
  */
 export function parseFlagsArgs(args: readonly string[]): ParseResult {
-  const options = args.filter((a) => a.startsWith("-"));
-  const [target, kind, ...rest] = args.filter((a) => !a.startsWith("-"));
+  const approved = args.includes(RELEASE_APPROVAL);
+  const [target, kind, ...rest] = args.filter((a) => a !== RELEASE_APPROVAL);
   if (target !== "dev" && target !== "prod") return bad("The first argument must be dev or prod.");
 
-  const unknown = options.filter((o) => o !== RELEASE_APPROVAL);
-  if (unknown.length > 0) return bad(`Unknown option: ${unknown.join(", ")}`);
-  const approved = options.includes(RELEASE_APPROVAL);
-  if (approved && kind !== "release") return bad(`${RELEASE_APPROVAL} goes with release only.`);
+  const takesApproval = kind === "release" || kind === "unrelease";
+  if (approved && !takesApproval) return bad(`${RELEASE_APPROVAL} goes with release and unrelease only.`);
 
   const wants = (count: number, shape: string): string | null =>
     rest.length === count ? null : `Usage: ${kind} ${shape}`.trimEnd();
@@ -87,6 +99,7 @@ export function parseFlagsArgs(args: readonly string[]): ParseResult {
       if (!/^[^\s@]+@[^\s@]+$/.test(email)) return bad(`"${email}" is not an email address.`);
       return { ok: true, target, command: { kind, flag, email } };
     }
+    case "check-name":
     case "release":
     case "unrelease":
     case "forget": {
@@ -95,10 +108,14 @@ export function parseFlagsArgs(args: readonly string[]): ParseResult {
       const [flag] = rest;
       const nameProblem = flagProblem(flag);
       if (nameProblem) return bad(nameProblem);
-      if (kind === "release" && target === "prod" && !approved) {
+      if (takesApproval && target === "prod" && !approved) {
+        const effect =
+          kind === "release"
+            ? `Releasing on production turns "${flag}" on for every real account.`
+            : `Taking a release back on production hides "${flag}" from every real account without a grant.`;
         return bad(
-          `Releasing on production turns "${flag}" on for every real account. Only Alex decides that ` +
-            `(CLAUDE.md, "Feature flags"). If he has said to release this flag, run it again with ${RELEASE_APPROVAL}.`,
+          `${effect} Only Alex decides that (CLAUDE.md, "Feature flags"). ` +
+            `If he has said to do this to this flag, run it again with ${RELEASE_APPROVAL}.`,
         );
       }
       return { ok: true, target, command: { kind, flag } };
@@ -106,6 +123,27 @@ export function parseFlagsArgs(args: readonly string[]): ParseResult {
     default:
       return bad(`Unknown command: ${kind}`);
   }
+}
+
+/**
+ * The guard on a production forget. forget trusts the flag list of the
+ * checkout it runs from, and a checkout cut before a flag was added lacks
+ * that flag's name, so there it would delete a live flag's grants and
+ * release. Null when the local registry file is the one on origin/main
+ * (fetched just before), otherwise the refusal. Line endings and trailing
+ * space are not a difference.
+ */
+export function staleRegistryRefusal(local: string, main: string | null): string | null {
+  const tidy = (text: string) => text.replace(/\r\n/g, "\n").trimEnd();
+  if (main === null) {
+    return "Refusing to forget on production: could not read src/core/flags/registry.ts from origin/main, so this checkout's flag list can't be checked.";
+  }
+  if (tidy(local) === tidy(main)) return null;
+  return (
+    "Refusing to forget on production: src/core/flags/registry.ts in this checkout differs from origin/main. " +
+    "A checkout without a flag's name would delete that live flag's grants and release. " +
+    "Run it from a checkout of up-to-date main."
+  );
 }
 
 /** The early-access report as terminal lines. */
@@ -124,7 +162,12 @@ export function formatReport(report: readonly FlagReport[]): string[] {
   }
   const leftover = report.filter((r) => !r.inCode);
   if (leftover.length > 0) {
-    lines.push("", "Rows for names that are not flags in code (off for everyone; clear them with forget):");
+    lines.push(
+      "",
+      "WARNING: rows exist for names that are not flags in code. They are off for everyone now, but a flag",
+      "added under one of these names would start with these grants and releases. Do not reuse a name",
+      "listed here. Clear each with forget once main no longer names it:",
+    );
     for (const r of leftover) {
       const people = r.grantedTo.length === 1 ? "1 grant" : `${r.grantedTo.length} grants`;
       lines.push(`  ${r.flag}: ${people}${r.releasedAt ? ", 1 release row" : ""}`);

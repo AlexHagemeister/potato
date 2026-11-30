@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RELEASE_APPROVAL, TARGETS, formatReport, parseFlagsArgs } from "./flags-kit";
+import { RELEASE_APPROVAL, TARGETS, formatReport, parseFlagsArgs, staleRegistryRefusal } from "./flags-kit";
 
 const error = (args: string[]): string => {
   const parsed = parseFlagsArgs(args);
@@ -17,7 +17,8 @@ describe("flags targets", () => {
     expect(error([])).toContain("dev or prod");
     expect(error(["list"])).toContain("dev or prod");
     expect(error(["production", "list"])).toContain("dev or prod");
-    expect(error(["--prod", "dev"])).toContain("Unknown option");
+    expect(error(["--prod", "dev", "list"])).toContain("dev or prod");
+    expect(error(["dev", "prod", "list"])).toContain("Unknown command: prod");
   });
 });
 
@@ -35,7 +36,7 @@ describe("flags commands", () => {
       target: "prod",
       command: { kind: "revoke", flag: "test-flag", email: "dev-test-pr230@example.com" },
     });
-    for (const kind of ["release", "unrelease", "forget"] as const) {
+    for (const kind of ["check-name", "release", "unrelease", "forget"] as const) {
       expect(parseFlagsArgs(["dev", kind, "test-flag"])).toEqual({
         ok: true,
         target: "dev",
@@ -52,38 +53,56 @@ describe("flags commands", () => {
     expect(error(["dev", "grant", "test-flag", "a@example.com", "b@example.com"])).toContain("<flag> <email>");
     expect(error(["dev", "release"])).toContain("<flag>");
     expect(error(["dev", "release", "test-flag", "extra"])).toContain("<flag>");
-    expect(error(["dev", "grant", "test-flag", "a@example.com", "--everyone"])).toContain("Unknown option");
+    // A mistyped or made-up option is an extra argument, never silently dropped.
+    expect(error(["dev", "grant", "test-flag", "a@example.com", "--everyone"])).toContain("<flag> <email>");
+    expect(error(["prod", "release", "test-flag", "--alex-aproved"])).toContain("<flag>");
+    expect(error(["dev", "list", "--"])).toContain("Usage: list");
   });
 
   test("a malformed flag name or email is refused", () => {
     expect(error(["dev", "release", "Test_Flag"])).toContain("Bad flag name");
-    expect(error(["dev", "release", "-"])).toContain("Unknown option");
+    expect(error(["dev", "release", "-"])).toContain("Bad flag name");
+    expect(error(["dev", "check-name", "--force"])).toContain("Bad flag name");
     expect(error(["dev", "forget", "a".repeat(41)])).toContain("Bad flag name");
     // Swapped arguments.
     expect(error(["dev", "grant", "dev-test-pr230@example.com", "test-flag"])).toContain("Bad flag name");
     expect(error(["dev", "grant", "test-flag", "pr230"])).toContain("not an email");
   });
+
+  test("an argument that starts with a dash is still an argument", () => {
+    expect(parseFlagsArgs(["dev", "grant", "test-flag", "-dev-test-pr230@example.com"])).toEqual({
+      ok: true,
+      target: "dev",
+      command: { kind: "grant", flag: "test-flag", email: "-dev-test-pr230@example.com" },
+    });
+  });
 });
 
-describe("releasing on production", () => {
-  test("is refused without the approval option, and says who decides", () => {
-    const message = error(["prod", "release", "test-flag"]);
-    expect(message).toContain("Only Alex");
-    expect(message).toContain(RELEASE_APPROVAL);
+describe("releasing on production, and taking a release back", () => {
+  test("each is refused without the approval option, and says who decides", () => {
+    for (const kind of ["release", "unrelease"]) {
+      const message = error(["prod", kind, "test-flag"]);
+      expect(message).toContain("Only Alex");
+      expect(message).toContain(RELEASE_APPROVAL);
+    }
+    expect(error(["prod", "release", "test-flag"])).toContain("on for every real account");
+    expect(error(["prod", "unrelease", "test-flag"])).toContain("hides");
   });
 
-  test("goes through with it", () => {
-    expect(parseFlagsArgs(["prod", "release", "test-flag", RELEASE_APPROVAL])).toEqual({
-      ok: true,
-      target: "prod",
-      command: { kind: "release", flag: "test-flag" },
-    });
+  test("each goes through with it, wherever the option sits", () => {
+    for (const kind of ["release", "unrelease"] as const) {
+      const expected = { ok: true, target: "prod", command: { kind, flag: "test-flag" } } as const;
+      expect(parseFlagsArgs(["prod", kind, "test-flag", RELEASE_APPROVAL])).toEqual(expected);
+      expect(parseFlagsArgs([RELEASE_APPROVAL, "prod", kind, "test-flag"])).toEqual(expected);
+    }
   });
 
   test("the option fits no other command, and dev needs none", () => {
-    expect(error(["prod", "grant", "test-flag", "a@example.com", RELEASE_APPROVAL])).toContain("release only");
-    expect(error(["prod", "list", RELEASE_APPROVAL])).toContain("release only");
+    expect(error(["prod", "grant", "test-flag", "a@example.com", RELEASE_APPROVAL])).toContain("release and unrelease only");
+    expect(error(["prod", "list", RELEASE_APPROVAL])).toContain("release and unrelease only");
+    expect(error(["prod", "forget", "test-flag", RELEASE_APPROVAL])).toContain("release and unrelease only");
     expect(parseFlagsArgs(["dev", "release", "test-flag"]).ok).toBe(true);
+    expect(parseFlagsArgs(["dev", "unrelease", "test-flag"]).ok).toBe(true);
   });
 
   test("the package scripts name their targets", async () => {
@@ -92,6 +111,25 @@ describe("releasing on production", () => {
     };
     expect(scripts.flags).toBe("bun --no-env-file scripts/flags.ts dev");
     expect(scripts["flags:prod"]).toBe("bun --no-env-file scripts/flags.ts prod");
+  });
+});
+
+describe("forgetting on production", () => {
+  const registry = 'export const FEATURE_FLAGS = ["test-flag"] as const;\n';
+
+  test("runs when this checkout's registry file is the one on origin/main", () => {
+    expect(staleRegistryRefusal(registry, registry)).toBeNull();
+    expect(staleRegistryRefusal(registry, registry.replace(/\n/g, "\r\n") + "\n")).toBeNull();
+  });
+
+  test("is refused from a checkout whose flag list differs: one cut before the flag was added", () => {
+    const before = "export const FEATURE_FLAGS = [] as const;\n";
+    expect(staleRegistryRefusal(before, registry)).toContain("differs from origin/main");
+    expect(staleRegistryRefusal(registry, before)).toContain("differs from origin/main");
+  });
+
+  test("is refused when origin/main can't be read", () => {
+    expect(staleRegistryRefusal(registry, null)).toContain("could not read");
   });
 });
 
@@ -115,7 +153,9 @@ describe("the early-access report", () => {
       "out-flag: RELEASED to everyone on 2026-11-29T12:00:00.000Z (grants: 1 account)",
       "  dev-test-a@example.com",
       "",
-      "Rows for names that are not flags in code (off for everyone; clear them with forget):",
+      "WARNING: rows exist for names that are not flags in code. They are off for everyone now, but a flag",
+      "added under one of these names would start with these grants and releases. Do not reuse a name",
+      "listed here. Clear each with forget once main no longer names it:",
       "  gone-flag: 1 grant, 1 release row",
     ]);
   });

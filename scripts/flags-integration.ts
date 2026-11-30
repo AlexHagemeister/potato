@@ -97,18 +97,16 @@ try {
   assert.match(refusal(await admin.grantFlag(NAMES, GONE, A.email)), /not a flag in code/);
   assert.match(refusal(await admin.releaseFlag(NAMES, GONE)), /not a flag in code/);
   assert.match(refusal(await admin.grantFlag(NAMES, FLAG, NOBODY)), /No account has that email/);
-  assert.match(refusal(await admin.revokeFlag(FLAG, NOBODY)), /No account has that email/);
-  // Emails match exactly: another letter case is another address.
-  assert.match(refusal(await admin.grantFlag(NAMES, FLAG, A.email.toUpperCase())), /No account/);
+  assert.match(refusal(await admin.revokeFlag(NAMES, FLAG, NOBODY)), /No account has that email/);
   // Still only user A among these addresses: no refusal created an account.
   assert.equal(await nobodyCount(), 1);
   assert.equal(await report(GONE), undefined);
   check("a flag that is not in code, and an email with no account, are refused and write nothing");
 
   // 5. Revoke turns it off again on the next read.
-  assert.equal(value(await admin.revokeFlag(FLAG, A.email)), "revoked");
+  assert.equal(value(await admin.revokeFlag(NAMES, FLAG, A.email)), "revoked");
   assert.equal(await on(A.id), false);
-  assert.equal(value(await admin.revokeFlag(FLAG, A.email)), "had_no_grant");
+  assert.equal(value(await admin.revokeFlag(NAMES, FLAG, A.email)), "had_no_grant");
   check("a revoke turns the flag off for that account on the next read");
 
   // 6. Release turns it on for everyone. A revoke does not undo it. Unrelease does.
@@ -120,16 +118,16 @@ try {
   assert.equal(await on(B.id, OTHER), false);
   assert.equal(value(await admin.releaseFlag(NAMES, FLAG)), "already_released");
   assert.ok((await report(FLAG))?.releasedAt instanceof Date);
-  value(await admin.revokeFlag(FLAG, A.email));
+  value(await admin.revokeFlag(NAMES, FLAG, A.email));
   assert.equal(await on(A.id), true);
   check("a release turns the flag on for every account, and a revoke does not take it back");
 
   assert.match(refusal(await admin.forgetFlag(NAMES, FLAG)), /still a flag in code/);
   assert.equal(await on(B.id), true);
-  assert.equal(value(await admin.unreleaseFlag(FLAG)), "unreleased");
+  assert.equal(value(await admin.unreleaseFlag(NAMES, FLAG)), "unreleased");
   assert.equal(await on(A.id), false);
   assert.equal(await on(B.id), false);
-  assert.equal(value(await admin.unreleaseFlag(FLAG)), "was_not_released");
+  assert.equal(value(await admin.unreleaseFlag(NAMES, FLAG)), "was_not_released");
   check("forget refuses a flag still in code; unrelease takes a release back");
 
   // 7. Rows for a name that is not in code are ignored by the decision, shown by the report, and cleared by forget.
@@ -152,7 +150,37 @@ try {
   value(await admin.forgetFlag(NAMES, GONE));
   check("the store reads a release row as released; only the registry kept the unknown name off");
 
-  // 9. Deleting an account deletes its grants.
+  // 9. A name that is not in code and has no rows is refused, not reported as "no change".
+  assert.match(refusal(await admin.unreleaseFlag(NAMES, GONE)), /not a flag in code.*no rows exist/);
+  assert.match(refusal(await admin.revokeFlag(NAMES, GONE, A.email)), /not a flag in code.*no rows exist/);
+  // With leftover rows the same name can still be cleaned up.
+  await db.insert(featureFlagGrants).values({ flag: GONE, userId: A.id });
+  await db.insert(featureFlagReleases).values({ flag: GONE });
+  assert.equal(value(await admin.unreleaseFlag(NAMES, GONE)), "unreleased");
+  assert.equal(value(await admin.revokeFlag(NAMES, GONE, A.email)), "revoked");
+  assert.match(refusal(await admin.unreleaseFlag(NAMES, GONE)), /no rows exist/);
+  check("revoke and unrelease refuse a name that is neither in code nor has rows, and still clean up leftovers");
+
+  // 10. A name with leftover rows is not free for a new flag. A flag added under it would start on.
+  assert.equal(value(await admin.checkNameIsFree(GONE)), "free");
+  await db.insert(featureFlagGrants).values({ flag: GONE, userId: A.id });
+  assert.match(refusal(await admin.checkNameIsFree(GONE)), /NOT free.*1 grant rows.*for those accounts/);
+  await db.insert(featureFlagReleases).values({ flag: GONE });
+  assert.match(refusal(await admin.checkNameIsFree(GONE)), /NOT free.*1 grant rows and a release row.*every account/);
+  // What the warning guards against: bound to a registry that names it, the leftover rows turn it on.
+  const reused = createFlags([GONE] as const, postgresFlagStore);
+  assert.equal(await reused.isOn(B.id, GONE), true);
+  assert.deepEqual(value(await admin.forgetFlag(NAMES, GONE)), { grants: 1, releases: 1 });
+  assert.equal(await reused.isOn(B.id, GONE), false);
+  assert.equal(value(await admin.checkNameIsFree(GONE)), "free");
+  check("check-name fails for a name with leftover rows, and passes once forget has cleared them");
+
+  // 11. A miss on capitals alone says so.
+  assert.match(refusal(await admin.grantFlag(NAMES, FLAG, A.email.toUpperCase())), /different capitals/);
+  assert.match(refusal(await admin.revokeFlag(NAMES, FLAG, A.email.toUpperCase())), /different capitals/);
+  check("an email that differs from an account's only in capitals is refused with that reason");
+
+  // 12. Deleting an account deletes its grants.
   value(await admin.grantFlag(NAMES, FLAG, B.email));
   await db.delete(users).where(inArray(users.id, [B.id]));
   assert.deepEqual((await report(FLAG))?.grantedTo, []);

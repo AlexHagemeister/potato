@@ -21,13 +21,18 @@ export interface RequestFlags<Name extends string> {
   isOn(flag: Name): Promise<boolean>;
   /**
    * For a flagged page: answers 404 unless the flag is on for this request's
-   * user, so a direct link shows the same Not Found as a path that never
-   * existed. Call it before reading anything else.
+   * user, so a direct link shows the app's Not Found screen. Under the app
+   * shell the status can be 200 where an unknown path carries 404 (the shell
+   * has started streaming), so the status can tell the two apart. Nothing of
+   * the feature is shown. Call it before reading anything else.
    */
   orNotFound(flag: Name): Promise<void>;
   /**
-   * For a flagged route handler: null when the flag is on, otherwise the 404
-   * response to return, the same one an unknown path gets.
+   * For a flagged route handler: null when the flag is on, otherwise the
+   * response to return: status 404 with an empty body. Only the status is
+   * promised. It is not byte-for-byte what an unknown path gets (Next answers
+   * that with its HTML Not Found page), so a caller comparing bodies can tell
+   * that a path exists. Nothing of the feature is in the answer.
    */
   offResponse(flag: Name): Promise<Response | null>;
 }

@@ -34,9 +34,10 @@ yarn-error.log*
 .env*
 !.env.example
 
-# agent worktrees and local agent settings. Project skills are checked in.
-.claude/*
-!.claude/skills/
+# agent worktrees and local agent settings, in a .claude directory at any depth.
+# Only the project skills at the repo root are checked in.
+**/.claude/*
+!/.claude/skills/
 
 # vercel
 .vercel

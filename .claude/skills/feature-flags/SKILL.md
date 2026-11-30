@@ -28,8 +28,9 @@ Both print the database they reached before doing anything. Run every command on
 
 Do this in the first PR of the feature, before anything of the feature can show.
 
-1. Pick a short lowercase name (letters, digits, inner dashes), such as the feature's name. Add it to `FEATURE_FLAGS` in `src/core/flags/registry.ts`.
-2. Put the refusal in the feature's **core** functions. Each one that a user can reach starts with:
+1. Pick a short lowercase name (letters, digits, inner dashes), such as the feature's name. Check the name has never been used: run `bun run flags:prod check-name <name>`. It reads production and changes nothing. If it says the name is NOT free, pick another name. Do not go on with that one: grants and releases are keyed by name, so a flag added under a name that still has rows is on for the old accounts, or for everyone, from the deploy that adds it. Do not clear the rows yourself to free the name unless `bun run flags:prod list` shows it under the leftover-rows warning and main does not name it (see the last section).
+2. Add the name to `FEATURE_FLAGS` in `src/core/flags/registry.ts`.
+3. Put the refusal in the feature's **core** functions. Each one that a user can reach starts with:
 
    ```ts
    const allowed = await requireFlag(userId, "your-flag");
@@ -37,7 +38,7 @@ Do this in the first PR of the feature, before anything of the feature can show.
    ```
 
    `requireFlag` is in `src/core/flags`. It returns the `feature_off` error when the flag is off for that account. This is the check that counts: it covers server actions, route handlers, and the future AI connection, whoever calls and however they got there.
-3. Guard each of the feature's **pages**, as the first line of the page component:
+4. Guard each of the feature's **pages**, as the first line of the page component:
 
    ```ts
    await requestFlags.orNotFound("your-flag");
@@ -50,14 +51,14 @@ Do this in the first PR of the feature, before anything of the feature can show.
    if (off) return off;
    ```
 
-   `requestFlags` is in `src/lib/request-flags.ts`. With the flag off, a direct link gets the same Not Found as a path that never existed.
-4. Hide every **entry point** (a tab, a row, a button, a setting, a hint) with `await requestFlags.isOn("your-flag")` on the server, and pass the answer down as a prop. Do not read the flag in client code.
-5. A check in a layout is not a guard. A layout does not run again on client navigation and can't stop its page from rendering. Use a layout check only to hide an entry point. The guards go on the page, the route, and in core.
-6. A server action that gets `feature_off` back shows its usual "couldn't do that" wording. It must not name the feature.
-7. Test both sides with `createFlags([...], fakeStore)` (see `src/core/flags/flags.test.ts`): the feature's core functions refuse when the flag is off, and work when it is on.
-8. Walk both sides in the running app on potato_dev with two test users. Grant one (`bun run flags grant your-flag dev-test-<slug>@example.com`) and leave the other without. The one without must see nothing of the feature and get Not Found on each of its URLs. Revoke the grant and check the first user loses it on the next request.
+   `requestFlags` is in `src/lib/request-flags.ts`. With the flag off, a direct link to a page shows the app's Not Found screen and a route answers an empty 404. Neither shows anything of the feature. They are not byte-for-byte what a path that never existed gets, so do not rely on them to hide that a path exists.
+5. Hide every **entry point** (a tab, a row, a button, a setting, a hint) with `await requestFlags.isOn("your-flag")` on the server, and pass the answer down as a prop. Do not read the flag in client code.
+6. A check in a layout is not a guard. A layout does not run again on client navigation and can't stop its page from rendering. Use a layout check only to hide an entry point. The guards go on the page, the route, and in core.
+7. A server action that gets `feature_off` back shows its usual "couldn't do that" wording. It must not name the feature.
+8. Test both sides with `createFlags([...], fakeStore)` (see `src/core/flags/flags.test.ts`): the feature's core functions refuse when the flag is off, and work when it is on.
+9. Walk both sides in the running app on potato_dev with two test users. Grant one (`bun run flags grant your-flag dev-test-<slug>@example.com`) and leave the other without. The one without must see nothing of the feature and get Not Found on each of its URLs. Revoke the grant and check the first user loses it on the next request.
 
-A new flag is off for every account, on production too, until someone is granted it. So the PR is safe to merge.
+A new flag whose name passed `check-name` is off for every account, on production too, until someone is granted it. So the PR is safe to merge. Say in the PR body that `check-name` passed on production.
 
 ## Grant early access
 
@@ -85,7 +86,7 @@ Grant only flags whose code is already on production. The tool refuses a name th
 3. Run `bun run flags:prod list` and check the flag shows as released.
 4. Tell Alex it is released. Agents can't sign in on production, so the last check is his: an account that had no grant now shows the feature.
 
-The release is live on every account's next request. If something is wrong, `bun run flags:prod unrelease <flag>` takes it back at once: the flag is again on only for the accounts with a grant. Taking a release back is also Alex's call.
+The release is live on every account's next request. If something is wrong, `bun run flags:prod unrelease <flag> --alex-approved` takes it back at once: the flag is again on only for the accounts with a grant. Taking a release back is also Alex's call, and the tool refuses it on production without the option. Type the name with care and read the answer: the tool refuses a name it does not know, and "No change" for a real flag means it was not released.
 
 ## Remove a flag once it's released
 
@@ -94,7 +95,8 @@ A flag is scaffolding. Once Alex has released the feature and it has settled, re
 1. Check `bun run flags:prod list` shows the flag as released. Never remove an unreleased flag's checks: that would show the feature to everyone, which is a release.
 2. In one PR: delete every check of the flag (`requireFlag`, `requestFlags.orNotFound`, `offResponse`, `isOn`, and any props that carried the answer), delete the tests of its off side, and delete its name from `FEATURE_FLAGS`. The typecheck then finds any check you missed, because the name is no longer valid.
 3. Merge it and wait for the production deploy to finish.
-4. Only then delete the flag's rows: `bun run flags:prod forget <flag>`, from an up-to-date main checkout and nowhere else. The tool refuses while the name is still in the code of the checkout it runs from. That check is only as good as the checkout: run from a branch or worktree cut before the flag was added, the name is missing there too, and `forget` would delete a live flag's grants and release.
+4. Only then delete the flag's rows: `bun run flags:prod forget <flag>`, from a checkout of up-to-date main. The tool refuses while the name is still in the code of the checkout it runs from. On production it first fetches origin/main and refuses unless the checkout's `src/core/flags/registry.ts` is the same file, because a branch or worktree cut before the flag was added lacks the name too, and from there `forget` would delete a live flag's grants and release.
+5. Run `bun run flags:prod list` and check the name is gone, with no leftover-rows warning. A skipped `forget` leaves rows that would switch on any later flag given the same name.
 
 Never delete the rows first. While the checks are still deployed, deleting the release row turns the feature off for everyone.
 
