@@ -179,6 +179,8 @@ export function Deck({
   const [seenCard, setSeenCard] = useState<DeckPageCard | null>(null);
   /** Saves from the Seen it sheet whose answer it is still waiting for. */
   const seenWaits = useRef(0);
+  /** Counts changes to the open sheet's rating or review, so a save that lands late can tell whether any came after it. */
+  const seenEdits = useRef(0);
   // Hidden while the Seen it sheet is open: the sheet covers the screen.
   const toast = seenCard ? null : state.toast;
   const notice = seenCard ? null : state.notice;
@@ -272,15 +274,20 @@ export function Deck({
           // keeps the rating and review and shows the message.
           onSave={async (rating, review) => {
             seenWaits.current++;
+            const edits = seenEdits.current;
             const error = await markCardSeen(seenCard, rating, review === "" ? null : review, (late) => {
               // The save landed after its wait ran out. The card has left the deck, so its sheet closes, unless
-              // another Save from it is still waiting for its own answer, which the sheet then shows.
-              if (late === null && seenWaits.current === 0) setSeenCard((open) => (open === seenCard ? null : open));
+              // another Save from it is still waiting for its own answer, which the sheet then shows, or the rating
+              // or review was changed since that Save: then the sheet stays open, so nothing typed is dropped.
+              if (late === null && seenWaits.current === 0 && seenEdits.current === edits) {
+                setSeenCard((open) => (open === seenCard ? null : open));
+              }
             });
             seenWaits.current--;
             if (!error) setSeenCard(null);
             return error;
           }}
+          onEdit={() => seenEdits.current++}
         />
       )}
     </Screen>

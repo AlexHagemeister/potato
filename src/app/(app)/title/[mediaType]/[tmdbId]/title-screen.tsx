@@ -295,11 +295,13 @@ export function TitleScreen({ card }: { card: Card }) {
   const writes = useRef(0);
   /** Saves from the rating sheet whose answer it is still waiting for. */
   const sheetWaits = useRef(0);
+  /** Counts changes to the open sheet's rating or review, so a save that lands late can tell whether any came after it. */
+  const sheetEdits = useRef(0);
 
   /**
    * Sends one save and waits for `handle` to deal with its answer, for a limited time (issue 41). `handle` runs once,
    * when the answer comes (null: no readable answer came), however late, and is told whether this is still the
-   * card's latest save. An answer to an older one must not change what the card shows: the newer save's answer
+   * card's latest save, and whether a wait on it ran out (`slow`): then no answer means it may have landed, not that it failed. An answer to an older one must not change what the card shows: the newer save's answer
    * will. The same save made again while the first is on its way sends nothing: it waits on the first (bounded-saves).
    * `onLate` gets what `handle` returned when the answer came with nothing waiting for it.
    */
@@ -326,19 +328,21 @@ export function TitleScreen({ card }: { card: Card }) {
   /**
    * A save from the rating sheet. `handle` resolves to the sheet's error, or null when the sheet should close. With
    * no answer in time, the sheet gets `noAnswer`, so its buttons come back with the rating and review still there.
-   * If the save then lands, the sheet closes, unless it is waiting on another save, whose answer it shows. A late
-   * error shows as a notice.
+   * If the save then lands, the sheet closes, unless it is waiting on another save, whose answer it shows, or its
+   * rating or review was changed since that Save: then it stays open, so nothing typed is dropped. A late error shows
+   * as a notice.
    */
   async function sendFromSheet<R>(
     save: TitleSave<R>,
     noAnswer: string,
-    handle: (result: R | null, latest: boolean) => string | null,
+    handle: (result: R | null, latest: boolean, slow: boolean) => string | null,
   ): Promise<string | null> {
     const opened = sheet;
+    const edits = sheetEdits.current;
     sheetWaits.current++;
     const waited = await send(save, handle, (late) => {
       if (late !== null) fail(late);
-      else if (sheetWaits.current === 0) setSheet((open) => (open === opened ? null : open));
+      else if (sheetWaits.current === 0 && sheetEdits.current === edits) setSheet((open) => (open === opened ? null : open));
     });
     sheetWaits.current--;
     if (waited.timedOut) return noAnswer;
@@ -367,10 +371,10 @@ export function TitleScreen({ card }: { card: Card }) {
     setBusy(true);
     // A Seen title's card shows no sort buttons, and core refuses to move a Seen title (issue 43). A refusal
     // means the title was marked Seen elsewhere while this card was open.
-    const waited = await send(cardSort(kind, ref), (answer, latest) => {
+    const waited = await send(cardSort(kind, ref), (answer, latest, slow) => {
       // An older save's answer: the card already shows a newer tap, and that save's answer settles it.
       if (!latest) return;
-      const result: DeckActionResult = answer ?? { ok: false, error: "Couldn't save. Check your connection." };
+      const result: DeckActionResult = answer ?? { ok: false, error: slow ? NO_ANSWER_SAVE : "Couldn't save. Check your connection." };
       setBusy(false);
       if (result.ok) done(kind, result.outcome);
       else {
@@ -393,8 +397,8 @@ export function TitleScreen({ card }: { card: Card }) {
     // only while it is not Seen yet (issue 65). Either way, a rating or review written elsewhere (another device)
     // is never silently overwritten.
     if (sheet?.mode === "edit") return editSeen(sheet.shown, rating, review);
-    return sendFromSheet(deckSeen(ref, rating, review === "" ? null : review), NO_ANSWER_SAVE, (answer, latest) => {
-      const result: DeckActionResult = answer ?? { ok: false, error: "Couldn't save. Check your connection." };
+    return sendFromSheet(deckSeen(ref, rating, review === "" ? null : review), NO_ANSWER_SAVE, (answer, latest, slow) => {
+      const result: DeckActionResult = answer ?? { ok: false, error: slow ? NO_ANSWER_SAVE : "Couldn't save. Check your connection." };
       if (!result.ok) {
         // Marked Seen elsewhere: the card behind the sheet shows that now, and the sheet stays open with the
         // message, so a review the user typed is still there to copy. Cancel closes it.
@@ -426,8 +430,8 @@ export function TitleScreen({ card }: { card: Card }) {
   }
 
   function editSeen(shown: EditShown, rating: number, review: string): Promise<string | null> {
-    return sendFromSheet(ratingEdit(ref, rating, review, shown), NO_ANSWER_SAVE, (result, latest) => {
-      if (result === null) return "Couldn't save. Check your connection.";
+    return sendFromSheet(ratingEdit(ref, rating, review, shown), NO_ANSWER_SAVE, (result, latest, slow) => {
+      if (result === null) return slow ? NO_ANSWER_SAVE : "Couldn't save. Check your connection.";
       if (result.ok) {
         if (latest) done("seen", result.value);
         return null;
@@ -446,8 +450,8 @@ export function TitleScreen({ card }: { card: Card }) {
    * the rating and review this sheet was opened with, so it never erases ones written elsewhere since.
    */
   function removeSeen(shown: EditShown): Promise<string | null> {
-    return sendFromSheet(ratingRemove(ref, shown.rating, shown.review), NO_ANSWER_REMOVE, (result, latest) => {
-      if (result === null) return "Couldn't remove. Check your connection.";
+    return sendFromSheet(ratingRemove(ref, shown.rating, shown.review), NO_ANSWER_REMOVE, (result, latest, slow) => {
+      if (result === null) return slow ? NO_ANSWER_REMOVE : "Couldn't remove. Check your connection.";
       if (result.ok) {
         if (!latest) return null;
         landed(result.value.current);
@@ -480,7 +484,7 @@ export function TitleScreen({ card }: { card: Card }) {
       if (!latest) return;
       // No answer came back (a dropped connection), as against an answer that refused the Undo.
       const unanswered = answer === null;
-      const result: DeckActionResult = answer ?? { ok: false, error: "Couldn't undo. Check your connection." };
+      const result: DeckActionResult = answer ?? { ok: false, error: slow ? NO_ANSWER_UNDO : "Couldn't undo. Check your connection." };
       setBusy(false);
       if (result.ok) {
         landed(result.outcome.current);
@@ -567,6 +571,7 @@ export function TitleScreen({ card }: { card: Card }) {
           initialReview={sheet.mode === "edit" ? sheet.shown.review : null}
           onCancel={() => setSheet(null)}
           onSave={saveSeen}
+          onEdit={() => sheetEdits.current++}
           // Only while the card shows the title Seen with the rating and review this sheet opened with. After an edit
           // refused because the title changed elsewhere, there is either nothing left to remove (it left Seen) or a
           // rating and review this sheet never showed (Seen again elsewhere), so Remove goes.

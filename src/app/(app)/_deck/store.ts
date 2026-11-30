@@ -61,6 +61,7 @@ import {
   normalizeDeckChoice,
   type DeckChoice,
 } from "@/core/filters";
+import type { SaveWait } from "@/core/bounded-saves";
 import type { UndoInput } from "@/core/library";
 import { latestSave } from "@/core/latest-save";
 import { toTitleId } from "@/core/title-id";
@@ -806,7 +807,7 @@ export async function markCardSeen(
   const save = deckSeen(toTitleId(card), rating, review);
   const waited = await bounded.run(
     save.signature,
-    () => saveCardSeen(card, save),
+    (wait) => saveCardSeen(card, save, wait),
     (error) => {
       if (error !== null && gen === generation) showNotice(error);
       onLate?.(error);
@@ -816,12 +817,16 @@ export async function markCardSeen(
 }
 
 /** Sends a Seen it save and handles its answer, whenever it comes. Resolves to the error, or null once saved. */
-async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult>): Promise<string | null> {
+async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult>, wait: SaveWait): Promise<string | null> {
   const gen = generation;
   const key = titleKey(card);
   touch(key);
   const finishChange = startTitleChange(toTitleId(card));
-  const result: DeckActionResult = (await save.send()) ?? { ok: false, error: "Couldn't save. Check your connection." };
+  // No answer at all, after the sheet said so (`wait.slow`): the save may have landed, so the words don't say it failed.
+  const result: DeckActionResult = (await save.send()) ?? {
+    ok: false,
+    error: wait.slow ? NO_ANSWER_SAVE : "Couldn't save. Check your connection.",
+  };
   touch(key);
   finishChange();
   if (!result.ok && !result.stale) return result.error;
@@ -887,7 +892,8 @@ export async function undoLastSort() {
     const sorted = await bounded.run(`sort before undo ${sort.id}`, () => sort.pending);
     if (sorted.timedOut) {
       unanswered = true;
-      undone = { ok: false, error: "Couldn't undo: the save has no answer yet. Try again." };
+      // No "try again" in the words: the Undo offered again below is on screen only as long as any toast.
+      undone = { ok: false, error: "Couldn't undo: the save has no answer yet." };
     } else {
       const done = sorted.result;
       // A failed sort already put the card back and said so.

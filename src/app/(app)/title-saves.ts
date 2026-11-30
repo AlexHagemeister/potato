@@ -44,6 +44,10 @@ let exitHooked = false;
 /**
  * Listens once, for the life of the page, for it going away (the deck store's hookPageExit gives the reasons for
  * these two events). Saves waiting behind another save for their title leave then.
+ *
+ * A save that leaves this way on a reload is sent after the reload's own request, so the page that comes up can
+ * have read the title before the save landed, and shows it as it was until it is read again. The save is kept,
+ * which is the point. Leaving on `beforeunload` as well was tried and did not settle that race (issue 113).
  */
 function hookPageExit() {
   if (exitHooked || typeof window === "undefined") return;

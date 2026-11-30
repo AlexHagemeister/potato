@@ -61,7 +61,7 @@ import {
   type Shown,
 } from "./shown";
 import { SAVE_LIMIT_MS } from "@/lib/post-save";
-import { bounded, listsSeen, listsUndo, listsWatchlist, NO_ANSWER_SAVE, ratingEdit, type TitleSave } from "../title-saves";
+import { bounded, listsSeen, listsUndo, listsWatchlist, NO_ANSWER_SAVE, NO_ANSWER_UNDO, ratingEdit, type TitleSave } from "../title-saves";
 import { loadListsAction, loadMoreAction } from "./actions";
 import type { ActionResult } from "./saves";
 
@@ -599,7 +599,8 @@ export function ListsScreen({
    *
    * The request never hangs for good: it has a hard time limit (src/lib/post-save). A save that got no answer at
    * all resolves as a failure, as a dropped connection always has. When that took longer than the screen waits for
-   * a save, the save may well have landed, so the lists are read again to show what the server holds.
+   * a save, the save may well have landed: the failure says it has no answer, not that it failed, and the lists are
+   * read again to show what the server holds.
    */
   async function write(
     ref: TitleId,
@@ -617,22 +618,26 @@ export function ListsScreen({
     writesInFlight.add(pending);
     const answer = await pending;
     writesInFlight.delete(pending);
-    const result: ActionResult<ActionOutcome> = answer ?? { ok: false, error: SAVE_FAILED };
+    clearTimeout(slowTimer);
+    const noAnswer = slow ? (undoes ? NO_ANSWER_UNDO : NO_ANSWER_SAVE) : SAVE_FAILED;
+    const result: ActionResult<ActionOutcome> = answer ?? { ok: false, error: noAnswer };
     finishSave(noted, result.ok ? result.value : null);
     finishChange();
-    clearTimeout(slowTimer);
     if (answer === null && slow) void reload();
     return result;
   }
 
   /** Saves from the rating sheet whose answer it is still waiting for. */
   const sheetWaits = useRef(0);
+  /** Counts changes to the open sheet's rating or review, so a save that lands late can tell whether any came after it. */
+  const sheetEdits = useRef(0);
 
   /**
    * A save from the rating sheet. `handle` deals with its answer once, whenever it comes, and resolves to the
    * sheet's error, or null when the sheet should close. The sheet waits a limited time (issue 41): with no answer by
    * then it gets a message saying so, and its buttons come back with the rating and review still there. The save
-   * carries on. If it then lands, the sheet closes, unless it is waiting on another save, whose answer it shows.
+   * carries on. If it then lands, the sheet closes, unless it is waiting on another save, whose answer it shows, or
+   * its rating or review was changed since that Save: then it stays open, so nothing typed is dropped.
    * A late error shows in the toast. Save tapped again with nothing changed sends nothing new: it waits on the
    * first save (bounded-saves).
    */
@@ -642,13 +647,14 @@ export function ListsScreen({
     handle: (result: ActionResult<ActionOutcome>) => string | null,
   ): Promise<string | null> {
     const opened = sheet;
+    const edits = sheetEdits.current;
     sheetWaits.current++;
     const waited = await bounded.run(
       save.signature,
       async () => handle(await write(ref, save)),
       (late) => {
         if (late !== null) show(late);
-        else if (sheetWaits.current === 0) setSheet((open) => (open === opened ? null : open));
+        else if (sheetWaits.current === 0 && sheetEdits.current === edits) setSheet((open) => (open === opened ? null : open));
       },
     );
     sheetWaits.current--;
@@ -893,6 +899,7 @@ export function ListsScreen({
           onSave={(rating, review) =>
             sheet.mode === "markSeen" ? saveMarkSeen(sheet.row, rating, review) : saveEdit(sheet.row, rating, review)
           }
+          onEdit={() => sheetEdits.current++}
         />
       )}
     </Screen>
