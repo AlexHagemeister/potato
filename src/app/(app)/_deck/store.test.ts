@@ -2,12 +2,11 @@
 // how Undo is sent (issue 112) shows up here first. They are not a statement of the ideal: where today's behavior is
 // questionable, the test says so and names the issue.
 //
-// The store imports server actions (./actions), so the module is mocked before the store loads, and the store is
-// loaded with a dynamic import after it. Its HTTP calls (/api/deck, /api/deck/sort, /api/deck/hidden) go through a
-// stubbed fetch. The store's state is read through its own hook's server snapshot (renderToString), so store.ts
-// needs no test seam.
+// Every call the store makes is HTTP (/api/deck, /api/deck/sort, /api/deck/undo, /api/deck/seen, /api/deck/hidden),
+// and goes through a stubbed fetch. The store's state is read through its own hook's server snapshot
+// (renderToString), so store.ts needs no test seam.
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { JUSTWATCH_ATTRIBUTION } from "@/core/attribution";
@@ -15,34 +14,22 @@ import type { DeckPageCard } from "@/core/deck-service/types";
 import { DEFAULT_DECK_CHOICE } from "@/core/filters";
 import type { UndoInput } from "@/core/library";
 import type { DeckResponse } from "@/app/api/deck/route";
-import type { DeckActionResult } from "./actions";
+import type { DeckActionResult } from "./saves";
 import { getChangeVersion, getPendingTitles, titlesChangedSince } from "../library-changes";
 
-// ---- The server actions, mocked ----
+// ---- The Undo and Seen it routes, stubbed (the fetch stub below calls these) ----
 
 type UndoCall = { ref: unknown; outcome: unknown };
 let undoCalls: UndoCall[] = [];
-/** What the next undoSortAction answers. A function so a test can make it throw or wait. */
-let undoAnswer: () => Promise<DeckActionResult> = async () => ({ ok: true, outcome: { previous: null, current: null } });
-let seenAnswer: () => Promise<DeckActionResult> = async () => ({ ok: false, error: "unset" });
-
-/** An export the store does not call here. A later test that reaches it fails with a clear message. */
-const notMocked = (name: string) => () => {
-  throw new Error(`${name} is not mocked in store.test.ts`);
-};
-
-// Every export of ./actions, so nothing reads as undefined.
-mock.module("./actions", () => ({
-  undoSortAction: (ref: unknown, outcome: unknown) => {
-    undoCalls.push({ ref, outcome });
-    return undoAnswer();
-  },
-  markSeenAction: () => seenAnswer(),
-  undoCardSortAction: notMocked("undoCardSortAction"),
-  sortCardAction: notMocked("sortCardAction"),
-  sortDeckCardAction: notMocked("sortDeckCardAction"),
-  saveDeckChoiceAction: notMocked("saveDeckChoiceAction"),
-}));
+/**
+ * What the next POST /api/deck/undo answers. A function so a test can make it throw (no answer came) or wait. The
+ * answer may carry the outcome as it crosses JSON, with its dates as strings.
+ */
+let undoAnswer: () => Promise<DeckActionResult | { ok: true; outcome: UndoInput }> = async () => ({
+  ok: true,
+  outcome: { previous: null, current: null },
+});
+let seenAnswer: () => Promise<DeckActionResult | { ok: true; outcome: UndoInput }> = async () => ({ ok: false, error: "unset" });
 
 const store = await import("./store");
 type DeckState = ReturnType<typeof store.useDeck>;
@@ -59,8 +46,8 @@ function snapshot(): DeckState {
 }
 
 /**
- * How the store sent each Undo, as (title, outcome) pairs. Issue 112 changes the transport (a route instead of the
- * server action), so this is the one place that reads it.
+ * How the store sent each Undo, as (title, outcome) pairs, read from the bodies POST /api/deck/undo got. The outcome
+ * is as it crossed JSON, so its dates are strings.
  */
 function undosSent(): UndoCall[] {
   return undoCalls;
@@ -156,6 +143,13 @@ beforeAll(() => {
       hiddenChecks.push(JSON.parse(String(init?.body)).titles);
       return hiddenAnswer ? hiddenAnswer() : Response.json({ ok: true, hidden: [] });
     }
+    if (url.startsWith("/api/deck/undo")) {
+      const { title, outcome } = JSON.parse(String(init?.body));
+      undoCalls.push({ ref: title, outcome });
+      // A throw here is a request that got no answer.
+      return Response.json(await undoAnswer());
+    }
+    if (url.startsWith("/api/deck/seen")) return Response.json(await seenAnswer());
     if (url.startsWith("/api/deck/choice")) return Response.json({ ok: true });
     if (url.startsWith("/api/deck")) {
       if (deckAnswer) return deckAnswer();
@@ -395,7 +389,7 @@ describe("a failed Undo leaves the state honest", () => {
     await store.undoLastSort();
     expect(undosSent()).toHaveLength(2);
     expect(undosSent()[1]).toEqual({ ref: { mediaType: "movie", tmdbId: 101 }, outcome });
-    expect(undosSent()[1].outcome).toBe(undosSent()[0].outcome);
+    expect(undosSent()[1].outcome).toEqual(undosSent()[0].outcome);
     expect(top()).toBe(101);
     expect(snapshot().notice).toBeNull();
     expect(snapshot().toast).toBeNull();
@@ -551,6 +545,8 @@ describe("a failed Undo leaves the state honest", () => {
     const undoing = store.undoLastSort();
     await settle();
     store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    // The new user's first page has come, so only the late answer could change the deck from here.
+    await settle();
     const before = snapshot();
     answer.resolve({ ok: false, stale: true, error: "Couldn't undo: this title changed since." });
     await undoing;

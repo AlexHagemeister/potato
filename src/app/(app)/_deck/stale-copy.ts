@@ -1,6 +1,6 @@
 // Words for a rating sheet's save refused because the title changed elsewhere, shared by the card's Seen it and
-// the Lists tab, so the same refusal reads the same on both (issues 74 and 79). A plain module, not a server action
-// file: a "use server" file may export only async functions.
+// the Lists tab, so the same refusal reads the same on both (issues 74 and 79). Used by both
+// screens' save modules (_deck/saves.ts, lists/saves.ts).
 
 /** A title marked Seen on another device while a card or a sheet was open. */
 export const ALREADY_SEEN = "you already marked this Seen somewhere else";

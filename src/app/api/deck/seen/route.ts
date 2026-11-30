@@ -1,0 +1,29 @@
+import { markSeenAction, type DeckActionResult } from "@/app/(app)/_deck/saves";
+import { handleJsonPost } from "@/lib/json-post";
+
+// Seen it on a card, on Discover or on a title card, with the rating and the
+// optional review. Thin glue (CLAUDE.md rule 3), like POST /api/deck/sort: it
+// reads the body and calls the function that resolves the user from the
+// session cookie, calls core, and words core's refusals. Core checks the
+// title, the rating, and the review, and leaves a title that is Seen already
+// exactly as it is (issue 65).
+//
+// A route rather than a server action because of issue 113, for the reason
+// /api/deck/sort gives: a save sent as a server action could wait in the
+// browser behind another one, and was lost if the page closed meanwhile.
+//
+//   POST /api/deck/seen   { title: { mediaType, tmdbId }, rating, review: string | null }
+//
+// 200 DeckActionResult      saved, or refused with the message the screen shows
+// 400, 403, 415             refused before saving (src/lib/json-post): not JSON, cross-site, not sent as JSON
+export const dynamic = "force-dynamic";
+
+const NOT_SAVED: DeckActionResult = { ok: false, error: "Couldn't save. Try again." };
+
+type Args = Parameters<typeof markSeenAction>;
+
+export function POST(request: Request): Promise<Response> {
+  return handleJsonPost(request, NOT_SAVED, ({ title, rating, review }) =>
+    markSeenAction(title as Args[0], rating as Args[1], review as Args[2]),
+  );
+}

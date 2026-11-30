@@ -1,6 +1,7 @@
-// HTTP glue for the app's own JSON POST routes (the deck's sort and choice
-// saves, issue 106): the checks a request must pass before its body reaches
-// the route's handler, and the reply. No app logic: the handler calls core.
+// HTTP glue for the app's own JSON POST routes (every save that touches a
+// title's row, and the deck's choice save: issues 106 and 113): the checks a
+// request must pass before its body reaches the route's handler, and the
+// reply. No app logic: the handler calls core.
 //
 // The checks stand in for what Next.js server actions did for free (they
 // refuse a cross-origin POST):

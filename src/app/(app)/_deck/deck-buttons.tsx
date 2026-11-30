@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import type { SortKind } from "./actions";
+import type { SortKind } from "./saves";
 
 const iconProps = {
   width: 24,

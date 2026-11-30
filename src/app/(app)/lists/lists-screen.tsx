@@ -60,15 +60,10 @@ import {
   type Lists,
   type Shown,
 } from "./shown";
-import {
-  addToWatchlistAction,
-  editRatingAction,
-  loadListsAction,
-  loadMoreAction,
-  markSeenAction,
-  undoAction,
-  type ActionResult,
-} from "./actions";
+import { SAVE_LIMIT_MS } from "@/lib/post-save";
+import { bounded, listsSeen, listsUndo, listsWatchlist, NO_ANSWER_SAVE, ratingEdit, type TitleSave } from "../title-saves";
+import { loadListsAction, loadMoreAction } from "./actions";
+import type { ActionResult } from "./saves";
 
 /** The lists, in the order VISION names them under Navigation. */
 const TABS: { status: ListStatus; label: string }[] = [
@@ -124,9 +119,9 @@ function listsUrl(status: ListStatus, filters: FilterChoice, sorts: ListSorts): 
 }
 
 /**
- * Calls a server action and never rejects. A call that fails outright (offline,
- * a dropped connection) resolves as a failure with `outage` as its words, so
- * every caller handles one shape and rolls its screen state back.
+ * Calls a server action (one of the tab's reads) and never rejects. A call that
+ * fails outright (offline, a dropped connection) resolves as a failure with
+ * `outage` as its words, so every caller handles one shape.
  */
 async function call<T>(action: () => Promise<ActionResult<T>>, outage = SAVE_FAILED): Promise<ActionResult<T>> {
   try {
@@ -138,8 +133,8 @@ async function call<T>(action: () => Promise<ActionResult<T>>, outage = SAVE_FAI
 
 /**
  * The Lists writes not yet answered, from this screen or one Back left behind. A reload waits for them before it
- * reads, so it never reads lists older than a write it would then show over. Next usually runs a page's server
- * actions one at a time, but a navigation or an address write (a list-tab tap) lets the next one start early.
+ * reads, so it never reads lists older than a write it would then show over. Each write is its own request, sent
+ * when it is made (title-saves.ts, issue 113), so several can be on their way at once.
  */
 const writesInFlight = new Set<Promise<unknown>>();
 
@@ -601,22 +596,65 @@ export function ListsScreen({
    * once it answers). It counts in writesInFlight, so a reload waits for it before reading. It marks the title as
    * having a write on its way until it settles, then tells any "You might also like" row kept for Back, and Search, to
    * read again (library-changes, issue 191). `undoes`, for an Undo, is the outcome it undoes.
+   *
+   * The request never hangs for good: it has a hard time limit (src/lib/post-save). A save that got no answer at
+   * all resolves as a failure, as a dropped connection always has. When that took longer than the screen waits for
+   * a save, the save may well have landed, so the lists are read again to show what the server holds.
    */
   async function write(
     ref: TitleId,
-    action: () => Promise<ActionResult<ActionOutcome>>,
+    save: TitleSave<ActionResult<ActionOutcome>>,
     showUnderWay?: (lists: Lists) => Lists,
     undoes?: ActionOutcome,
   ): Promise<ActionResult<ActionOutcome>> {
-    const save = startSave(userId, ref, showUnderWay, undoes);
+    const noted = startSave(userId, ref, showUnderWay, undoes);
     const finishChange = startTitleChange(ref);
-    const pending = call(action);
+    let slow = false;
+    const slowTimer = setTimeout(() => {
+      slow = true;
+    }, SAVE_LIMIT_MS);
+    const pending = save.send();
     writesInFlight.add(pending);
-    const result = await pending;
+    const answer = await pending;
     writesInFlight.delete(pending);
-    finishSave(save, result.ok ? result.value : null);
+    const result: ActionResult<ActionOutcome> = answer ?? { ok: false, error: SAVE_FAILED };
+    finishSave(noted, result.ok ? result.value : null);
     finishChange();
+    clearTimeout(slowTimer);
+    if (answer === null && slow) void reload();
     return result;
+  }
+
+  /** Saves from the rating sheet whose answer it is still waiting for. */
+  const sheetWaits = useRef(0);
+
+  /**
+   * A save from the rating sheet. `handle` deals with its answer once, whenever it comes, and resolves to the
+   * sheet's error, or null when the sheet should close. The sheet waits a limited time (issue 41): with no answer by
+   * then it gets a message saying so, and its buttons come back with the rating and review still there. The save
+   * carries on. If it then lands, the sheet closes, unless it is waiting on another save, whose answer it shows.
+   * A late error shows in the toast. Save tapped again with nothing changed sends nothing new: it waits on the
+   * first save (bounded-saves).
+   */
+  async function saveFromSheet(
+    ref: TitleId,
+    save: TitleSave<ActionResult<ActionOutcome>>,
+    handle: (result: ActionResult<ActionOutcome>) => string | null,
+  ): Promise<string | null> {
+    const opened = sheet;
+    sheetWaits.current++;
+    const waited = await bounded.run(
+      save.signature,
+      async () => handle(await write(ref, save)),
+      (late) => {
+        if (late !== null) show(late);
+        else if (sheetWaits.current === 0) setSheet((open) => (open === opened ? null : open));
+      },
+    );
+    sheetWaits.current--;
+    if (waited.timedOut) return NO_ANSWER_SAVE;
+    if (waited.result === null) setSheet(null);
+    return waited.result;
   }
 
   /**
@@ -634,7 +672,7 @@ export function ListsScreen({
   function undoer(ref: TitleId, outcome: ActionOutcome, actedOn: ActedOn) {
     return async () => {
       setToast(null);
-      const result = await write(ref, () => undoAction(ref, outcome), undefined, outcome);
+      const result = await write(ref, listsUndo(ref, outcome), undefined, outcome);
       // On failure nothing was undone, so the screen already matches the server.
       if (!result.ok) return failed(result);
       place(ref, result.value.current, actedOn);
@@ -656,15 +694,15 @@ export function ListsScreen({
     const ref = toTitleId(row);
     const key = keyOf(row);
     const actedOn: ActedOn = { row, filters: loaded };
-    const result = await write(ref, () => markSeenAction(ref, rating, review));
-    if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
-    // The row below it, which the toast keeps clear of once this one leaves the Watchlist.
-    const index = lists.watchlist.rows.findIndex((r) => keyOf(r) === key);
-    const next = index >= 0 ? lists.watchlist.rows[index + 1] : undefined;
-    place(ref, result.value.current, actedOn);
-    setSheet(null);
-    show("Moved to Seen", undoer(ref, result.value, actedOn), next && keyOf(next));
-    return null;
+    return saveFromSheet(ref, listsSeen(ref, rating, review), (result) => {
+      if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
+      // The row below it, which the toast keeps clear of once this one leaves the Watchlist.
+      const index = lists.watchlist.rows.findIndex((r) => keyOf(r) === key);
+      const next = index >= 0 ? lists.watchlist.rows[index + 1] : undefined;
+      place(ref, result.value.current, actedOn);
+      show("Moved to Seen", undoer(ref, result.value, actedOn), next && keyOf(next));
+      return null;
+    });
   }
 
   async function saveEdit(row: ListRow, rating: number, review: string): Promise<string | null> {
@@ -674,12 +712,12 @@ export function ListsScreen({
     if (row.rating === null) return "Couldn't save. Try again.";
     const shown = { rating: row.rating, review: row.review };
     const actedOn: ActedOn = { row, filters: loaded };
-    const result = await write(ref, () => editRatingAction(ref, rating, review, shown));
-    if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
-    place(ref, result.value.current, actedOn);
-    setSheet(null);
-    show("Rating saved", undoer(ref, result.value, actedOn), keyOf(row));
-    return null;
+    return saveFromSheet(ref, ratingEdit(ref, rating, review, shown), (result) => {
+      if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
+      place(ref, result.value.current, actedOn);
+      show("Rating saved", undoer(ref, result.value, actedOn), keyOf(row));
+      return null;
+    });
   }
 
   async function addToWatchlist(row: ListRow) {
@@ -696,7 +734,7 @@ export function ListsScreen({
     // its first page (issue 166).
     const move = (prev: Lists) => (prev.passed.rows.some((r) => keyOf(r) === key) ? showMoved(prev, row, "watchlist") : prev);
     updateLists(move);
-    const result = await write(ref, () => addToWatchlistAction(ref), move);
+    const result = await write(ref, listsWatchlist(ref), move);
     if (!result.ok) {
       // Back on Passed, where its own time sorts it: where it was.
       place(ref, rowAsRecord(row), actedOn);

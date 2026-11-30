@@ -9,14 +9,25 @@ import { toTitleId } from "@/core/title-id";
 import type { TitleStatus } from "@/core/types";
 import { RatingSheet } from "../../../_components/rating-sheet";
 import { Stars } from "../../../_components/stars";
-import { markSeenAction, sortCardAction, undoCardSortAction, type DeckActionResult, type SortKind } from "../../../_deck/actions";
+import type { DeckActionResult, SortKind } from "../../../_deck/saves";
 import { CardView } from "../../../_deck/card-view";
 import { DeckButtons } from "../../../_deck/deck-buttons";
 import { NoticePill, UndoPill } from "../../../_components/toast-pills";
 import { Screen } from "../../../_shell/screen";
-import { editRatingAction, removeRatingAction } from "../../../lists/actions";
 import { startTitleChange } from "../../../library-changes";
 import { applyTitleChange, markListsStale } from "../../../lists/shown";
+import {
+  bounded,
+  cardSort,
+  cardUndo,
+  deckSeen,
+  NO_ANSWER_REMOVE,
+  NO_ANSWER_SAVE,
+  NO_ANSWER_UNDO,
+  ratingEdit,
+  ratingRemove,
+  type TitleSave,
+} from "../../../title-saves";
 import { undoAfterFailedTap, undoAfterFailedUndo } from "./kept-undo";
 import { SimilarRow } from "./similar-row";
 import { Reviews } from "./your-review";
@@ -26,12 +37,16 @@ import { Reviews } from "./your-review";
 // Edit rating (issue 43), and shows the user's own rating (the status line) and the whole of their review (at the very
 // bottom of the screen), readable without opening the editor (issue 228). The other difference: the card stays on screen
 // after a tap, showing where the title now is, since there is no next card.
-// Each button calls the same server action the deck does, and core decides
+// Each button sends its save to a JSON route the moment it is tapped, in the
+// title's own order (title-saves.ts, issue 113), and core decides
 // what it does to the title's row. Pass, Skip, and Watchlist show at once and
 // roll back with an error if the save fails, and the Undo that was on offer
 // at the tap is offered again (issue 44). Seen it waits for the save, like
 // the deck. Undo restores the row exactly as it was (VISION invariant 2), and
 // an Undo whose request got no answer, or that the server's own fault stopped, is offered again (issues 176, 211).
+// The buttons and the sheet wait a limited time for an answer (issue 41). Past it they come back with a message that
+// the save has no answer yet. The save carries on, and when its answer comes the card shows what it says, unless a
+// newer save from this card is the one to say it.
 // Every write marks the title in library-changes from the tap until it
 // settles, so Search, if Back reaches it meanwhile, shows no status for the
 // title until the server has the write (issue 187).
@@ -276,6 +291,61 @@ export function TitleScreen({ card }: { card: Card }) {
     }
   }
 
+  /** Counts this card's saves as each is sent, so an answer can tell whether a newer save has been made since. */
+  const writes = useRef(0);
+  /** Saves from the rating sheet whose answer it is still waiting for. */
+  const sheetWaits = useRef(0);
+
+  /**
+   * Sends one save and waits for `handle` to deal with its answer, for a limited time (issue 41). `handle` runs once,
+   * when the answer comes (null: no readable answer came), however late, and is told whether this is still the
+   * card's latest save. An answer to an older one must not change what the card shows: the newer save's answer
+   * will. The same save made again while the first is on its way sends nothing: it waits on the first (bounded-saves).
+   * `onLate` gets what `handle` returned when the answer came with nothing waiting for it.
+   */
+  function send<R, T>(
+    save: TitleSave<R>,
+    handle: (result: R | null, latest: boolean, slow: boolean) => T,
+    onLate?: (handled: T) => void,
+  ) {
+    return bounded.run(
+      save.signature,
+      (wait) =>
+        write(async () => {
+          const mine = ++writes.current;
+          const result = await save.send();
+          const latest = mine === writes.current;
+          // No answer at all, after the card said so: the save may have landed. Read the title again when clear.
+          if (result === null && wait.slow && latest) showTrueState({});
+          return handle(result, latest, wait.slow);
+        }),
+      onLate,
+    );
+  }
+
+  /**
+   * A save from the rating sheet. `handle` resolves to the sheet's error, or null when the sheet should close. With
+   * no answer in time, the sheet gets `noAnswer`, so its buttons come back with the rating and review still there.
+   * If the save then lands, the sheet closes, unless it is waiting on another save, whose answer it shows. A late
+   * error shows as a notice.
+   */
+  async function sendFromSheet<R>(
+    save: TitleSave<R>,
+    noAnswer: string,
+    handle: (result: R | null, latest: boolean) => string | null,
+  ): Promise<string | null> {
+    const opened = sheet;
+    sheetWaits.current++;
+    const waited = await send(save, handle, (late) => {
+      if (late !== null) fail(late);
+      else if (sheetWaits.current === 0) setSheet((open) => (open === opened ? null : open));
+    });
+    sheetWaits.current--;
+    if (waited.timedOut) return noAnswer;
+    if (waited.result === null) setSheet(null);
+    return waited.result;
+  }
+
   async function onTap(kind: SortKind) {
     if (busy) return;
     if (kind === "seen") {
@@ -295,15 +365,12 @@ export function TitleScreen({ card }: { card: Card }) {
     setState({ status: STATUS_OF[kind], rating: null, review: null, skipUntil: null });
     setToast(null);
     setBusy(true);
-    await write(async () => {
-      let result: DeckActionResult;
-      try {
-        // A Seen title's card shows no sort buttons, and core refuses to move a Seen title (issue 43). A refusal
-        // means the title was marked Seen elsewhere while this card was open.
-        result = await sortCardAction(kind, ref);
-      } catch {
-        result = { ok: false, error: "Couldn't save. Check your connection." };
-      }
+    // A Seen title's card shows no sort buttons, and core refuses to move a Seen title (issue 43). A refusal
+    // means the title was marked Seen elsewhere while this card was open.
+    const waited = await send(cardSort(kind, ref), (answer, latest) => {
+      // An older save's answer: the card already shows a newer tap, and that save's answer settles it.
+      if (!latest) return;
+      const result: DeckActionResult = answer ?? { ok: false, error: "Couldn't save. Check your connection." };
       setBusy(false);
       if (result.ok) done(kind, result.outcome);
       else {
@@ -313,6 +380,11 @@ export function TitleScreen({ card }: { card: Card }) {
         fail(result.error);
       }
     });
+    if (waited.timedOut) {
+      // The buttons come back. The card keeps showing the tap, which may still land, and its answer corrects it.
+      setBusy(false);
+      fail(NO_ANSWER_SAVE);
+    }
   }
 
   async function saveSeen(rating: number, review: string): Promise<string | null> {
@@ -321,21 +393,15 @@ export function TitleScreen({ card }: { card: Card }) {
     // only while it is not Seen yet (issue 65). Either way, a rating or review written elsewhere (another device)
     // is never silently overwritten.
     if (sheet?.mode === "edit") return editSeen(sheet.shown, rating, review);
-    return write(async () => {
-      let result: DeckActionResult;
-      try {
-        result = await markSeenAction(ref, rating, review === "" ? null : review);
-      } catch {
-        result = { ok: false, error: "Couldn't save. Check your connection." };
-      }
+    return sendFromSheet(deckSeen(ref, rating, review === "" ? null : review), NO_ANSWER_SAVE, (answer, latest) => {
+      const result: DeckActionResult = answer ?? { ok: false, error: "Couldn't save. Check your connection." };
       if (!result.ok) {
         // Marked Seen elsewhere: the card behind the sheet shows that now, and the sheet stays open with the
         // message, so a review the user typed is still there to copy. Cancel closes it.
-        if (result.stale) showTrueState(result);
+        if (result.stale && latest) showTrueState(result);
         return result.error;
       }
-      setSheet(null);
-      done("seen", result.outcome);
+      if (latest) done("seen", result.outcome);
       return null;
     });
   }
@@ -360,23 +426,17 @@ export function TitleScreen({ card }: { card: Card }) {
   }
 
   function editSeen(shown: EditShown, rating: number, review: string): Promise<string | null> {
-    return write(async () => {
-      let result: Awaited<ReturnType<typeof editRatingAction>>;
-      try {
-        result = await editRatingAction(ref, rating, review, shown);
-      } catch {
-        return "Couldn't save. Check your connection.";
-      }
+    return sendFromSheet(ratingEdit(ref, rating, review, shown), NO_ANSWER_SAVE, (result, latest) => {
+      if (result === null) return "Couldn't save. Check your connection.";
       if (result.ok) {
-        setSheet(null);
-        done("seen", result.value);
+        if (latest) done("seen", result.value);
         return null;
       }
       // Changed elsewhere (issues 79 and 103): taken off Seen, or still Seen with another rating or review. As for
       // Seen it above, the card behind shows where the title is now, and the sheet stays open with the message and
       // the text. It keeps what it opened with, so a second Save is refused too: saving over the other device's
       // change (a removal made on purpose, or a newer review) would erase something the user never saw.
-      if (result.stale) showTrueState(result);
+      if (result.stale && latest) showTrueState(result);
       return result.error;
     });
   }
@@ -386,15 +446,10 @@ export function TitleScreen({ card }: { card: Card }) {
    * the rating and review this sheet was opened with, so it never erases ones written elsewhere since.
    */
   function removeSeen(shown: EditShown): Promise<string | null> {
-    return write(async () => {
-      let result: Awaited<ReturnType<typeof removeRatingAction>>;
-      try {
-        result = await removeRatingAction(ref, shown.rating, shown.review);
-      } catch {
-        return "Couldn't remove. Check your connection.";
-      }
+    return sendFromSheet(ratingRemove(ref, shown.rating, shown.review), NO_ANSWER_REMOVE, (result, latest) => {
+      if (result === null) return "Couldn't remove. Check your connection.";
       if (result.ok) {
-        setSheet(null);
+        if (!latest) return null;
         landed(result.value.current);
         refreshWhenClear.current = false; // as in done(): the true row is here, and a reload would drop the Undo toast
         setState(cardUserState(ref, result.value.current, new Date()));
@@ -403,11 +458,12 @@ export function TitleScreen({ card }: { card: Card }) {
         return null;
       }
       if (!result.stale) return result.error;
-      // Changed elsewhere since the sheet opened: close it, show where the title is now, and say why nothing was
-      // removed. The sheet doesn't stay open, since its rating and review are no longer the stored ones.
-      setSheet(null);
-      showTrueState(result);
-      fail(result.error);
+      // Changed elsewhere since the sheet opened: close it (a null here does), show where the title is now, and say
+      // why nothing was removed. The sheet doesn't stay open, since its rating and review are no longer the stored ones.
+      if (latest) {
+        showTrueState(result);
+        fail(result.error);
+      }
       return null;
     });
   }
@@ -420,22 +476,19 @@ export function TitleScreen({ card }: { card: Card }) {
     setToast(null);
     setState(cardUserState(ref, outcome.previous, new Date()));
     setBusy(true);
-    await write(async () => {
-      let result: DeckActionResult;
+    const waited = await send(cardUndo(ref, outcome), (answer, latest, slow) => {
+      if (!latest) return;
       // No answer came back (a dropped connection), as against an answer that refused the Undo.
-      let unanswered = false;
-      try {
-        result = await undoCardSortAction(ref, outcome);
-      } catch {
-        unanswered = true;
-        result = { ok: false, error: "Couldn't undo. Check your connection." };
-      }
+      const unanswered = answer === null;
+      const result: DeckActionResult = answer ?? { ok: false, error: "Couldn't undo. Check your connection." };
       setBusy(false);
       if (result.ok) {
         landed(result.outcome.current);
         refreshWhenClear.current = false; // as in done(): the true row is here
         setState(cardUserState(ref, result.outcome.current, new Date()));
         setNotice(null);
+        // The Undo offered again when this one's wait ran out is spent now.
+        if (slow) setToast(null);
       } else {
         setState(after);
         // Refused because the title changed since (another device): `after` is stale too, so show where it is now
@@ -446,6 +499,15 @@ export function TitleScreen({ card }: { card: Card }) {
         fail(result.error);
       }
     });
+    if (waited.timedOut) {
+      // The buttons come back, the card shows the title where it was before the Undo, and the same Undo is offered
+      // again. Tapped while the first is still on its way, it waits on that one and sends nothing new. If the first
+      // lands after all, the card shows it then.
+      setBusy(false);
+      setState(after);
+      setToast(undoAfterFailedUndo(spent, { unanswered: true }, () => ++seq.current));
+      fail(NO_ANSWER_UNDO);
+    }
   }
 
   function back() {

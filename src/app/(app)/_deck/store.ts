@@ -20,8 +20,10 @@
 // the deck starts.
 //
 // The paging rules (dedupe, when to ask for more, stale cursors, refresh) are
-// core's (src/core/deck-queue). This file only sequences fetches and server
-// actions and holds what the screen shows.
+// core's (src/core/deck-queue). This file only sequences fetches and saves
+// and holds what the screen shows. Every save goes to a JSON route the moment
+// it is made (title-saves.ts, issues 106 and 113), and the buttons wait a
+// limited time for an answer (issue 41).
 
 import { useSyncExternalStore } from "react";
 import { undoAfterFailedUndo } from "../title/[mediaType]/[tmdbId]/kept-undo";
@@ -65,7 +67,9 @@ import { toTitleId } from "@/core/title-id";
 import type { ChoiceSaveResult } from "@/app/api/deck/choice/route";
 import type { HiddenResponse } from "@/app/api/deck/hidden/route";
 import type { DeckResponse } from "@/app/api/deck/route";
-import { markSeenAction, undoSortAction, type DeckActionResult, type SortKind } from "./actions";
+import { postSave } from "@/lib/post-save";
+import { bounded, deckSeen, deckSort, deckUndo, NO_ANSWER_SAVE, NO_ANSWER_UNDO, type TitleSave } from "../title-saves";
+import type { DeckActionResult, SortKind } from "./saves";
 
 /** How long the Undo toast stays up. An error notice stays until dismissed or the next sort. */
 const TOAST_MS = 4500;
@@ -383,11 +387,19 @@ interface ChoiceSave {
  */
 const choiceSaves = latestSave<ChoiceSave, ChoiceSaveResult>(
   ({ choice }) =>
-    postSave<ChoiceSaveResult>("/api/deck/choice", { choice }).catch(
-      (): ChoiceSaveResult => ({ ok: false, error: "Couldn't save your mode and filters. Check your connection." }),
+    postSave("/api/deck/choice", { choice }).then(
+      (answer) => readChoiceResult(answer) ?? { ok: false, error: "Couldn't save your mode and filters. Check your connection." },
     ),
   settleChoice,
 );
+
+/** A choice save's answer, checked. Undefined when no readable answer came. */
+function readChoiceResult(answer: unknown): ChoiceSaveResult | undefined {
+  if (typeof answer !== "object" || answer === null) return undefined;
+  const a = answer as Record<string, unknown>;
+  if (a.ok === true) return { ok: true };
+  return a.ok === false && typeof a.error === "string" ? { ok: false, error: a.error } : undefined;
+}
 
 /** Saves a choice to the profile, behind any save on its way. */
 function saveChoice(choice: DeckChoice) {
@@ -424,27 +436,11 @@ function settleChoice({ choice, seq, gen }: ChoiceSave, result: ChoiceSaveResult
 }
 
 /**
- * Sends one save to its route. keepalive lets the request finish after the
- * page is gone (a reload, a closed home-screen app), so a save already sent
- * is never lost with the page (issue 106). Rejects on a network failure or a
- * reply that is not JSON, which each caller turns into its error notice.
- */
-async function postSave<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    cache: "no-store",
-    keepalive: true,
-  });
-  return (await res.json()) as T;
-}
-
-/**
  * The page is going away, or may be about to (hidden: iOS can close a
- * home-screen app in the background without another event). Sorts never wait,
- * so the only thing left to send is a choice queued behind another choice
- * save. It leaves now. If the page lives on, its answer is handled as usual.
+ * home-screen app in the background without another event). A choice queued
+ * behind another choice save leaves now. If the page lives on, its answer is
+ * handled as usual. A save for a title waiting behind another one for the
+ * same title leaves the same way (title-saves.ts).
  */
 export function flushSaves() {
   choiceSaves.flush();
@@ -743,9 +739,11 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
 
   // Search shows no status for the title until the save settles (library-changes, issue 191).
   const finishChange = startTitleChange(toTitleId(card));
-  // Sent now, never queued, so a reload or a closed app right after the tap can't drop it (issue 106).
-  const pending = postSave<SortResult>("/api/deck/sort", { kind, title: toTitleId(card) })
-    .catch((): SortResult => ({ ok: false, error: "Couldn't save. Check your connection." }))
+  // Sent now, so a reload or a closed app right after the tap can't drop it (issue 106). It waits only behind
+  // another save for this same title (title-saves.ts), which a Discover card almost never has.
+  const pending = deckSort(kind, toTitleId(card))
+    .send()
+    .then((answer): SortResult => answer ?? { ok: false, error: "Couldn't save. Check your connection." })
     .then((result) => {
       // Search, and a "You might also like" row kept for Back, read the title again (library-changes).
       finishChange();
@@ -789,18 +787,41 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
  * behind the sheet, since the title is on a list (VISION invariant 3). The
  * sheet stays open with the message, so a review the user typed is still
  * there to copy (issue 74). Cancel closes it.
+ *
+ * The sheet waits a limited time (issue 41). After that this resolves to a
+ * message that the save has no answer yet, so the sheet gives its buttons
+ * back with everything typed still there, and the save carries on. When its
+ * answer comes with nobody waiting, `onLate` gets what the sheet would have:
+ * null once saved (the card has left, so the sheet should close), or the
+ * error, which also shows as a notice. Save tapped again with the same rating
+ * and review meanwhile sends nothing new: it waits on the same save.
  */
-export async function markCardSeen(card: DeckPageCard, rating: number, review: string | null): Promise<string | null> {
+export async function markCardSeen(
+  card: DeckPageCard,
+  rating: number,
+  review: string | null,
+  onLate?: (error: string | null) => void,
+): Promise<string | null> {
+  const gen = generation;
+  const save = deckSeen(toTitleId(card), rating, review);
+  const waited = await bounded.run(
+    save.signature,
+    () => saveCardSeen(card, save),
+    (error) => {
+      if (error !== null && gen === generation) showNotice(error);
+      onLate?.(error);
+    },
+  );
+  return waited.timedOut ? NO_ANSWER_SAVE : waited.result;
+}
+
+/** Sends a Seen it save and handles its answer, whenever it comes. Resolves to the error, or null once saved. */
+async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult>): Promise<string | null> {
   const gen = generation;
   const key = titleKey(card);
   touch(key);
   const finishChange = startTitleChange(toTitleId(card));
-  let result: DeckActionResult;
-  try {
-    result = await markSeenAction(toTitleId(card), rating, review);
-  } catch {
-    result = { ok: false, error: "Couldn't save. Check your connection." };
-  }
+  const result: DeckActionResult = (await save.send()) ?? { ok: false, error: "Couldn't save. Check your connection." };
   touch(key);
   finishChange();
   if (!result.ok && !result.stale) return result.error;
@@ -849,35 +870,64 @@ export async function undoLastSort() {
   const queue = known ? afterUndo(state.queue, sort.card, known.previous, new Date()) : returnToFront(state.queue, sort.card);
   set({ toast: null, undoing: true, queue });
 
-  // Search shows no status for the title until the Undo settles (library-changes, issue 191).
+  // Search shows no status for the title until the Undo settles (library-changes, issue 191): until its request
+  // ends, however late, or until this try ends without one of its own.
   const finishChange = startTitleChange(toTitleId(sort.card));
+  let sent = false;
 
   let undone: DeckActionResult;
-  // No answer came back (a dropped connection), as against an answer that refused the Undo (issue 176).
+  // No answer came back (a dropped connection, or none within the time the buttons wait), as against an answer that
+  // refused the Undo (issue 176).
   let unanswered = false;
+  // What this try put on screen after its wait ran out, for the answer that comes later (undoneLate).
+  const shown: { notice?: number; again?: LastSort } = {};
   try {
-    const done = await sort.pending;
-    // A failed sort already put the card back and said so.
-    if (!done.ok) return;
-    if (!known && gen === generation) {
-      // Only ever takes the card out: a settings change may have refreshed the queue since the tap.
-      const out = keepOutAfterUndo(state.queue, sort.card, done.outcome.previous, new Date());
-      if (out !== state.queue) {
-        set({ queue: out });
-        preload();
-        void fill();
+    // The buttons wait a limited time for the sort's own save (issue 41). Past it, nothing is sent: the Undo is
+    // offered again below, and by then the save has usually answered.
+    const sorted = await bounded.run(`sort before undo ${sort.id}`, () => sort.pending);
+    if (sorted.timedOut) {
+      unanswered = true;
+      undone = { ok: false, error: "Couldn't undo: the save has no answer yet. Try again." };
+    } else {
+      const done = sorted.result;
+      // A failed sort already put the card back and said so.
+      if (!done.ok) return;
+      if (!known && gen === generation) {
+        // Only ever takes the card out: a settings change may have refreshed the queue since the tap.
+        const out = keepOutAfterUndo(state.queue, sort.card, done.outcome.previous, new Date());
+        if (out !== state.queue) {
+          set({ queue: out });
+          preload();
+          void fill();
+        }
+      }
+      const save = deckUndo(toTitleId(sort.card), done.outcome);
+      // An Undo offered again and tapped while its first request is still on its way sends nothing new: it waits
+      // on that request (bounded-saves).
+      const waited = await bounded.run(
+        save.signature,
+        () => {
+          sent = true;
+          return save.send().finally(finishChange);
+        },
+        (late) => undoneLate(sort, late, done.outcome.previous, shown, gen),
+      );
+      if (waited.timedOut) {
+        unanswered = true;
+        undone = { ok: false, error: NO_ANSWER_UNDO };
+      } else if (waited.result === null) {
+        unanswered = true;
+        undone = { ok: false, error: "Couldn't undo. Check your connection." };
+      } else {
+        undone = waited.result;
       }
     }
-    undone = await undoSortAction(toTitleId(sort.card), done.outcome);
-  } catch {
-    unanswered = true;
-    undone = { ok: false, error: "Couldn't undo. Check your connection." };
   } finally {
-    // Settled: a check sent while the Undo was on its way may have read the
-    // old row, so it must still leave the title alone (touch) once
-    // undoingKey no longer covers it.
+    // Settled, or no longer waited for: a check sent while the Undo was on
+    // its way may have read the old row, so it must still leave the title
+    // alone (touch) once undoingKey no longer covers it.
     touch(key);
-    finishChange();
+    if (!sent) finishChange();
     if (undoingKey === key) undoingKey = null;
     if (gen === generation) set({ undoing: false });
   }
@@ -890,6 +940,7 @@ export async function undoLastSort() {
   // The sort stands, so the card leaves the deck again.
   set({ queue: removeCard(state.queue, sort.card) });
   const notice = showNotice(undone.error);
+  shown.notice = notice;
   // An Undo that got no answer, or that the server's own fault stopped (`retry`), is offered again, the same sort
   // with the same outcome, so it can be tried again (issues 176 and 211, the title card's rule: kept-undo.ts). Not when the Undo window ended meanwhile
   // (new settings, dropUndo), or another Undo is on offer. A new user never gets here: reset() moves the generation,
@@ -898,8 +949,34 @@ export async function undoLastSort() {
   const again = undoAfterFailedUndo<LastSort>({ ...sort, displaced: null, failedUndoNotice: notice }, { unanswered, retry: undone.retry }, () => ++nextId);
   if (!again) return;
   lastSort = again;
+  shown.again = again;
   // The toast's id is the sort's, so the toast running out ends this Undo too (dismissToast).
   showToast(again.message, again.id);
+}
+
+/**
+ * An Undo's answer came after its wait ran out, when the screen had already said it had no answer, taken the card
+ * out again, and offered the Undo again. If it undid the sort, the screen catches up: the notice and the offered
+ * Undo go, and the card comes back unless the state it was put back to keeps it out of the deck (core's afterUndo).
+ * A refusal shows its own words in place of "no answer yet". No readable answer at all changes nothing.
+ */
+function undoneLate(
+  sort: LastSort,
+  late: DeckActionResult | null,
+  previous: UndoInput["previous"],
+  shown: { notice?: number; again?: LastSort },
+  gen: number,
+) {
+  if (gen !== generation || late === null) return;
+  touch(titleKey(sort.card));
+  if (!late.ok) {
+    if (shown.notice !== undefined && state.notice?.id === shown.notice) showNotice(late.error);
+    return;
+  }
+  if (shown.notice !== undefined) dismissNotice(shown.notice);
+  if (shown.again && lastSort === shown.again) dropUndo();
+  set({ queue: afterUndo(state.queue, sort.card, previous, new Date()) });
+  preload();
 }
 
 /** For keys and comparisons in components. */

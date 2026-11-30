@@ -1,16 +1,16 @@
-"use server";
-
-// Server actions behind the deck's four buttons and its Undo. Thin glue
-// (CLAUDE.md rule 3): each resolves the user from the session cookie, never
-// from client input, calls the library core, and words core's typed errors
-// for the screen. Every check (the title, the rating, the review, the undo's
-// compare-and-set) lives in core.
+// The saves behind the deck's four buttons and its Undo, on Discover and on a
+// title card. Thin glue (CLAUDE.md rule 3): each resolves the user from the
+// session cookie, never from client input, calls the library core, and words
+// core's typed errors for the screen. Every check (the title, the rating, the
+// review, the undo's compare-and-set) lives in core.
 //
-// Server actions from one page run one at a time, in order, so on a title card
-// an Undo always reaches the server after the sort it undoes. Discover sends
-// its sorts and its mode and filters through routes instead (src/app/api/deck/
-// sort and choice, issue 106), which call the functions here. Its Undo waits
-// for the sort's answer before it is sent.
+// A plain server module, not a server action file: the screens reach these
+// functions through JSON routes (src/app/api/deck and src/app/api/title),
+// each sent with fetch's keepalive the moment its button is tapped (issues 106
+// and 113). Next.js sends a page's server actions one at a time, and the ones
+// still waiting in the browser were lost when the page reloaded or closed.
+// The screens keep two saves for one title in order themselves
+// (title-saves.ts): the second leaves when the first has answered.
 
 import {
   getTitleState,
@@ -131,15 +131,16 @@ async function run(
   undoOf: UndoRefusal | null = null,
 ): Promise<DeckActionResult> {
   const undo = card === null;
-  const user = await getCurrentUserForRequest();
-  if (!user) return { ok: false, error: SIGNED_OUT };
-  /** A stale refusal, with the title's row as it is now when it is wanted and could be read. */
-  const staleResult = async (error: string, ref: TitleId, readCurrent: boolean): Promise<DeckActionResult> => {
-    if (!readCurrent) return { ok: false, error, stale: true };
-    const now = await getTitleState(user.id, ref).catch(() => null);
-    return { ok: false, error, stale: true, ...(now?.ok ? { current: now.value } : {}) };
-  };
   try {
+    // The session read is a database read too, so it sits inside the try (issue 41).
+    const user = await getCurrentUserForRequest();
+    if (!user) return { ok: false, error: SIGNED_OUT };
+    /** A stale refusal, with the title's row as it is now when it is wanted and could be read. */
+    const staleResult = async (error: string, ref: TitleId, readCurrent: boolean): Promise<DeckActionResult> => {
+      if (!readCurrent) return { ok: false, error, stale: true };
+      const now = await getTitleState(user.id, ref).catch(() => null);
+      return { ok: false, error, stale: true, ...(now?.ok ? { current: now.value } : {}) };
+    };
     const result = await fn(user.id);
     if (result.ok) return { ok: true, outcome: result.value };
     if (card && result.error.code === "wrong_state") {
@@ -233,9 +234,9 @@ export async function undoCardSortAction(ref: TitleId, outcome: UndoInput): Prom
 /** Saves the Discover mode and filters to the profile, so they follow the user across devices. Core validates the choice. */
 export async function saveDeckChoiceAction(choice: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
   const failed = { ok: false as const, error: "Couldn't save your mode and filters. Try again." };
-  const user = await getCurrentUserForRequest();
-  if (!user) return { ok: false, error: SIGNED_OUT };
   try {
+    const user = await getCurrentUserForRequest();
+    if (!user) return { ok: false, error: SIGNED_OUT };
     const result = await saveDeckChoice(user.id, choice);
     if (result.ok) return { ok: true };
     if (result.error.code === "unknown_user" || result.error.code === "invalid_user") return { ok: false, error: SIGNED_OUT };
