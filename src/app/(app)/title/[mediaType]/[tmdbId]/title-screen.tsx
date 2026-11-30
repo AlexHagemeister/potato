@@ -440,7 +440,7 @@ export function TitleScreen({ card }: { card: Card }) {
         // (issue 49). Any other failure changed nothing that the card knows of, so `after` stays. An Undo that got
         // no answer is offered again, to try once the connection is back (issue 176).
         if (result.stale) showTrueState(result);
-        setToast(undoAfterFailedUndo(spent, unanswered, () => ++seq.current));
+        setToast(undoAfterFailedUndo(spent, { unanswered, retry: result.retry },() => ++seq.current));
         fail(result.error);
       }
     });

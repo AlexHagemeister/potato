@@ -448,6 +448,34 @@ describe("a failed Undo leaves the state honest", () => {
     expect(top()).toBe(101);
   });
 
+  test("the server's own error (nothing written): the Undo is offered again and can be tried", async () => {
+    store.sortCard("pass", CARDS[0]);
+    const outcome = { previous: null, current: row(101, {}) };
+    answerSort(0, { ok: true, outcome });
+    await settle();
+    undoAnswer = async () => ({ ok: false, retry: true, error: "Couldn't undo. Try again." });
+    await store.undoLastSort();
+    expect(snapshot().notice?.message).toBe("Couldn't undo. Try again.");
+    expect(snapshot().toast?.message).toBe("Passed");
+    expect(queued(101)).toBe(false);
+    undoAnswer = async () => ({ ok: true, outcome: { previous: null, current: null } });
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(2);
+    expect(undosSent()[1].outcome).toEqual(outcome);
+    expect(top()).toBe(101);
+  });
+
+  test("a refusal (the title changed since): no Undo is offered again", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+    undoAnswer = async () => ({ ok: false, stale: true, error: "Couldn't undo: this title changed since." });
+    await store.undoLastSort();
+    expect(snapshot().toast).toBeNull();
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(1);
+  });
+
   test("thrown, then the retry is refused (the first try had landed): the sort's Undo is spent and its error shows", async () => {
     store.sortCard("pass", CARDS[0]);
     answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });

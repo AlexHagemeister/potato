@@ -21,13 +21,12 @@ export function undoAfterFailedTap<T extends { id: number }>(kept: T | null, fai
 }
 
 /**
- * The toast to show after an Undo failed (issue 176): the Undo just tapped, as a new toast with the same stored
- * outcome, when its request got no answer at all (a dropped connection), so it can be tried again once the
- * connection is back. After Remove rating, that Undo is the only way back to the rating and review. Null when the
- * server answered: a refusal because the title changed, or bad input, would be refused the same way again. One
- * answered failure is not like that: the server's own error ("Couldn't undo. Try again."), after which nothing was
- * written and a retry would be as safe as here. It brings no Undo back either, by choice (PR 190, judgment call 5),
- * so that message asks for a retry the card no longer offers. Whether to offer it there too is open (issue 176).
+ * The toast to show after an Undo failed (issues 176 and 211): the Undo just tapped, as a new toast with the same
+ * stored outcome, when it can be tried again: its request got no answer at all (`unanswered`, a dropped
+ * connection), or the server answered with its own error ("Couldn't undo. Try again.") after which nothing was
+ * written (`retry`), so that message always has an Undo behind it. After Remove rating, that Undo is the only way
+ * back to the rating and review. Null when the server refused it: because the title changed, or bad input, it
+ * would be refused the same way again.
  *
  * Trying again is safe even when the first request did reach the server and its answer was lost. The row is then
  * already the one the Undo restores, no longer the one the action left, so core's compare-and-set refuses the second
@@ -40,6 +39,10 @@ export function undoAfterFailedTap<T extends { id: number }>(kept: T | null, fai
  * The deck's Undo (`_deck/store.ts`, undoLastSort) uses this rule too. Its Undo never restores a removal: the deck's
  * actions only write a row.
  */
-export function undoAfterFailedUndo<T extends { id: number }>(spent: T, unanswered: boolean, nextId: () => number): T | null {
-  return unanswered ? { ...spent, id: nextId() } : null;
+export function undoAfterFailedUndo<T extends { id: number }>(
+  spent: T,
+  failure: { unanswered?: boolean; retry?: boolean },
+  nextId: () => number,
+): T | null {
+  return failure.unanswered || failure.retry ? { ...spent, id: nextId() } : null;
 }

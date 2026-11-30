@@ -894,7 +894,7 @@ export async function undoLastSort() {
   // (new settings, dropUndo), or another Undo is on offer. A new user never gets here: reset() moves the generation,
   // checked above.
   if (undoWindow !== windowAtTap || lastSort !== null) return;
-  const again = undoAfterFailedUndo<LastSort>({ ...sort, displaced: null, failedUndoNotice: notice }, unanswered, () => ++nextId);
+  const again = undoAfterFailedUndo<LastSort>({ ...sort, displaced: null, failedUndoNotice: notice }, { unanswered, retry: undone.retry }, () => ++nextId);
   if (!again) return;
   lastSort = again;
   // The toast's id is the sort's, so the toast running out ends this Undo too (dismissToast).

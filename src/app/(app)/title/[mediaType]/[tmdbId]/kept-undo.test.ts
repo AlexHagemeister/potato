@@ -46,16 +46,22 @@ describe("undoAfterFailedTap", () => {
 
 describe("undoAfterFailedUndo", () => {
   test("no answer (a dropped connection): the Undo comes back as a new toast holding the very same outcome", () => {
-    const back = undoAfterFailedUndo(kept, true, next);
+    const back = undoAfterFailedUndo(kept, { unanswered: true }, next);
     expect(back).toEqual({ id: 8, message: "Rating removed", outcome });
     // The same outcome object: a second try sends exactly what the first did, and core's compare-and-set decides.
     expect(back?.outcome).toBe(outcome);
     expect(kept.id).toBe(7);
   });
 
+  test("the server's own error with nothing written (retry): the Undo comes back with the same outcome", () => {
+    const back = undoAfterFailedUndo(kept, { retry: true }, next);
+    expect(back).toEqual({ id: 8, message: "Rating removed", outcome });
+    expect(back?.outcome).toBe(outcome);
+  });
+
   test("an answer that refused it: nothing comes back, and no id is used", () => {
     let used = 0;
-    expect(undoAfterFailedUndo(kept, false, () => ++used)).toBeNull();
+    expect(undoAfterFailedUndo(kept, {}, () => ++used)).toBeNull();
     expect(used).toBe(0);
   });
 });

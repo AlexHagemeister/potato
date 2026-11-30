@@ -40,8 +40,10 @@ export type DeckActionResult =
    * `stale` means the title changed elsewhere (another device, the AI connection) and nothing was saved, or for an
    * Undo, nothing was undone.
    * `current` is the title's row as it is now, when it could be read, so a card can show where the title is.
+   * `retry` marks an Undo the server's own error stopped with nothing written (UNDO_TRY_AGAIN): it can be offered
+   * again (kept-undo.ts, issue 211).
    */
-  | { ok: false; error: string; stale?: boolean; current?: TitleRecord | null };
+  | { ok: false; error: string; stale?: boolean; retry?: boolean; current?: TitleRecord | null };
 
 /**
  * A card write refused because the title is Seen already, marked elsewhere (issues 65 and 74). One message per
@@ -73,6 +75,8 @@ const SIGNED_OUT = "You're signed out. Sign in again to save.";
  */
 const CHANGED_MEANWHILE = "Couldn't save: this title changed just now. Try again.";
 
+const UNDO_TRY_AGAIN = "Couldn't undo. Try again.";
+
 /** Presentation only: the words the screen shows for each core error. */
 function messageFor(error: CoreError, undo: boolean): string {
   switch (error.code) {
@@ -92,7 +96,7 @@ function messageFor(error: CoreError, undo: boolean): string {
       break;
   }
   console.error("deck action rejected:", error);
-  return undo ? "Couldn't undo. Try again." : "Couldn't save. Try again.";
+  return undo ? UNDO_TRY_AGAIN : "Couldn't save. Try again.";
 }
 
 /** How a card write words core's wrong_state (the title is somewhere the card didn't show), and whether to read the title's row for the screen. */
@@ -146,10 +150,11 @@ async function run(
       const changed = await readChangedElsewhere(user.id, undoOf.ref, result.error);
       return { ok: false, error, stale: true, ...(changed?.current !== undefined ? { current: changed.current } : {}) };
     }
-    return { ok: false, error: messageFor(result.error, undo) };
+    const error = messageFor(result.error, undo);
+    return { ok: false, error, ...(undo && error === UNDO_TRY_AGAIN ? { retry: true } : {}) };
   } catch (err) {
     console.error("deck action failed:", err);
-    return { ok: false, error: undo ? "Couldn't undo. Try again." : "Couldn't save. Try again." };
+    return undo ? { ok: false, error: UNDO_TRY_AGAIN, retry: true } : { ok: false, error: "Couldn't save. Try again." };
   }
 }
 
