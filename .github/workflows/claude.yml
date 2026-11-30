@@ -1,13 +1,18 @@
 name: claude
 
 # Runs Claude Code on GitHub when Alex mentions @claude in an issue or PR
-# (a comment, a review, or a new issue's title or body). It can reply, push a
-# branch, and open a PR. It never merges: every PR it opens still goes through
-# the CLAUDE.md review loop and in-app walk from a local session.
+# (a comment, a review, or a new issue's title or body). It can reply and push
+# a branch, then posts a "Create a PR" link for Alex to tap. It never merges:
+# every PR it starts still goes through the CLAUDE.md review loop and in-app
+# walk from a local session.
 #
 # Only Alex's own comments trigger it. Agents also post through Alex's
-# account, so a body that opens with "Agent:" never triggers it, even when it
+# account, so a body that opens with "Agent" never triggers it, even when it
 # mentions @claude.
+#
+# Not a sandbox: the allowed typecheck, lint, and test commands run code
+# Claude can edit, with a GitHub token in the environment. That is acceptable
+# only because Alex alone can start a run.
 
 on:
   issue_comment:
@@ -19,28 +24,30 @@ on:
   issues:
     types: [opened]
 
-# One run at a time per issue or PR. A second mention waits for the first.
-concurrency:
-  group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
-  cancel-in-progress: false
-
 jobs:
   claude:
     if: |
       github.actor == 'AlexHagemeister' && (
         (github.event_name == 'issue_comment' &&
           contains(github.event.comment.body, '@claude') &&
-          !startsWith(github.event.comment.body, 'Agent:')) ||
+          !startsWith(github.event.comment.body, 'Agent')) ||
         (github.event_name == 'pull_request_review_comment' &&
           contains(github.event.comment.body, '@claude') &&
-          !startsWith(github.event.comment.body, 'Agent:')) ||
+          !startsWith(github.event.comment.body, 'Agent')) ||
         (github.event_name == 'pull_request_review' &&
           contains(github.event.review.body, '@claude') &&
-          !startsWith(github.event.review.body, 'Agent:')) ||
+          !startsWith(github.event.review.body, 'Agent')) ||
         (github.event_name == 'issues' &&
           (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')) &&
-          !startsWith(github.event.issue.body, 'Agent:'))
+          !startsWith(github.event.issue.body, 'Agent'))
       )
+    # At job level, so only runs that pass the if: above join the group, and
+    # other comments on the thread can't cancel a queued mention. GitHub keeps
+    # one pending run per group: a third mention during a run replaces the
+    # second.
+    concurrency:
+      group: claude-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -71,6 +78,13 @@ jobs:
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Only Alex's comments and the bot's own reach Claude, so outside
+          # comments in a public thread can't steer it.
+          include_comments_by_actor: "AlexHagemeister,claude[bot]"
+          # acceptEdits makes --allowedTools a strict list (the default auto
+          # mode can run other tools when its own review passes).
           claude_args: |
-            --allowedTools "Bash(bun run typecheck),Bash(bun run lint),Bash(bun run test),Bash(bun test:*),Bash(git log:*),Bash(git diff:*),Bash(gh issue view:*),Bash(gh pr view:*),Bash(gh pr list:*)"
-            --append-system-prompt "You are running in GitHub Actions on the Potato repo, started by Alex from his phone. Follow CLAUDE.md, with these limits for this environment. You have no .env files, no database, no TMDB key, and no browser, so you cannot run the app, walk a flow, or run the database tests; never try to obtain secrets. Do the work, run typecheck, lint, and tests, and open a PR whose body follows CLAUDE.md, says it was built by the GitHub Action, and lists what still needs a local session: the fresh-agent review and the walk at 390 by 844. Never merge a PR, never push to main, never write or run a migration against any database, and never edit .github/workflows. Product calls stay Alex's: if the request needs one, ask in your reply instead of deciding. This repo is public, so nothing personal goes into code, commits, PRs, or comments."
+            --permission-mode acceptEdits
+            --allowedTools "Bash(bun run typecheck),Bash(bun run lint),Bash(bun run test),Bash(git log:*),Bash(git diff:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr diff:*),Bash(gh pr checks:*)"
+            --disallowedTools "Bash(gh pr merge:*),Bash(gh api:*),Bash(gh pr create:*)"
+            --append-system-prompt "You are running in GitHub Actions on the Potato repo, started by Alex from his phone. Follow CLAUDE.md, with these limits for this environment. You have no .env files, no database, no TMDB key, and no browser, so you cannot run the app, walk a flow, or run the database tests; never try to obtain secrets. Do the work on your branch, run typecheck, lint, and tests, then post the Create a PR link. Draft the PR body per CLAUDE.md: it must open with 'Agent:' (Alex's account creates the PR, and only text without that marker counts as his ruling), say it was built by the GitHub Action, and list what still needs a local session: the fresh-agent review and the walk at 390 by 844. Never merge, never push to main, never write or run a migration against any database, and never edit .github/workflows. Never write a bare @claude mention in anything you post. Product calls stay Alex's: if the request needs one, ask in your reply instead of deciding. This repo is public, so nothing personal goes into code, commits, PRs, or comments."
