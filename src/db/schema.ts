@@ -17,6 +17,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -227,3 +228,35 @@ export const featureFlagReleases = pgTable("feature_flag_releases", {
   flag: text("flag").primaryKey(),
   releasedAt: timestamp("released_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------------------
+// Usernames (issue 222, the first slice of Friends, issue 221). The handle
+// friends find each other by. A user has at most one, and none until they
+// pick one: no row means no username. It has its own table so the users
+// table stays Better Auth's alone, and adding it touched no existing row.
+// ---------------------------------------------------------------------------
+
+/**
+ * One row per user who has picked a username. core/usernames owns it.
+ *
+ * The check holds the whole rule (3 to 20 lowercase letters, digits, or
+ * underscores), so every stored name is lowercase and the unique index is
+ * unique in any letter case. The index, not a read before the write, is what
+ * refuses a taken name, so two claims at the same moment can't both win.
+ * Changing a username updates the row in place, which frees the old name.
+ */
+export const usernames = pgTable(
+  "usernames",
+  {
+    userId: text("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    username: text("username").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("usernames_username_idx").on(t.username),
+    check("usernames_username_check", sql`${t.username} ~ '^[a-z0-9_]{3,20}$'`),
+  ],
+);

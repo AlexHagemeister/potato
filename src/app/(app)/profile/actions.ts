@@ -6,7 +6,9 @@
 
 import { changeCountry, getProfileSettings, type ProfileSettings, type StreamingService } from "@/core/settings/profile";
 import { updateUserSettings, type CoreError, type Result } from "@/core/library";
+import { setUsername } from "@/core/usernames";
 import { getCurrentUserForRequest } from "@/lib/current-user";
+import { usernameErrorMessage } from "./username-copy";
 
 export type ActionResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -22,6 +24,13 @@ function messageFor(error: CoreError): string {
       return "There's no streaming data for that country.";
     case "too_many_services":
       return `You can save up to ${error.max} services.`;
+    case "invalid_username":
+    case "username_taken":
+      return usernameErrorMessage(error) ?? "Couldn't save that. Try again.";
+    case "feature_off":
+      // The expected refusal for an account without the flag, not a fault:
+      // the usual wording, which names no feature, and nothing logged.
+      return "Couldn't save that. Try again.";
     default:
       // invalid_settings and the rest carry developer wording, not screen copy.
       console.error("profile action rejected:", error);
@@ -81,4 +90,14 @@ export async function saveServicesAction(providerIds: number[]): Promise<ActionR
     const saved = await updateUserSettings(userId, { providerIds });
     return saved.ok ? { ok: true, value: null } : saved;
   });
+}
+
+/**
+ * Sets or changes the signed-in user's username (issue 222) and returns it as
+ * saved. Core checks the `friends` flag, the rule, and whether the name is
+ * taken. With the flag off for the account it answers the usual "Couldn't
+ * save that" and saves nothing.
+ */
+export async function setUsernameAction(username: string): Promise<ActionResult<string>> {
+  return run((userId) => setUsername(userId, username));
 }

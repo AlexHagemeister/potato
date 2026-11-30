@@ -4,6 +4,7 @@
 // broken invariant), never bad input.
 
 import type { TitleStatus } from "./types";
+import type { UsernameProblem } from "./usernames/rule";
 
 export type CoreError =
   /** The user id is empty or not a string. */
@@ -70,6 +71,10 @@ export type CoreError =
   | { code: "unknown_country"; country: string }
   /** The change saves more streaming services than one user may keep. */
   | { code: "too_many_services"; max: number }
+  /** The username breaks the rule in usernames/rule.ts. `reason` says how. */
+  | { code: "invalid_username"; reason: UsernameProblem }
+  /** Another user holds this username. The user keeps the one they had, if any. */
+  | { code: "username_taken" }
   /**
    * The action belongs to a feature whose flag is off for this account
    * (core/flags, issue 230). Callers answer as if the feature did not exist:

@@ -11,3 +11,9 @@ export function pgErrorCode(error: unknown): string | undefined {
 
 /** foreign_key_violation: here, a user id with no users row. */
 export const FOREIGN_KEY_VIOLATION = "23503";
+
+/** unique_violation: a unique index already holds this value. */
+export const UNIQUE_VIOLATION = "23505";
+
+/** deadlock_detected: two statements each waited on the other, and Postgres ended this one. Nothing it wrote was kept. */
+export const DEADLOCK_DETECTED = "40P01";
