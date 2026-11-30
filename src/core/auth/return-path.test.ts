@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { isInAppPath } from "../in-app-path";
-import { returnedFromFailedSignIn, signInReturnPath } from "./return-path";
+import { SEARCH_QUERY_MAX_LENGTH } from "../search/constants";
+import { RETURN_PATH_MAX_LENGTH, returnedFromFailedSignIn, signInReturnPath, withoutSignInError } from "./return-path";
 
 describe("where sign-in returns to (issue 152)", () => {
   test("the page the visitor was on", () => {
@@ -87,15 +88,28 @@ describe("where sign-in returns to (issue 152)", () => {
   test("a very long address returns to the deck", () => {
     expect(signInReturnPath(`/${"a".repeat(5000)}`, "")).toBe("/");
     expect(signInReturnPath("/search", `?q=${"a".repeat(5000)}`)).toBe("/");
-    expect(signInReturnPath(`/${"a".repeat(199)}`, "")).toBe(`/${"a".repeat(199)}`);
-    expect(signInReturnPath(`/${"a".repeat(200)}`, "")).toBe("/");
+    expect(signInReturnPath(`/${"a".repeat(RETURN_PATH_MAX_LENGTH - 1)}`, "")).toBe(`/${"a".repeat(RETURN_PATH_MAX_LENGTH - 1)}`);
+    expect(signInReturnPath(`/${"a".repeat(RETURN_PATH_MAX_LENGTH)}`, "")).toBe("/");
+  });
+
+  test("the longest search the app takes survives in any script: the limit counts the encoded address", () => {
+    // Nine encoded characters each.
+    const cjk = "\u6620".repeat(SEARCH_QUERY_MAX_LENGTH);
+    const kept = signInReturnPath("/search", `?q=${encodeURIComponent(cjk)}`);
+    expect(new URLSearchParams(kept.slice("/search".length)).get("q")).toBe(cjk);
+    // Twelve encoded characters per emoji, which counts as two toward the search limit.
+    const emoji = "\u{1F3AC}".repeat(SEARCH_QUERY_MAX_LENGTH / 2);
+    const keptEmoji = signInReturnPath("/search", `?q=${encodeURIComponent(emoji)}`);
+    expect(new URLSearchParams(keptEmoji.slice("/search".length)).get("q")).toBe(emoji);
+    expect(signInReturnPath("/search", "?q=%E6%98%A0%E7%94%BB+%D0%BA%D0%B8%D0%BD%D0%BE")).toBe("/search?q=%E6%98%A0%E7%94%BB+%D0%BA%D0%B8%D0%BD%D0%BE");
+    expect(kept.length).toBeLessThanOrEqual(RETURN_PATH_MAX_LENGTH);
   });
 
   test("whatever goes in, what comes out is a path inside the app", () => {
     const inputs = ["", "/", "//", "\\", "/\\", "https://evil.example", "/ok", "/%2F", "/a/..", "javascript:1", "/x?y", "?", "#"];
     for (const pathname of inputs) {
       for (const search of inputs) {
-        expect(isInAppPath(signInReturnPath(pathname, search))).toBe(true);
+        expect(isInAppPath(signInReturnPath(pathname, search), RETURN_PATH_MAX_LENGTH)).toBe(true);
       }
     }
     // Not strings at all (the types forbid it; the browser can't produce it).
@@ -111,5 +125,13 @@ describe("coming back from a sign-in that did not finish (issue 18)", () => {
     expect(returnedFromFailedSignIn("")).toBe(false);
     expect(returnedFromFailedSignIn("?list=seen")).toBe(false);
     expect(returnedFromFailedSignIn("?errors=1")).toBe(false);
+  });
+
+  test("the address bar loses the error fields once the failure has been shown, and keeps the rest", () => {
+    expect(withoutSignInError("/title/movie/603", "?error=access_denied", "")).toBe("/title/movie/603");
+    expect(withoutSignInError("/lists", "?list=seen&error=x&error_description=No+thanks", "#top")).toBe("/lists?list=seen#top");
+    expect(withoutSignInError("/", "?error_description=x", "")).toBe("/");
+    expect(withoutSignInError("/lists", "?list=seen", "")).toBeNull();
+    expect(withoutSignInError("/", "", "")).toBeNull();
   });
 });

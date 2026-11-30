@@ -18,11 +18,14 @@ const DOT_SEGMENT_PATTERN = /\/\.{1,2}(?:[/?#]|$)/;
  * refused, though they stay in the app: a "//" anywhere and dot segments
  * ("/.//example.com" resolves to "/example.com"), so a typo fails the test
  * instead of landing on Not Found.
+ *
+ * `maxLength` is the longest path allowed. The default suits a hand-written
+ * path. The sign-in return address passes a larger one (auth/return-path.ts).
  */
-export function isInAppPath(path: unknown): path is string {
+export function isInAppPath(path: unknown, maxLength = 200): path is string {
   return (
     typeof path === "string" &&
-    path.length <= 200 &&
+    path.length <= maxLength &&
     IN_APP_PATH_PATTERN.test(path) &&
     !path.includes("//") &&
     !DOT_SEGMENT_PATTERN.test(path)
