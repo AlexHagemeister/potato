@@ -23,8 +23,8 @@ export function undoAfterFailedTap<T extends { id: number }>(kept: T | null, fai
 /**
  * The toast to show after an Undo failed (issues 176 and 211): the Undo just tapped, as a new toast with the same
  * stored outcome, when it can be tried again: its request got no answer at all (`unanswered`, a dropped
- * connection), or the server answered with its own error ("Couldn't undo. Try again.") after which nothing was
- * written (`retry`), so that message always has an Undo behind it. After Remove rating, that Undo is the only way
+ * connection), or the server's own fault (a thrown error, never a core refusal) stopped it with nothing written
+ * (`retry`, set only in actions.ts's catch), so that message always has an Undo behind it. After Remove rating, that Undo is the only way
  * back to the rating and review. Null when the server refused it: because the title changed, or bad input, it
  * would be refused the same way again.
  *

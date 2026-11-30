@@ -40,8 +40,9 @@ export type DeckActionResult =
    * `stale` means the title changed elsewhere (another device, the AI connection) and nothing was saved, or for an
    * Undo, nothing was undone.
    * `current` is the title's row as it is now, when it could be read, so a card can show where the title is.
-   * `retry` marks an Undo the server's own error stopped with nothing written (UNDO_TRY_AGAIN): it can be offered
-   * again (kept-undo.ts, issue 211).
+   * `retry` marks an Undo that the server's own fault (a thrown error, never an answered core error) stopped with
+   * nothing written: it can be offered again (kept-undo.ts, issue 211). Core's refusals are decided by their code
+   * (invalid_snapshot, invalid_title, invalid_move, ...), come out the same on every try, and never carry it.
    */
   | { ok: false; error: string; stale?: boolean; retry?: boolean; current?: TitleRecord | null };
 
@@ -150,8 +151,9 @@ async function run(
       const changed = await readChangedElsewhere(user.id, undoOf.ref, result.error);
       return { ok: false, error, stale: true, ...(changed?.current !== undefined ? { current: changed.current } : {}) };
     }
-    const error = messageFor(result.error, undo);
-    return { ok: false, error, ...(undo && error === UNDO_TRY_AGAIN ? { retry: true } : {}) };
+    // An answered core error is a refusal that comes out the same on every try, so it never sets `retry`. Only the
+    // catch below does: a fault of the server's own.
+    return { ok: false, error: messageFor(result.error, undo) };
   } catch (err) {
     console.error("deck action failed:", err);
     return undo ? { ok: false, error: UNDO_TRY_AGAIN, retry: true } : { ok: false, error: "Couldn't save. Try again." };

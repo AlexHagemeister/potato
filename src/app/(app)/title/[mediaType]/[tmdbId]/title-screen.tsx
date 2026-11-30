@@ -29,7 +29,7 @@ import { SimilarRow } from "./similar-row";
 // roll back with an error if the save fails, and the Undo that was on offer
 // at the tap is offered again (issue 44). Seen it waits for the save, like
 // the deck. Undo restores the row exactly as it was (VISION invariant 2), and
-// an Undo whose request got no answer is offered again (issue 176).
+// an Undo whose request got no answer, or that the server's own fault stopped, is offered again (issues 176, 211).
 // Every write marks the title in library-changes from the tap until it
 // settles, so Search, if Back reaches it meanwhile, shows no status for the
 // title until the server has the write (issue 187).
@@ -438,9 +438,9 @@ export function TitleScreen({ card }: { card: Card }) {
         setState(after);
         // Refused because the title changed since (another device): `after` is stale too, so show where it is now
         // (issue 49). Any other failure changed nothing that the card knows of, so `after` stays. An Undo that got
-        // no answer is offered again, to try once the connection is back (issue 176).
+        // no answer, or that the server's own fault stopped (`retry`), is offered again (issues 176 and 211).
         if (result.stale) showTrueState(result);
-        setToast(undoAfterFailedUndo(spent, { unanswered, retry: result.retry },() => ++seq.current));
+        setToast(undoAfterFailedUndo(spent, { unanswered, retry: result.retry }, () => ++seq.current));
         fail(result.error);
       }
     });

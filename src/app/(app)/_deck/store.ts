@@ -828,9 +828,10 @@ export async function markCardSeen(card: DeckPageCard, rating: number, review: s
  * settles, if it must (core's keepOutAfterUndo, which never puts it back).
  *
  * If the Undo fails, the sort stands: the card leaves again and the error
- * shows. When its request got no answer at all (a dropped connection), the
- * same Undo is offered again with a full toast window, sending the same
- * outcome (issue 176). An answer that refused it brings nothing back. A retry
+ * shows. When its request got no answer at all (a dropped connection), or the
+ * server's own fault stopped it with nothing written (`retry`), the same Undo
+ * is offered again with a full toast window, sending the same outcome (issues
+ * 176 and 211). An answer that refused it brings nothing back. A retry
  * after a first try that did reach the server is refused by core's
  * compare-and-set, so nothing is undone twice.
  */
@@ -889,8 +890,8 @@ export async function undoLastSort() {
   // The sort stands, so the card leaves the deck again.
   set({ queue: removeCard(state.queue, sort.card) });
   const notice = showNotice(undone.error);
-  // An Undo that got no answer is offered again, the same sort with the same outcome, so it can be tried once the
-  // connection is back (issue 176, the title card's rule: kept-undo.ts). Not when the Undo window ended meanwhile
+  // An Undo that got no answer, or that the server's own fault stopped (`retry`), is offered again, the same sort
+  // with the same outcome, so it can be tried again (issues 176 and 211, the title card's rule: kept-undo.ts). Not when the Undo window ended meanwhile
   // (new settings, dropUndo), or another Undo is on offer. A new user never gets here: reset() moves the generation,
   // checked above.
   if (undoWindow !== windowAtTap || lastSort !== null) return;
