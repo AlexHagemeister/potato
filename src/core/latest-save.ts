@@ -10,9 +10,14 @@
 // landed last and overwritten it, so the newer value is sent once more (if
 // the page is still alive to do it, and nothing newer waits).
 //
-// A flush is the only time two saves are on their way together. The next
-// waiting value goes out only once every save on its way has answered, the
-// flushed one included, so at most that one pair ever races.
+// Only a flush puts saves on their way together. The next waiting value
+// otherwise goes out only once every save on its way has answered, flushed
+// ones included, so the queue itself never starts a race. Each flush can add
+// one more save racing those already on their way: two flushes before the
+// first save answers put three on their way. The resend above repairs the
+// order only when the page is still alive and the newest save succeeded. If
+// the newest save failed, or the page died, an older value can be the one
+// that is kept.
 //
 // Pure TypeScript with no I/O of its own: the caller passes `send`, which
 // does the request and must resolve (never reject) with its result.
