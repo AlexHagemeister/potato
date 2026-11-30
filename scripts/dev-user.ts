@@ -1,7 +1,7 @@
 // The walk kit: manage a per-agent test user in potato_dev (issue 59).
 //
 //   bun run dev:user show  <slug>   count the user's rows
-//   bun run dev:user reset <slug>   delete its title rows, settings, and username
+//   bun run dev:user reset <slug>   delete its title rows, settings, username, and closed What's-new notes
 //   bun run dev:user seed  <slug>   write two titles to each list (overwrites rows for those titles)
 //   bun run dev:user delete <slug>  delete the user and everything it owns
 //
@@ -41,7 +41,7 @@ if (urlRefusal) fail(`Refusing to run: ${urlRefusal}.`);
 process.env.DATABASE_URL = url;
 
 const { getDb } = await import("../src/db/client");
-const { titleStatus, userSettings, usernames, users } = await import("../src/db/schema");
+const { titleStatus, userSettings, usernames, users, whatsNewSeen } = await import("../src/db/schema");
 const { skipUntilFrom } = await import("../src/core/deck/constants");
 
 const db = getDb();
@@ -68,11 +68,13 @@ async function show(userId: string): Promise<void> {
     .from(userSettings)
     .where(eq(userSettings.userId, userId));
   const username = await db.select({ userId: usernames.userId }).from(usernames).where(eq(usernames.userId, userId));
+  const closedNotes = await db.select({ noteId: whatsNewSeen.noteId }).from(whatsNewSeen).where(eq(whatsNewSeen.userId, userId));
   console.log(
     `  watchlist ${byStatus.watchlist ?? 0}, passed ${byStatus.passed ?? 0}, ` +
       `seen ${byStatus.seen ?? 0}, skipped ${byStatus.skipped ?? 0}; ` +
       `settings ${settings.length > 0 ? "saved" : "default"}; ` +
-      `username ${username.length > 0 ? "set" : "none"}`,
+      `username ${username.length > 0 ? "set" : "none"}; ` +
+      `What's-new notes closed ${closedNotes.length}`,
   );
 }
 
@@ -114,7 +116,12 @@ switch (target.command) {
       .returning({ userId: userSettings.userId });
     // The username too (issue 222), so a walk starts with none and the name is free again.
     const names = await db.delete(usernames).where(eq(usernames.userId, userId)).returning({ userId: usernames.userId });
-    console.log(`  deleted ${titles.length} title rows, ${settings.length} settings row, and ${names.length} username`);
+    // The closed What's-new notes too (issue 231), so every note shows again on the next load.
+    const notes = await db.delete(whatsNewSeen).where(eq(whatsNewSeen.userId, userId)).returning({ noteId: whatsNewSeen.noteId });
+    console.log(
+      `  deleted ${titles.length} title rows, ${settings.length} settings row, ${names.length} username, ` +
+        `and ${notes.length} closed What's-new notes`,
+    );
     await show(userId);
     break;
   }
@@ -146,7 +153,7 @@ switch (target.command) {
       console.log("  no such user, nothing to delete");
       break;
     }
-    // Sessions, title rows, and settings cascade from the user row.
+    // Sessions, title rows, settings, the username, flag grants, and closed What's-new notes cascade from the user row.
     await db.delete(users).where(eq(users.id, userId));
     console.log("  deleted the user and everything it owned");
     break;

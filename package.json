@@ -12,6 +12,7 @@
     "test:db": "bun --no-env-file scripts/library-integration.ts",
     "test:db:flags": "bun --no-env-file scripts/flags-integration.ts",
     "test:db:usernames": "bun --no-env-file scripts/usernames-integration.ts",
+    "test:db:whats-new": "bun --no-env-file scripts/whats-new-integration.ts",
     "dev:user": "bun --no-env-file scripts/dev-user.ts",
     "flags": "bun --no-env-file scripts/flags.ts dev",
     "flags:prod": "bun --no-env-file scripts/flags.ts prod",

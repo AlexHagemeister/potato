@@ -36,6 +36,13 @@
       "when": 1796019516055,
       "tag": "0004_usernames",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796027601881,
+      "tag": "0005_whats_new_seen",
+      "breakpoints": true
     }
   ]
 }

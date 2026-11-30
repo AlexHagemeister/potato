@@ -25,4 +25,8 @@ describe("GET /api/version", () => {
     delete process.env.VERCEL_ENV;
     expect(await GET().json()).toEqual({ sha: null, env: null });
   });
+
+  test("is never stored: a cached answer would hide a new version from an open app", () => {
+    expect(GET().headers.get("cache-control")).toBe("no-store");
+  });
 });

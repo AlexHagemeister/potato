@@ -260,3 +260,30 @@ export const usernames = pgTable(
     check("usernames_username_check", sql`${t.username} ~ '^[a-z0-9_]{3,20}$'`),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// What's new (issue 231). The notes themselves live in code
+// (src/core/whats-new/notes.ts). The database keeps only which notes each
+// user has closed, so a closed note stays closed on every device.
+// ---------------------------------------------------------------------------
+
+/**
+ * One row per user per note they have closed. core/whats-new owns it.
+ *
+ * A row per note, not one "seen up to" mark per user: a note tied to a
+ * feature flag can reach an account after it closed a newer note, and must
+ * still show once. Closing twice (two devices at the same moment) hits the
+ * primary key and writes nothing. Rows for a note later deleted from code are
+ * harmless leftovers, which is why a note id is never used twice.
+ */
+export const whatsNewSeen = pgTable(
+  "whats_new_seen",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    noteId: text("note_id").notNull(),
+    seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "whats_new_seen_pkey", columns: [t.userId, t.noteId] })],
+);

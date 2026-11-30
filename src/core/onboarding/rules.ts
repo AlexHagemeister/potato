@@ -75,13 +75,21 @@ export interface InstallFacts {
   open: boolean;
 }
 
+/** The What's-new screen (issue 231), as far as onboarding needs to know it. */
+export interface WhatsNewFacts {
+  /** Notes are waiting to show or are on screen. False once the screen is closed, or when there were none. */
+  pending: boolean;
+}
+
 /**
  * The hint to show now. The home-screen instructions come first: no hint shows until the prompt has had its chance
  * to open, and none while it is up. The prompt skips opening by itself only when the app is already running from the
  * home screen or the prompt was already seen on this device. Then it never opens and the hints start at once.
+ * What's new comes second: it waits for the prompt the same way, and no hint shows until it is closed, so a person
+ * never has two layers up at once.
  */
-export function hintToShow(progress: Progress | null, install: InstallFacts): Hint | null {
-  if (!progress || !install.checked || install.open) return null;
+export function hintToShow(progress: Progress | null, install: InstallFacts, whatsNew: WhatsNewFacts): Hint | null {
+  if (!progress || !install.checked || install.open || whatsNew.pending) return null;
   return currentHint(progress);
 }
 
