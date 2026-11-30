@@ -19,12 +19,12 @@ import { startTitleChange } from "../../../library-changes";
 import { applyTitleChange, markListsStale } from "../../../lists/shown";
 import { undoAfterFailedTap, undoAfterFailedUndo } from "./kept-undo";
 import { SimilarRow } from "./similar-row";
-import { YourReview } from "./your-review";
+import { Reviews } from "./your-review";
 
 // The full card for one title, opened from Search, Lists, or another title's "You might also like" row. The same card and
 // the same four buttons as the deck, except on a Seen title, which shows only
-// Edit rating (issue 43), and shows the user's own rating (the status line) and the whole of their review (under the
-// IMDb rating), readable without opening the editor (issue 228). The other difference: the card stays on screen
+// Edit rating (issue 43), and shows the user's own rating (the status line) and the whole of their review (at the very
+// bottom of the screen), readable without opening the editor (issue 228). The other difference: the card stays on screen
 // after a tap, showing where the title now is, since there is no next card.
 // Each button calls the same server action the deck does, and core decides
 // what it does to the title's row. Pass, Skip, and Watchlist show at once and
@@ -487,9 +487,13 @@ export function TitleScreen({ card }: { card: Card }) {
       </div>
 
       <StatusLine state={state} />
-      {/* From `state`, not the card as loaded: a saved edit, an Undo, or Remove rating shows at once (issue 228). */}
-      <CardView card={card} afterRating={state?.status === "seen" ? <YourReview review={state.review} /> : null} />
+      <CardView card={card} />
       <SimilarRow mediaType={card.mediaType} tmdbId={card.tmdbId} />
+      {/*
+        Reviews go last, below everything else (Alex's ruling on PR 233), so other people's reviews can later join the
+        user's own here. From `state`, not the card as loaded: a saved edit, an Undo, or Remove rating shows at once.
+      */}
+      <Reviews yours={state?.status === "seen" ? state.review : null} />
 
       {sheet && (
         <RatingSheet
