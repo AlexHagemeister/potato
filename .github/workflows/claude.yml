@@ -2,7 +2,8 @@ name: claude
 
 # Runs Claude Code on GitHub when Alex mentions @claude in an issue or PR
 # (a comment, a review, or a new issue's title or body). It can reply and push
-# a branch, then opens the PR itself (as the Claude app, not Alex). It never merges:
+# a branch, then opens the PR itself, all as the Claude app (not Alex, and not
+# the workflow token, so the PR's ci check runs without approval). It never merges:
 # every PR it starts still goes through the CLAUDE.md review loop and in-app
 # walk from a local session.
 #
@@ -13,6 +14,11 @@ name: claude
 # Not a sandbox: the allowed typecheck, lint, and test commands run code
 # Claude can edit, with a GitHub token in the environment. That is acceptable
 # only because Alex alone can start a run.
+#
+# Commits Claude pushes run ci with no human gate (#218). So the app token is
+# asked for without workflows permission (additional_permissions below), and
+# edits under .github/workflows are denied, so a pushed workflow change can't
+# run with this repo's secrets.
 
 on:
   issue_comment:
@@ -60,6 +66,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          # Don't leave the workflow token in git config. checkout@v7 keeps it
+          # in a file pulled in by includeIf, which the action's cleanup misses,
+          # and git sends that header ahead of the app token in the origin URL.
+          # Claude's pushes then count as github-actions[bot], and GitHub holds
+          # the PR's ci run for approval (#218). Without it, pushes use the
+          # Claude app's token and ci runs by itself. The action's git calls
+          # that run before it sets its own credentials (the fetches in
+          # branch.ts, and the ls-remote at branch.ts:356 that checks whether a
+          # new branch name is taken) go unauthenticated, which works only
+          # because this repo is public. Revisit this setting if it goes private.
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -81,10 +98,15 @@ jobs:
           # Only Alex's comments and the bot's own reach Claude, so outside
           # comments in a public thread can't steer it.
           include_comments_by_actor: "AlexHagemeister,claude[bot]"
+          # With this set, the action asks for only contents, pull-requests and
+          # issues write plus actions read, not the app's full installation
+          # permissions, which include workflows write (token.ts:69-118). A
+          # token without workflows can't push a change to .github/workflows.
+          additional_permissions: "actions: read"
           # acceptEdits makes --allowedTools a strict list (the default auto
           # mode can run other tools when its own review passes).
           claude_args: |
             --permission-mode acceptEdits
             --allowedTools "Bash(bun run typecheck),Bash(bun run lint),Bash(bun run test),Bash(git log:*),Bash(git diff:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh pr create:*)"
-            --disallowedTools "Bash(gh pr merge:*),Bash(gh api:*)"
+            --disallowedTools "Bash(gh pr merge:*),Bash(gh api:*),Edit(.github/workflows/**),Write(.github/workflows/**)"
             --append-system-prompt "You are running in GitHub Actions on the Potato repo, started by Alex from his phone. Follow CLAUDE.md, with these limits for this environment. You have no .env files, no database, no TMDB key, and no browser, so you cannot run the app, walk a flow, or run the database tests; never try to obtain secrets. Do the work on your branch, run typecheck, lint, and tests, then commit and push the branch. If you pushed a new branch (not one that already has a PR), open the PR yourself with gh pr create --base main --head <your branch> --title '...' --body '...' and link it in your reply; don't just post a Create a PR link. Pass the body as one quoted string, with no heredoc, no command substitution, and no --body-file. Write the PR body per CLAUDE.md: it must open with 'Agent:' (only text without that marker counts as Alex's ruling), end with 'Fixes #N' when it fixes an issue, say it was built by the GitHub Action, and list what still needs a local session: the fresh-agent review and the walk at 390 by 844. Never merge, never push to main, never write or run a migration against any database, and never edit .github/workflows. Never write a bare @claude mention in anything you post. Product calls stay Alex's: if the request needs one, ask in your reply instead of deciding. This repo is public, so nothing personal goes into code, commits, PRs, or comments."
