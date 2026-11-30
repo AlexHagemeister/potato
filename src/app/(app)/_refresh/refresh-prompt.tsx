@@ -12,8 +12,9 @@ import { checkVersion, dismissRefresh, refreshNow, setRunningVersion, useRefresh
  * stays in front. Not on load: the page just came from the server, and the deck's own requests go first.
  *
  * Where it sits: a row of its own at the top of the shell, above the screen. It covers nothing: not the card, the
- * four buttons, the tab bar, or the deck's top row where Undo shows. While it is up the screen is one row shorter.
- * It sits below every sheet. One tap on the row reloads, and one tap on the cross dismisses it for that version.
+ * four buttons, the tab bar, or the deck's top row where Undo shows. While it is up the screen is one row (48 px)
+ * shorter, so the lowest thing that fitted may need a scroll: at 390 by 844 a deck card's IMDb row loses its last
+ * 10 px under the four buttons until the prompt is tapped or dismissed. It sits below every sheet. One tap on the row reloads, and one tap on the cross dismisses it for that version.
  */
 export function RefreshPrompt({ version }: { version: string | null }) {
   const offer = useRefreshOffer();
