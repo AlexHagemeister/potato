@@ -19,7 +19,8 @@
 //     sees the note.
 //   - `text` is short and plain.
 //   - `button`, when present, opens a place inside the app: `path` starts with
-//     one "/" and is never a full URL.
+//     one "/" and is never a full URL (the rule is isInAppPath, in
+//     ../in-app-path.ts).
 //   - `flag`, when present, is a name in src/core/flags/registry.ts. The note
 //     then goes only to accounts that have the flag on (whats-new.ts has the
 //     rule). When the flag is removed from the registry, the same PR deletes
@@ -28,6 +29,7 @@
 //     stays where it was. The id stays as it is.
 
 import type { FlagName } from "../flags/registry";
+import { isInAppPath } from "../in-app-path";
 
 export interface NoteButton {
   /** The button's words, such as "Set your username". */
@@ -58,31 +60,6 @@ export const NOTE_BUTTON_LABEL_MAX = 30;
 
 // An ISO date and time with seconds and an explicit offset (Z or +hh:mm).
 const NOTE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
-
-// One leading slash, then no second slash or backslash right after it (a
-// browser reads "//host" and "/\host" as another site), and nowhere a
-// backslash, a space, or a control character.
-const IN_APP_PATH_PATTERN = /^\/(?![/\\])[^\\\s\u0000-\u001f\u007f]*$/;
-
-// A "." or ".." segment ("/./x", "/a/..", "/..?x"). A browser resolves these
-// away, so the path would open somewhere other than where it reads.
-const DOT_SEGMENT_PATTERN = /\/\.{1,2}(?:[/?#]|$)/;
-
-/**
- * Whether the path opens a place inside the app and can never leave it. Also
- * refused, though they stay in the app: a "//" anywhere and dot segments
- * ("/.//example.com" resolves to "/example.com"), so a typo fails the test
- * instead of landing on Not Found.
- */
-export function isInAppPath(path: unknown): path is string {
-  return (
-    typeof path === "string" &&
-    path.length <= 200 &&
-    IN_APP_PATH_PATTERN.test(path) &&
-    !path.includes("//") &&
-    !DOT_SEGMENT_PATTERN.test(path)
-  );
-}
 
 /** The note's date as a time, or null when it is not a valid ISO time with an offset. */
 export function noteDate(date: unknown): Date | null {

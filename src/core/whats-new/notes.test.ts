@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { FEATURE_FLAGS } from "../flags/registry";
 import { devWhatsNewNotes } from "./dev-notes";
-import { isInAppPath, noteDate, noteListProblems, noteProblems, RELEASE_NOTES } from "./notes";
+import { isInAppPath } from "../in-app-path";
+import { noteDate, noteListProblems, noteProblems, RELEASE_NOTES } from "./notes";
 
 const GOOD = { id: "a-note", date: "2026-12-02T18:00:00Z", text: "Something changed." };
 const FLAGS = ["test-flag"] as const;
