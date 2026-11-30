@@ -196,3 +196,34 @@ export const tmdbCache = pgTable(
   },
   (t) => [index("tmdb_cache_expires_at_idx").on(t.expiresAt)],
 );
+
+// ---------------------------------------------------------------------------
+// Feature flags (issue 230). A feature still in progress is hidden behind a
+// flag named in code (src/core/flags/registry.ts). Who sees it early, and
+// whether it is released to everyone, live in these two tables, so a grant, a
+// revoke, or a release needs no deploy and no account is ever named in the
+// public repo. `flag` is plain text with no check: the code's registry is the
+// only list of real flags, and a row for any other name is ignored.
+// ---------------------------------------------------------------------------
+
+/** Early access: one row turns one flag on for one account. */
+export const featureFlagGrants = pgTable(
+  "feature_flag_grants",
+  {
+    flag: text("flag").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ name: "feature_flag_grants_pkey", columns: [t.flag, t.userId] }),
+    index("feature_flag_grants_user_id_idx").on(t.userId),
+  ],
+);
+
+/** Release: one row turns one flag on for every account. */
+export const featureFlagReleases = pgTable("feature_flag_releases", {
+  flag: text("flag").primaryKey(),
+  releasedAt: timestamp("released_at", { withTimezone: true }).notNull().defaultNow(),
+});

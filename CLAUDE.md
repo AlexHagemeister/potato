@@ -64,6 +64,18 @@ Before any work, orient from the record:
 - **Before handing the milestone to Alex,** a fresh subagent reviews the whole codebase against VISION.md, and its findings go through the same fix loop.
 - **Use CLIs and APIs, never dashboards:** `gh`, `vercel`, and the Neon CLI or Neon MCP. Ask Alex only for what needs his hands: sign-ins, consent screens, account creation, API keys.
 
+## Feature flags
+
+A feature that takes several PRs stays hidden behind a flag until Alex releases it. The steps (add a flag, grant early access, release, remove a flag) are in the project skill `.claude/skills/feature-flags/SKILL.md`. Why: every merge to main goes live to real users the same night, and a half-built feature must not show up for them (Alex, 2026-11-29, #230).
+
+- **What goes behind a flag.** A feature built over several PRs, from its first PR on. Bug fixes and small changes ship on merge as before, with no flag. When unsure whether a change is a feature or a small change, ask Alex.
+- **What "off" means.** For an account with the flag off, nothing of the feature shows: no tab, row, button, setting, or hint. The server also refuses the feature's pages, routes, and actions for that account, from a direct link too, answering as if they did not exist. Hiding the entry point alone is never enough.
+- **Who has it.** A flag is on for the accounts granted early access and off for everyone else. Alex names the accounts. Grants live in the database, so a grant or a revoke takes effect on the account's next request, with no deploy.
+- **Only Alex releases.** Releasing turns a flag on for every account. An agent releases a flag only when Alex has said, in his own words, to release that feature. A finished feature, a clean review, or a closed issue is not his word. The same goes for taking a release back.
+- **The decision lives in core** (`src/core/flags`), so the app and the future AI connection get the same answer (architecture rule 3, VISION invariant 7). A flag name that is not in `src/core/flags/registry.ts` is off for everyone and fails the typecheck.
+- **No account is named in the repo.** Which accounts have early access is never written in code, tests, migrations, commits, PRs, or issues. `bun run flags list` prints them to the terminal only.
+- **A released flag gets removed.** Once Alex has released a feature and it has settled, a PR deletes its checks and its name. A flag is scaffolding, not a setting.
+
 ## Deciding without Alex
 
 Agents run unattended, often overnight. Triage each open question:
@@ -91,7 +103,7 @@ State lives in GitHub. Do not create status, progress, or tracking files in the 
 
 Lasting quirks discovered during the build go here, one line each, with the date.
 
-- 2026-11-07: `.env.local` points at the production database. `.env.development.local` overrides only the database variables, pointing them at `potato_dev`. The Next dev server loads both and the dev file wins, so a new worktree needs both copied. Any other local database tool or script takes its connection from `.env.development.local`, never from `.env.local`.
+- 2026-11-07: `.env.local` points at the production database. `.env.development.local` overrides only the database variables, pointing them at `potato_dev`. The Next dev server loads both and the dev file wins, so a new worktree needs both copied. Any other local database tool or script takes its connection from `.env.development.local`, never from `.env.local`, with two exceptions that name production in the command itself and refuse any database but the one they name: `bun run db:migrate:prod` and `bun run flags:prod` (#230).
 - 2026-11-07: Walk as your own test user, never the shared one: open `/api/dev/login?as=<slug>` (for example `?as=pr90`; 1 to 24 lowercase letters, digits, and inner dashes) to sign in as `dev-test-<slug>@example.com`, created on first use. Plain `/api/dev/login` is the shared user other agents may be using.
 - 2026-11-07: `bun run dev:user show <slug>` counts that user's rows in each list (potato_dev only, read only).
 - 2026-11-07: `bun run dev:user reset <slug>` deletes that user's title rows and settings so a walk starts clean, and keeps it signed in. It refuses any database but potato_dev, and the shared user needs `--shared` in place of a slug.
@@ -104,3 +116,7 @@ Lasting quirks discovered during the build go here, one line each, with the date
 - 2026-11-28: The home-screen instructions show once per device (a mark in localStorage). To see them again, open the app in a private tab.
 - 2026-11-28: A test that fakes `window` on `globalThis` must delete it afterwards, not set it to undefined. Other test files tell server from browser by whether `window` exists, and a leftover fails them only in the full suite.
 - 2026-11-29: `.github/workflows/claude.yml` runs Claude Code on GitHub when Alex's account posts `@claude` in an issue or PR, unless the text opens with "Agent". So every agent-written comment, issue, and PR body must open with "Agent:" exactly, and agents never write a bare `@claude` (put it in backticks). Its runs can't walk the app, so a PR it starts still gets the local review and walk before merging.
+- 2026-11-29: `bun run flags list` answers "what's in early access?": each flag in code, whether it is released, and the accounts that have it. `grant <flag> <email>`, `revoke <flag> <email>`, `release <flag>`, `unrelease <flag>`, and `forget <flag>` change it. `bun run flags` reaches potato_dev only. `bun run flags:prod` is the same tool on production, where `release` also needs `--alex-approved`.
+- 2026-11-29: `bun run test:db:flags` checks the flag tables and tooling against potato_dev with throwaway users and test-only flag names, and cleans up after itself.
+- 2026-11-29: A page under the app shell that answers `notFound()` shows the Not Found screen but can carry HTTP status 200, not 404 (seen under `next dev` on a probe page, #230): the shell has started streaming by then. So check a hidden page by what it shows, not by its status. Route handlers answer a real 404.
+- 2026-11-29: `.gitignore` ignores everything in `.claude/` except `.claude/skills/`, where project skills are checked in.

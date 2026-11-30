@@ -34,8 +34,9 @@ yarn-error.log*
 .env*
 !.env.example
 
-# agent worktrees and local agent settings
-.claude/
+# agent worktrees and local agent settings. Project skills are checked in.
+.claude/*
+!.claude/skills/
 
 # vercel
 .vercel
