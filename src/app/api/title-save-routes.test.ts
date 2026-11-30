@@ -24,9 +24,9 @@ const routes = [
   { url: "/api/deck/undo", POST: await load("./deck/undo/route"), refused: "Couldn't undo. Try again." },
   { url: "/api/title/sort", POST: await load("./title/sort/route"), refused: "Couldn't save. Try again." },
   { url: "/api/title/undo", POST: await load("./title/undo/route"), refused: "Couldn't undo. Try again." },
-  { url: "/api/lists/seen", POST: await load("./lists/seen/route"), refused: "Couldn't save. Try again." },
-  { url: "/api/lists/watchlist", POST: await load("./lists/watchlist/route"), refused: "Couldn't save. Try again." },
-  { url: "/api/lists/rating", POST: await load("./lists/rating/route"), refused: "Couldn't save. Try again." },
+  { url: "/api/lists/seen", POST: await load("./lists/seen/route"), refused: "Couldn't save that. Try again." },
+  { url: "/api/lists/watchlist", POST: await load("./lists/watchlist/route"), refused: "Couldn't save that. Try again." },
+  { url: "/api/lists/rating", POST: await load("./lists/rating/route"), refused: "Couldn't save that. Try again." },
   { url: "/api/lists/rating/remove", POST: await load("./lists/rating/remove/route"), refused: "Couldn't remove. Try again." },
   { url: "/api/lists/undo", POST: await load("./lists/undo/route"), refused: "Couldn't save that. Try again." },
 ];

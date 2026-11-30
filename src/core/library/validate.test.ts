@@ -120,7 +120,7 @@ describe("parseTitleRecord (undo input)", () => {
     expect(parsed).toEqual({ ok: true, value: seen });
   });
 
-  test("takes a record with Date objects, as a server action carries it, to the same values", () => {
+  test("takes a record with Date objects, as a caller on the server passes it, to the same values", () => {
     expect(parseTitleRecord(seen, ref, now)).toEqual({ ok: true, value: seen });
   });
 

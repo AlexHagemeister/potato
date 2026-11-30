@@ -17,7 +17,7 @@ import { handleJsonPost } from "@/lib/json-post";
 // 400, 403, 415                     refused before saving (src/lib/json-post): not JSON, cross-site, not sent as JSON
 export const dynamic = "force-dynamic";
 
-const NOT_SAVED: ActionResult<ActionOutcome> = { ok: false, error: "Couldn't save. Try again." };
+const NOT_SAVED: ActionResult<ActionOutcome> = { ok: false, error: "Couldn't save that. Try again." };
 
 type Args = Parameters<typeof editRatingAction>;
 
