@@ -1,4 +1,4 @@
-// Development-only test seam (issue 231): extra What's-new notes for a walk.
+// Development-only test seam (issue 231): What's-new notes that replace the real list for a walk.
 // The real list (notes.ts) holds only approved notes and starts empty, so a
 // walk of the What's-new screen needs notes of its own. They come from a
 // variable set on the dev server's command line, as JSON in the shape of
@@ -35,7 +35,7 @@ export interface DevWhatsNewEnv {
 }
 
 /**
- * The extra notes, or null when the seam is off. Off unless NODE_ENV is
+ * The notes that replace the real list, or null when the seam is off. Off unless NODE_ENV is
  * 'development', VERCEL_ENV is unset, DATABASE_URL names potato_dev, and the
  * variable holds a JSON list of notes that all keep the rules in notes.ts.
  * One bad note turns the whole seam off, and `problems` says why, so a typo
