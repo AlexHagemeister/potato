@@ -66,11 +66,11 @@ Alex names the accounts. Do not pick them yourself.
 1. Ask Alex for the sign-in email of each account if he has not given it. The account must already exist: the person has signed in to Potato at least once. A grant never creates an account.
 2. Run `bun run flags:prod grant <flag> <email>` for each. The tool prints `Target: PRODUCTION` first.
 3. Run `bun run flags:prod list` and check each account is listed under the flag.
-4. Tell Alex in the session who now has it. It is live on each account's next request.
+4. Tell Alex in the session who now has it. The server answers for the grant from each account's next request. An entry point in the app shell (a tab) shows once the shell loads again, so tell him to close and reopen the app, or reload the page.
 
 To take it away: `bun run flags:prod revoke <flag> <email>`, then `list` again.
 
-Grant only flags whose migration and code are already on production. The tool refuses a name that is not in the code of the checkout you run it from, so run it from an up-to-date main.
+Grant only flags whose code is already on production. The tool refuses a name that is not in the code of the checkout it runs from, so run every `flags:prod` command from an up-to-date main checkout.
 
 ## Report what's in early access
 
@@ -94,7 +94,7 @@ A flag is scaffolding. Once Alex has released the feature and it has settled, re
 1. Check `bun run flags:prod list` shows the flag as released. Never remove an unreleased flag's checks: that would show the feature to everyone, which is a release.
 2. In one PR: delete every check of the flag (`requireFlag`, `requestFlags.orNotFound`, `offResponse`, `isOn`, and any props that carried the answer), delete the tests of its off side, and delete its name from `FEATURE_FLAGS`. The typecheck then finds any check you missed, because the name is no longer valid.
 3. Merge it and wait for the production deploy to finish.
-4. Only then delete the flag's rows: `bun run flags:prod forget <flag>`. The tool refuses while the name is still in the code of your checkout, so pull main first.
+4. Only then delete the flag's rows: `bun run flags:prod forget <flag>`, from an up-to-date main checkout and nowhere else. The tool refuses while the name is still in the code of the checkout it runs from. That check is only as good as the checkout: run from a branch or worktree cut before the flag was added, the name is missing there too, and `forget` would delete a live flag's grants and release.
 
 Never delete the rows first. While the checks are still deployed, deleting the release row turns the feature off for everyone.
 
