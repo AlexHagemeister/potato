@@ -37,7 +37,8 @@ export const postgresUsernameStore: UsernameStore = {
       if (code === UNIQUE_VIOLATION) return "taken";
       // Two users each claiming the name the other holds, at the same moment,
       // wait on each other. Postgres ends one of the two statements, and the
-      // name it wanted was held when it asked: taken. The other one saves.
+      // name it wanted was held when it asked: taken. The ended statement
+      // wrote nothing, so the other then finds its name still held too.
       if (code === DEADLOCK_DETECTED) return "taken";
       if (code === FOREIGN_KEY_VIOLATION) return "unknown_user";
       throw error;
