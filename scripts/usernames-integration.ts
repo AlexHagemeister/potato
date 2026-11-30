@@ -43,6 +43,14 @@ if (live !== REQUIRED_DATABASE) {
 }
 console.log(`Connected to ${live}.`);
 
+// The checks need `friends` off for an account with no grant. Once released, it is on for everyone.
+if ((await admin.readEarlyAccess(FEATURE_FLAGS)).some((r) => r.flag === "friends" && r.releasedAt)) {
+  console.error(
+    "Refusing to run: friends is released on potato_dev, so no account has it off. Run `bun run flags unrelease friends`, run this again, then `bun run flags release friends`.",
+  );
+  process.exit(1);
+}
+
 const runId = randomUUID().slice(0, 8);
 const user = (key: string) => ({ id: `itest-names-${key}-${runId}`, email: `dev-test-names-${key}-${runId}@example.com`, name: `Names ${key}` });
 const A = user("a");

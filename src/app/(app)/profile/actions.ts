@@ -27,9 +27,12 @@ function messageFor(error: CoreError): string {
     case "invalid_username":
     case "username_taken":
       return usernameErrorMessage(error) ?? "Couldn't save that. Try again.";
+    case "feature_off":
+      // The expected refusal for an account without the flag, not a fault:
+      // the usual wording, which names no feature, and nothing logged.
+      return "Couldn't save that. Try again.";
     default:
       // invalid_settings and the rest carry developer wording, not screen copy.
-      // feature_off lands here too: the usual wording, which names no feature.
       console.error("profile action rejected:", error);
       return "Couldn't save that. Try again.";
   }

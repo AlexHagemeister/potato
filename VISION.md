@@ -96,8 +96,6 @@ You can pick a username in Profile and change it later. People add each other as
 
 A friend sees your Watchlist, your Seen list with your ratings, and your Passed list. A friend does not see your skipped titles or your settings.
 
-No one has to pick a username or add a friend.
-
 ## Your data and your AI
 
 Your lists, ratings, and reviews are yours, and you can connect them to the AI assistant of your choice. The AI reads them and writes to them.
@@ -138,7 +136,7 @@ Each invariant carries its reason. Work items cite them by number.
 
 Nothing in this part is built or committed. When it is time for one of these, it becomes a work item. Until then it is a direction, not a plan.
 
-- **Social.** Profiles other people can see, following other people's ratings and reviews, maybe a feed of what friends are watching. This is the long-term endgame.
+- **Social.** Profiles other people can see, maybe a feed of what friends are watching. This is the long-term endgame.
 - **Swipe gestures.** Left to pass and right to watchlist, alongside or instead of the buttons, once real use shows how the buttons feel.
 - **A native mobile app,** with the web app as its spec.
 - **Richer onboarding.** A first run that asks for favorite genres or has you rate a few favorites, so "for you" works sooner.

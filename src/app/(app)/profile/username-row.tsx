@@ -1,21 +1,21 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useId, useRef, useState, type FormEvent } from "react";
-import { validateUsername } from "@/core/usernames/rule";
 import { setUsernameAction } from "./actions";
-import { USERNAME_RULE, usernameProblemMessage } from "./username-copy";
+import { USERNAME_RULE, usernameDraftProblem } from "./username-copy";
 
 /**
  * Your username: shown, or an offer to set one, with a form to change it
  * (issue 222). Part of Friends (issue 221), so the Profile page renders this
- * only when the `friends` flag is on for the account. Nothing forces a
- * username: the row can be left alone for good.
+ * only when the `friends` flag is on for the account. This row forces
+ * nothing: it can be left alone.
  *
  * The form checks the rule before it asks the server, so a name that breaks
  * it is refused under the field at once. The server checks again and decides
  * whether the name is taken.
  */
-export function UsernameRow({ initialUsername }: { initialUsername: string | null }) {
+export default function UsernameRow({ initialUsername }: { initialUsername: string | null }) {
   const [saved, setSaved] = useState(initialUsername);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -23,6 +23,7 @@ export function UsernameRow({ initialUsername }: { initialUsername: string | nul
   const [error, setError] = useState<string | null>(null);
   // Guards the request itself: a second submit before React re-renders must not send twice.
   const inFlight = useRef(false);
+  const router = useRouter();
   const fieldId = useId();
   const ruleId = useId();
   const errorId = useId();
@@ -40,9 +41,9 @@ export function UsernameRow({ initialUsername }: { initialUsername: string | nul
       setEditing(false);
       return;
     }
-    const valid = validateUsername(draft);
-    if (!valid.ok) {
-      setError(valid.error.code === "invalid_username" ? usernameProblemMessage(valid.error.reason) : "Couldn't save that. Try again.");
+    const problem = usernameDraftProblem(draft);
+    if (problem !== null) {
+      setError(problem);
       return;
     }
     inFlight.current = true;
@@ -50,7 +51,7 @@ export function UsernameRow({ initialUsername }: { initialUsername: string | nul
     setError(null);
     let result: Awaited<ReturnType<typeof setUsernameAction>>;
     try {
-      result = await setUsernameAction(valid.value);
+      result = await setUsernameAction(draft);
     } catch {
       // The request never got an answer (no connection, a deploy mid-flight).
       result = { ok: false, error: "Couldn't save. Try again." };
@@ -60,6 +61,10 @@ export function UsernameRow({ initialUsername }: { initialUsername: string | nul
     if (result.ok) {
       setSaved(result.value);
       setEditing(false);
+      // The router keeps the Profile page it loaded, with the old name in it,
+      // and Back would show this row from that copy. A refresh drops the
+      // copy, as the title screen does after its own saves.
+      router.refresh();
     } else {
       setError(result.error);
     }
@@ -95,6 +100,8 @@ export function UsernameRow({ initialUsername }: { initialUsername: string | nul
               spellCheck={false}
               enterKeyHint="done"
               autoFocus
+              // Locked while a save is out, so the server's answer always lands under the name it was asked about.
+              readOnly={saving}
               aria-describedby={error ? `${ruleId} ${errorId}` : ruleId}
               aria-invalid={error !== null}
               className="h-full min-w-0 flex-1 bg-transparent pl-0.5 outline-none"

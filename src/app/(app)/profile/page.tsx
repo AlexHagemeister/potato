@@ -4,10 +4,10 @@ import { getCurrentUserForRequest } from "@/lib/current-user";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import { SignedOutScreen } from "../_shell/signed-out";
 import { Attribution } from "./attribution";
+import { EarlyRow } from "./early-row";
 import { InstallRow } from "./install-row";
 import { SettingsForm } from "./settings-form";
 import { SignOutButton } from "./sign-out-button";
-import { UsernameRow } from "./username-row";
 
 export default async function ProfilePage() {
   const user = await getCurrentUserForRequest();
@@ -16,13 +16,22 @@ export default async function ProfilePage() {
   // The username read is also the flag check (issue 222): with the `friends`
   // flag off for this account core answers feature_off, and the row is left
   // out. One flag query per request, and none of the feature shows.
-  const [result, username] = await Promise.all([getProfileSettings(user.id), getUsername(user.id)]);
+  // The row is optional, and every account's Profile load makes this read.
+  // So when it fails (the flag tables or the usernames table can't be read)
+  // the row is left out and the rest of the tab still opens.
+  const [result, username] = await Promise.all([
+    getProfileSettings(user.id),
+    getUsername(user.id).catch((error: unknown) => {
+      console.error("profile: the username could not be read:", error);
+      return null;
+    }),
+  ]);
   // A signed-in user whose settings can't load is a broken state (a session
   // whose user row is gone). Fail loudly, to the tab's error boundary.
   if (!result.ok) throw new Error(`Could not load settings: ${result.error.code}`);
   const profile = result.value;
-  if (!username.ok && username.error.code !== "feature_off") {
-    throw new Error(`Could not load the username: ${username.error.code}`);
+  if (username && !username.ok && username.error.code !== "feature_off") {
+    console.error("profile: the username read was refused:", username.error);
   }
 
   return (
@@ -35,7 +44,7 @@ export default async function ProfilePage() {
         <SignOutButton />
       </section>
 
-      {username.ok && <UsernameRow initialUsername={username.value} />}
+      {username?.ok && <EarlyRow initialUsername={username.value} />}
 
       <SettingsForm
         initialCountry={profile.settings.country}

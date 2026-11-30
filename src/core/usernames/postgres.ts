@@ -3,7 +3,7 @@
 import { eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { usernames } from "@/db/schema";
-import { FOREIGN_KEY_VIOLATION, pgErrorCode, UNIQUE_VIOLATION } from "../pg-error";
+import { DEADLOCK_DETECTED, FOREIGN_KEY_VIOLATION, pgErrorCode, UNIQUE_VIOLATION } from "../pg-error";
 import type { UsernameStore } from "./usernames";
 
 export const postgresUsernameStore: UsernameStore = {
@@ -35,6 +35,10 @@ export const postgresUsernameStore: UsernameStore = {
     } catch (error) {
       const code = pgErrorCode(error);
       if (code === UNIQUE_VIOLATION) return "taken";
+      // Two users each claiming the name the other holds, at the same moment,
+      // wait on each other. Postgres ends one of the two statements, and the
+      // name it wanted was held when it asked: taken. The other one saves.
+      if (code === DEADLOCK_DETECTED) return "taken";
       if (code === FOREIGN_KEY_VIOLATION) return "unknown_user";
       throw error;
     }
