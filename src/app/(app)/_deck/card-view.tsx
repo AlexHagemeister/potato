@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import type { Card, CardImdb, CardProvider, StreamingOffer } from "@/core/deck-service/types";
 import { imdbTitleUrl } from "@/core/imdb/url";
 import { formatTitleKey } from "@/core/title-id";
@@ -8,6 +9,8 @@ import { Trailer } from "./trailer";
 // One card, top to bottom in VISION's order: poster; title, year, and type;
 // genres and runtime or seasons; the IMDb rating; the synopsis; where to
 // stream it; the trailer. Presentation only: every field comes from core.
+// The title screen adds one thing the deck never has: the user's own review,
+// under the IMDb rating (the afterRating slot, issue 228).
 
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
@@ -188,7 +191,12 @@ function Streaming({ streaming }: { streaming: Card["streaming"] }) {
   );
 }
 
-export function CardView({ card }: { card: Card }) {
+/**
+ * `afterRating` is shown between the IMDb rating and the synopsis, and brings its own spacing. The title screen puts
+ * the user's own review there (issue 228): below the rating, so a long review never pushes the IMDb rating down the
+ * card (issue 60).
+ */
+export function CardView({ card, afterRating }: { card: Card; afterRating?: ReactNode }) {
   const length = lengthLine(card);
   const type = card.mediaType === "movie" ? "Movie" : "Series";
 
@@ -229,6 +237,8 @@ export function CardView({ card }: { card: Card }) {
       <div className="mt-4">
         <ImdbRating imdb={card.imdb} />
       </div>
+
+      {afterRating}
 
       {card.synopsis && <p className="mt-4 leading-relaxed text-foreground/90">{card.synopsis}</p>}
 
