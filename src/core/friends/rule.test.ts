@@ -41,7 +41,7 @@ describe("display names", () => {
     expect(reason("\u200B\u200B")).toBe("!empty");
     expect(reason("\u200D")).toBe("!empty");
     // Letters and symbols that draw as blank.
-    for (const blank of ["\u3164", "\u115F\u1160", "\uFFA0\uFFA0", "\u2800", "\u17B4 \u17B5"]) expect(reason(blank)).toBe("!empty");
+    for (const blank of ["\u3164", "\u115F\u1160", "\uFFA0\uFFA0", "\u2800", "\u17B4 \u17B5", "\uFE0F\uFE0F", "\u034F", "\u180B", "\u{E0100}"]) expect(reason(blank)).toBe("!empty");
     // A blank-looking character beside a real one is fine.
     expect(reason("Al\u3164")).toBe("Al\u3164");
     // A joined emoji keeps its joiner.
