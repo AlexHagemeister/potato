@@ -39,7 +39,7 @@
 
 import { randomBytes } from "node:crypto";
 import { mapWithConcurrency } from "../concurrency";
-import { MEDIA_TYPES } from "@/db/schema";
+import { MEDIA_TYPES } from "@/db/constants";
 import { activePools, buildDeck, createFilterMatcher, createVisibilityCheck, dealsForYou, forYouLock, isForYouUnlocked } from "../deck/build-deck";
 import { isShuffleSeed, seededFrontWeightedOrder } from "../deck/shuffle";
 import { getRatings, type RatingsDatasetProbe, type RatingsStore } from "../imdb/ratings";

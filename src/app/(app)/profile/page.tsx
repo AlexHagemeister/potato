@@ -1,5 +1,6 @@
 import { getProfileSettings } from "@/core/settings/profile";
-import { getUsername } from "@/core/usernames";
+import { getFriendSettings } from "@/core/friends";
+import { suggestUsername } from "@/core/friends/rule";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import { SignedOutScreen } from "../_shell/signed-out";
@@ -13,16 +14,16 @@ export default async function ProfilePage() {
   const user = await getCurrentUserForRequest();
   // Checked here too, not only in the shell layout, which a tab tap does not re-run.
   if (!user) return <SignedOutScreen />;
-  // The username read is also the flag check (issue 222): with the `friends`
-  // flag off for this account core answers feature_off, and the row is left
-  // out. One flag query per request, and none of the feature shows.
-  // The row is optional, and every account's Profile load makes this read.
-  // So when it fails (the flag tables or the usernames table can't be read)
-  // the row is left out and the rest of the tab still opens.
-  const [result, username] = await Promise.all([
+  // The Friends settings read is also the flag check (issues 222 and 224):
+  // with the `friends` flag off for this account core answers feature_off,
+  // and the rows are left out. None of the feature shows.
+  // The rows are optional, and every account's Profile load makes this read.
+  // So when it fails (the flag tables or the Friends tables can't be read)
+  // the rows are left out and the rest of the tab still opens.
+  const [result, friends] = await Promise.all([
     getProfileSettings(user.id),
-    getUsername(user.id).catch((error: unknown) => {
-      console.error("profile: the username could not be read:", error);
+    getFriendSettings(user.id).catch((error: unknown) => {
+      console.error("profile: the friends settings could not be read:", error);
       return null;
     }),
   ]);
@@ -30,8 +31,8 @@ export default async function ProfilePage() {
   // whose user row is gone). Fail loudly, to the tab's error boundary.
   if (!result.ok) throw new Error(`Could not load settings: ${result.error.code}`);
   const profile = result.value;
-  if (username && !username.ok && username.error.code !== "feature_off") {
-    console.error("profile: the username read was refused:", username.error);
+  if (friends && !friends.ok && friends.error.code !== "feature_off") {
+    console.error("profile: the friends settings read was refused:", friends.error);
   }
 
   return (
@@ -39,12 +40,13 @@ export default async function ProfilePage() {
       <ScreenTitle>Profile</ScreenTitle>
 
       <section className="mb-8 rounded-2xl bg-surface p-4">
-        <p className="text-lg font-semibold">{user.name}</p>
+        {/* With Friends on, the name others see (issue 224). Otherwise the Google name, as before. */}
+        <p className="text-lg font-semibold">{friends?.ok ? friends.value.displayName : user.name}</p>
         <p className="text-muted">{user.email}</p>
         <SignOutButton />
       </section>
 
-      {username?.ok && <EarlyRow initial={username.value} />}
+      {friends?.ok && <EarlyRow initial={{ ...friends.value, suggestion: suggestUsername(friends.value.displayName) }} />}
 
       <SettingsForm
         initialCountry={profile.settings.country}

@@ -71,6 +71,8 @@ You can search for any title at any time. A search result opens the same card yo
 - top rated
 - for you (based on your own ratings)
 
+Each new deck is a fresh deal: choosing a mode or filters does not give the same stack of cards each time.
+
 The default mode is a blend of these. "For you" needs ratings to work. Until you have rated enough titles, choosing "For you" shows an empty state that asks you to rate more titles to unlock it.
 
 The test case: "a good modern sci-fi series on something I already pay for" takes a few taps.
@@ -82,6 +84,7 @@ The app opens directly on the deck. A tab bar along the bottom holds the main pl
 - **Discover:** the deck, with its filter and mode controls
 - **Search**
 - **Lists:** Watchlist, Seen, and Passed
+- **Friends:** find people, answer requests, and see your friends
 - **Profile:** your settings and account
 
 The four card buttons sit just above the tab bar. Both rows are within thumb reach on a phone.
@@ -92,7 +95,9 @@ You sign in with Google. Everything you do is saved to your profile and follows 
 
 ## Friends
 
-You can pick a username in Profile and change it later. People add each other as friends by username, and both have to agree. There is no following: you choose who sees your lists.
+You pick a username, your public and unique handle, and can change it later. Your name starts as your Google name, and you can change it to whatever your friends know you by. People find each other by name or by username, and add each other as friends. Both have to agree. There is no following: you choose who sees your lists.
+
+You can turn off being found by name in Profile. Then only someone who types your exact username finds you.
 
 A friend sees your Watchlist, your Seen list with your ratings, and your Passed list. A friend does not see your skipped titles or your settings.
 

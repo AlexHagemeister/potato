@@ -1,0 +1,2 @@
+ALTER TABLE "friendships" DROP CONSTRAINT "friendships_status_check";--> statement-breakpoint
+ALTER TABLE "friendships" ADD CONSTRAINT "friendships_status_check" CHECK ("friendships"."status" in ('pending', 'declined', 'withdrawn', 'friends'));

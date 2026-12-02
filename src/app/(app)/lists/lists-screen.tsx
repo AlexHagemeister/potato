@@ -12,15 +12,11 @@ import {
   type FilterChoice,
 } from "@/core/filters";
 import type { ActionOutcome, ListSort, TitleRecord } from "@/core/library/types";
-import {
-  listFromParam,
-  listSortsFromParams,
-  listSortsToParams,
-  sameListSorts,
-  type ListRow,
-  type ListRowsPage,
-  type ListSorts,
-} from "@/core/lists";
+// Not from "@/core/lists": that index also exports the server reads, and
+// importing it would put the database schema in every page's bundle.
+import type { ListRow, ListRowsPage } from "@/core/lists";
+import { listFromParam } from "@/core/lists/params";
+import { listSortsFromParams, listSortsToParams, sameListSorts, type ListSorts } from "@/core/lists/sort";
 import { formatTitleKey, toTitleId } from "@/core/title-id";
 import type { ListStatus, TitleId } from "@/core/types";
 import { FilterControl } from "../_components/filter-control";
