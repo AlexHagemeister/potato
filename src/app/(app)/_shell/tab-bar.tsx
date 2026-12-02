@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useSyncExternalStore, type ReactNode } from "react";
+import { ExtraTab } from "./extra-tab";
 import { listsTabHref, rememberedSeenSort, subscribeSeenSort } from "./seen-sort-memory";
 import { useSignedOutCover } from "./signed-out-cover";
+import { iconProps, tabLinkClass } from "./tab-style";
 
 interface Tab {
   href: "/" | "/search" | "/lists" | "/profile";
@@ -12,17 +14,6 @@ interface Tab {
   icon: ReactNode;
 }
 
-const iconProps = {
-  width: 26,
-  height: 26,
-  viewBox: "0 0 24 24",
-  fill: "none",
-  stroke: "currentColor",
-  strokeWidth: 1.8,
-  strokeLinecap: "round" as const,
-  strokeLinejoin: "round" as const,
-  "aria-hidden": true,
-};
 
 const TABS: Tab[] = [
   {
@@ -78,8 +69,12 @@ function isActive(pathname: string, href: Tab["href"]): boolean {
  * re-renders on a tab switch. Inert while the signed-out screen covers it
  * (issue 151). The bar's background runs edge to edge; its tabs keep clear of
  * the side safe areas of a phone in landscape (issue 153).
+ *
+ * `extra` adds one more tab, before Profile, for an account that has a
+ * flagged feature with a tab (the layout decides). Its code loads only then
+ * (extra-tab.tsx).
  */
-export function TabBar() {
+export function TabBar({ extra = false }: { extra?: boolean }) {
   const pathname = usePathname();
   const covered = useSignedOutCover();
   // The Lists tab reopens Seen in the sort last picked on this device. Null on the server and until hydration, so
@@ -95,18 +90,19 @@ export function TabBar() {
         {TABS.map((tab) => {
           const active = isActive(pathname, tab.href);
           return (
-            <li key={tab.href} className="flex flex-1">
+            <Fragment key={tab.href}>
+              {extra && tab.href === "/profile" && <ExtraTab />}
+            <li className="flex flex-1">
               <Link
                 href={tab.href === "/lists" ? listsTabHref(seenSort) : tab.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex flex-1 flex-col items-center justify-center gap-0.5 text-[0.6875rem] font-medium ${
-                  active ? "text-foreground" : "text-muted"
-                }`}
+                className={tabLinkClass(active)}
               >
                 {tab.icon}
                 <span>{tab.label}</span>
               </Link>
             </li>
+            </Fragment>
           );
         })}
       </ul>

@@ -4,6 +4,7 @@
 // broken invariant), never bad input.
 
 import type { TitleStatus } from "./types";
+import type { DisplayNameProblem } from "./friends/rule";
 import type { UsernameProblem } from "./usernames/rule";
 
 export type CoreError =
@@ -75,6 +76,19 @@ export type CoreError =
   | { code: "invalid_username"; reason: UsernameProblem }
   /** Another user holds this username. The user keeps the one they had, if any. */
   | { code: "username_taken" }
+  /** The display name breaks the rule in friends/rule.ts. `reason` says how. */
+  | { code: "invalid_display_name"; reason: DisplayNameProblem }
+  /** The "find me by name" setting is not true or false. */
+  | { code: "invalid_findable" }
+  /** A people search is not a string, or too short or too long (friends/rule.ts). */
+  | { code: "invalid_people_query"; message: string }
+  /** The user has no username yet, and this Friends action needs one. */
+  | { code: "username_required" }
+  /**
+   * No one who can be friended has this username: nobody holds it, it is the
+   * user's own, or its holder does not have the Friends feature.
+   */
+  | { code: "person_not_found" }
   /** The What's-new notes to record as closed are not a list of strings, or the list is too long (whats-new). */
   | { code: "invalid_note_ids" }
   /**

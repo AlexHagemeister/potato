@@ -15,7 +15,7 @@ import { USERNAME_RULE, usernameDraftProblem } from "./username-copy";
  * it is refused under the field at once. The server checks again and decides
  * whether the name is taken.
  */
-export default function UsernameRow({ initial }: { initial: string | null }) {
+export default function UsernameRow({ initial, suggestion = null }: { initial: string | null; suggestion?: string | null }) {
   const [saved, setSaved] = useState(initial);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -29,7 +29,8 @@ export default function UsernameRow({ initial }: { initial: string | null }) {
   const errorId = useId();
 
   function open() {
-    setDraft(saved ?? "");
+    // With no username yet, the field starts with one made from the name (issue 224).
+    setDraft(saved ?? suggestion ?? "");
     setError(null);
     setEditing(true);
   }
@@ -136,7 +137,12 @@ export default function UsernameRow({ initial }: { initial: string | null }) {
       ) : (
         <div className="flex min-h-14 items-center justify-between gap-3 rounded-2xl bg-surface py-1 pr-2 pl-4">
           {saved ? <span className="min-w-0 truncate">@{saved}</span> : <span className="text-muted">No username yet</span>}
-          <button type="button" onClick={open} className="min-h-11 shrink-0 rounded-xl px-3 font-medium text-accent">
+          <button
+            type="button"
+            onClick={open}
+            aria-label={saved ? "Change username" : undefined}
+            className="min-h-11 shrink-0 rounded-xl px-3 font-medium text-accent"
+          >
             {saved ? "Change" : "Set username"}
           </button>
         </div>

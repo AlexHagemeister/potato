@@ -287,3 +287,73 @@ export const whatsNewSeen = pgTable(
   },
   (t) => [primaryKey({ name: "whats_new_seen_pkey", columns: [t.userId, t.noteId] })],
 );
+
+// ---------------------------------------------------------------------------
+// Friends (issue 224, part of Friends, issue 221). Behind the `friends` flag.
+// ---------------------------------------------------------------------------
+
+/**
+ * One row per user who has changed a friends setting from its default.
+ * core/friends owns it. No row means the defaults: the display name is the
+ * name on the user's Google account (users.name, which stays Better Auth's
+ * alone), and the user can be found by name.
+ *
+ * display_name is null until the user picks one. The check keeps a saved
+ * name trimmed and 1 to 40 characters, the same rule as core/friends/rule.ts.
+ */
+export const friendProfiles = pgTable(
+  "friend_profiles",
+  {
+    userId: text("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    displayName: text("display_name"),
+    findableByName: boolean("findable_by_name").notNull().default(true),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check(
+      "friend_profiles_display_name_check",
+      sql`${t.displayName} is null or (char_length(${t.displayName}) between 1 and 40 and ${t.displayName} = btrim(${t.displayName}))`,
+    ),
+  ],
+);
+
+export const FRIENDSHIP_STATUSES = ["pending", "declined", "friends"] as const;
+
+/**
+ * One row per pair of users who have a request or a friendship between them.
+ * core/friends owns it. The pair is stored in order (user_low < user_high),
+ * by byte order, so the primary key allows one row per pair whoever asked first, and two
+ * requests sent at the same moment meet on the same row instead of making two.
+ *
+ * requested_by is the one who sent the request. status:
+ *   pending   waiting for the other to answer
+ *   declined  the other declined. To the sender it still looks like pending.
+ *   friends   accepted. Each sees the other's lists.
+ * Cancelling a request and unfriending delete the row, so either can ask again.
+ */
+export const friendships = pgTable(
+  "friendships",
+  {
+    userLow: text("user_low")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    userHigh: text("user_high")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    requestedBy: text("requested_by").notNull(),
+    status: text("status", { enum: FRIENDSHIP_STATUSES }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    primaryKey({ name: "friendships_pkey", columns: [t.userLow, t.userHigh] }),
+    index("friendships_user_high_idx").on(t.userHigh),
+    // Byte order (collate "C"), the order core sorts ids in, whatever the
+    // database's default collation would say about letter case.
+    check("friendships_order_check", sql`${t.userLow} collate "C" < ${t.userHigh} collate "C"`),
+    check("friendships_requested_by_check", sql`${t.requestedBy} in (${t.userLow}, ${t.userHigh})`),
+    check("friendships_status_check", sql`${t.status} in ('pending', 'declined', 'friends')`),
+  ],
+);
