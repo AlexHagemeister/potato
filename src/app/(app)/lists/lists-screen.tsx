@@ -56,15 +56,20 @@ import {
   type Lists,
   type Shown,
 } from "./shown";
+import { SAVE_LIMIT_MS } from "@/lib/post-save";
 import {
-  addToWatchlistAction,
-  editRatingAction,
-  loadListsAction,
-  loadMoreAction,
-  markSeenAction,
-  undoAction,
-  type ActionResult,
-} from "./actions";
+  bounded,
+  editSheet,
+  listsSeenSheet,
+  listsUndo,
+  listsWatchlist,
+  NO_ANSWER_SAVE,
+  NO_ANSWER_UNDO,
+  type SheetSaves,
+  type TitleSave,
+} from "../title-saves";
+import { loadListsAction, loadMoreAction } from "./actions";
+import type { ActionResult } from "./saves";
 
 /** The lists, in the order VISION names them under Navigation. */
 const TABS: { status: ListStatus; label: string }[] = [
@@ -120,9 +125,9 @@ function listsUrl(status: ListStatus, filters: FilterChoice, sorts: ListSorts): 
 }
 
 /**
- * Calls a server action and never rejects. A call that fails outright (offline,
- * a dropped connection) resolves as a failure with `outage` as its words, so
- * every caller handles one shape and rolls its screen state back.
+ * Calls a server action (one of the tab's reads) and never rejects. A call that
+ * fails outright (offline, a dropped connection) resolves as a failure with
+ * `outage` as its words, so every caller handles one shape.
  */
 async function call<T>(action: () => Promise<ActionResult<T>>, outage = SAVE_FAILED): Promise<ActionResult<T>> {
   try {
@@ -134,10 +139,16 @@ async function call<T>(action: () => Promise<ActionResult<T>>, outage = SAVE_FAI
 
 /**
  * The Lists writes not yet answered, from this screen or one Back left behind. A reload waits for them before it
- * reads, so it never reads lists older than a write it would then show over. Next usually runs a page's server
- * actions one at a time, but a navigation or an address write (a list-tab tap) lets the next one start early.
+ * reads, so it never reads lists older than a write it would then show over. Each write is its own request, sent
+ * when it is made (title-saves.ts, issue 113), so several can be on their way at once.
  */
 const writesInFlight = new Set<Promise<unknown>>();
+
+/** How long after coming up with the page the lists are read again (the title card's rule, title-screen.tsx). */
+const READ_AFTER_LOAD_MS = 2000;
+// Whether that read has been made for this document. Back mounts the screen again on the address the document
+// opened on, and a second read there would drop the Show more pages of a scrolled list for a moment.
+let readAfterLoadDone = false;
 
 async function writesSettled() {
   while (writesInFlight.size > 0) await Promise.allSettled([...writesInFlight]);
@@ -501,6 +512,22 @@ export function ListsScreen({
   });
   useEffect(() => setLiveReload(() => void reloadRef.current()), []);
 
+  // The rows are read once more shortly after the screen came up with the page (a reload, or the app starting
+  // here): a save the last page sent as it went away (title-saves' hookPageExit) can land after this page's own
+  // read. One read per document, not a watch. A reload waits for this screen's saves and reads again if one was made meanwhile,
+  // so it never undoes a tap on screen. Not when the page is shown again after being hidden, as the title card does:
+  // every Lists save names the row it changes, so core refuses one that arrives out of order, and this read would
+  // drop the Show more pages of a list someone has scrolled down.
+  useEffect(() => {
+    const first = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (readAfterLoadDone || first === undefined || first.name !== window.location.href) return;
+    const timer = setTimeout(() => {
+      readAfterLoadDone = true;
+      void reloadRef.current();
+    }, READ_AFTER_LOAD_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
   // A title card's change these rows couldn't take settled while another screen showed (shown.ts, markListsStale).
   useEffect(() => {
     if (listsStale()) void reload();
@@ -597,22 +624,89 @@ export function ListsScreen({
    * once it answers). It counts in writesInFlight, so a reload waits for it before reading. It marks the title as
    * having a write on its way until it settles, then tells any "You might also like" row kept for Back, and Search, to
    * read again (library-changes, issue 191). `undoes`, for an Undo, is the outcome it undoes.
+   *
+   * The request never hangs for good: it has a hard time limit (src/lib/post-save). A save that got no answer at
+   * all resolves as a failure, as a dropped connection always has. When that took longer than the screen waits for
+   * a save, the save may well have landed: the failure says it has no answer, not that it failed, and the lists are
+   * read again to show what the server holds.
    */
   async function write(
     ref: TitleId,
-    action: () => Promise<ActionResult<ActionOutcome>>,
+    save: TitleSave<ActionResult<ActionOutcome>>,
     showUnderWay?: (lists: Lists) => Lists,
     undoes?: ActionOutcome,
   ): Promise<ActionResult<ActionOutcome>> {
-    const save = startSave(userId, ref, showUnderWay, undoes);
+    const noted = startSave(userId, ref, showUnderWay, undoes);
     const finishChange = startTitleChange(ref);
-    const pending = call(action);
+    let slow = false;
+    const slowTimer = setTimeout(() => {
+      slow = true;
+    }, SAVE_LIMIT_MS);
+    const pending = save.send();
     writesInFlight.add(pending);
-    const result = await pending;
+    const answer = await pending;
     writesInFlight.delete(pending);
-    finishSave(save, result.ok ? result.value : null);
+    clearTimeout(slowTimer);
+    const noAnswer = slow ? (undoes ? NO_ANSWER_UNDO : NO_ANSWER_SAVE) : SAVE_FAILED;
+    const result: ActionResult<ActionOutcome> = answer ?? { ok: false, error: noAnswer };
+    finishSave(noted, result.ok ? result.value : null);
     finishChange();
+    if (answer === null && slow) void reload();
     return result;
+  }
+
+  /** The open sheet, for an answer that comes late. */
+  const sheetRef = useRef(sheet);
+  useEffect(() => {
+    sheetRef.current = sheet;
+  });
+  /** A late Save's error, for the sheet it came from while that one is still open. */
+  const [sheetLate, setSheetLate] = useState<{ sheet: Sheet; error: string } | null>(null);
+  /** The saves of the open sheet: made at its first Save, and replaced when another sheet opens (title-saves' ratingSheet). */
+  const sheetSaves = useRef<{ sheet: Sheet; saves: SheetSaves<ActionResult<ActionOutcome>> } | null>(null);
+  function savesOf(opened: Sheet, make: () => SheetSaves<ActionResult<ActionOutcome>>) {
+    if (sheetSaves.current?.sheet !== opened) sheetSaves.current = { sheet: opened, saves: make() };
+    return sheetSaves.current.saves;
+  }
+  /** Saves from the rating sheet whose answer it is still waiting for. */
+  const sheetWaits = useRef(0);
+  /** Counts changes to the open sheet's rating or review, so a save that lands late can tell whether any came after it. */
+  const sheetEdits = useRef(0);
+
+  /**
+   * A save from the rating sheet. `handle` deals with its answer once, whenever it comes, and resolves to the
+   * sheet's error, or null when the sheet should close. The sheet waits a limited time (issue 41): with no answer by
+   * then it gets a message saying so, and its buttons come back with the rating and review still there. The save
+   * carries on. If it then lands, the sheet closes, unless it is waiting on another save, whose answer it shows, or
+   * its rating or review was changed since that Save: then it stays open, so nothing typed is dropped.
+   * A late error shows in the sheet while it is still open, since the sheet covers the toast, and in the toast
+   * otherwise. Save tapped again with nothing changed sends nothing new: it waits on the first save (bounded-saves).
+   */
+  async function saveFromSheet(
+    ref: TitleId,
+    save: TitleSave<ActionResult<ActionOutcome>>,
+    handle: (result: ActionResult<ActionOutcome>) => string | null,
+  ): Promise<string | null> {
+    const opened = sheet;
+    const edits = sheetEdits.current;
+    sheetWaits.current++;
+    setSheetLate(null);
+    const waited = await bounded.run(
+      `lists ${save.signature}`,
+      async () => handle(await write(ref, save)),
+      (late) => {
+        if (late !== null) {
+          // In the sheet it came from, unless that sheet is waiting on a newer Save, whose own answer it shows.
+          if (sheetRef.current !== opened || opened === null) show(late);
+          else if (sheetWaits.current === 0) setSheetLate({ sheet: opened, error: late });
+        } else if (sheetWaits.current === 0 && sheetEdits.current === edits) setSheet((open) => (open === opened ? null : open));
+      },
+      save.key,
+    );
+    sheetWaits.current--;
+    if (waited.timedOut) return NO_ANSWER_SAVE;
+    if (waited.result === null) setSheet(null);
+    return waited.result;
   }
 
   /**
@@ -630,7 +724,7 @@ export function ListsScreen({
   function undoer(ref: TitleId, outcome: ActionOutcome, actedOn: ActedOn) {
     return async () => {
       setToast(null);
-      const result = await write(ref, () => undoAction(ref, outcome), undefined, outcome);
+      const result = await write(ref, listsUndo(ref, outcome), undefined, outcome);
       // On failure nothing was undone, so the screen already matches the server.
       if (!result.ok) return failed(result);
       place(ref, result.value.current, actedOn);
@@ -640,8 +734,8 @@ export function ListsScreen({
   /**
    * A rating sheet's save refused because the title changed elsewhere (issues 79 and 103). The sheet stays open with
    * the message and what the user typed, so a review is still there to copy, and the lists reload behind it to show
-   * where the title is now. The sheet keeps the row it opened with, so its next Save is refused too, until the user
-   * cancels and opens it again on the row as it is now.
+   * where the title is now. The sheet keeps the row it opened with, or the one its own earlier Save left, so its next
+   * Save is refused too, until the user cancels and opens it again on the row as it is now.
    */
   function refusedInSheet(result: { error: string }): string {
     void reload();
@@ -652,15 +746,16 @@ export function ListsScreen({
     const ref = toTitleId(row);
     const key = keyOf(row);
     const actedOn: ActedOn = { row, filters: loaded };
-    const result = await write(ref, () => markSeenAction(ref, rating, review));
-    if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
-    // The row below it, which the toast keeps clear of once this one leaves the Watchlist.
-    const index = lists.watchlist.rows.findIndex((r) => keyOf(r) === key);
-    const next = index >= 0 ? lists.watchlist.rows[index + 1] : undefined;
-    place(ref, result.value.current, actedOn);
-    setSheet(null);
-    show("Moved to Seen", undoer(ref, result.value, actedOn), next && keyOf(next));
-    return null;
+    if (!sheet) return "Couldn't save. Try again.";
+    return saveFromSheet(ref, savesOf(sheet, () => listsSeenSheet(ref)).save(rating, review), (result) => {
+      if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
+      // The row below it, which the toast keeps clear of once this one leaves the Watchlist.
+      const index = lists.watchlist.rows.findIndex((r) => keyOf(r) === key);
+      const next = index >= 0 ? lists.watchlist.rows[index + 1] : undefined;
+      place(ref, result.value.current, actedOn);
+      show("Moved to Seen", undoer(ref, result.value, actedOn), next && keyOf(next));
+      return null;
+    });
   }
 
   async function saveEdit(row: ListRow, rating: number, review: string): Promise<string | null> {
@@ -670,12 +765,13 @@ export function ListsScreen({
     if (row.rating === null) return "Couldn't save. Try again.";
     const shown = { rating: row.rating, review: row.review };
     const actedOn: ActedOn = { row, filters: loaded };
-    const result = await write(ref, () => editRatingAction(ref, rating, review, shown));
-    if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
-    place(ref, result.value.current, actedOn);
-    setSheet(null);
-    show("Rating saved", undoer(ref, result.value, actedOn), keyOf(row));
-    return null;
+    if (!sheet) return "Couldn't save. Try again.";
+    return saveFromSheet(ref, savesOf(sheet, () => editSheet(ref, shown)).save(rating, review), (result) => {
+      if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
+      place(ref, result.value.current, actedOn);
+      show("Rating saved", undoer(ref, result.value, actedOn), keyOf(row));
+      return null;
+    });
   }
 
   async function addToWatchlist(row: ListRow) {
@@ -692,7 +788,7 @@ export function ListsScreen({
     // its first page (issue 166).
     const move = (prev: Lists) => (prev.passed.rows.some((r) => keyOf(r) === key) ? showMoved(prev, row, "watchlist") : prev);
     updateLists(move);
-    const result = await write(ref, () => addToWatchlistAction(ref), move);
+    const result = await write(ref, listsWatchlist(ref), move);
     if (!result.ok) {
       // Back on Passed, where its own time sorts it: where it was.
       place(ref, rowAsRecord(row), actedOn);
@@ -851,6 +947,8 @@ export function ListsScreen({
           onSave={(rating, review) =>
             sheet.mode === "markSeen" ? saveMarkSeen(sheet.row, rating, review) : saveEdit(sheet.row, rating, review)
           }
+          onEdit={() => sheetEdits.current++}
+          lateError={sheetLate?.sheet === sheet ? sheetLate.error : null}
         />
       )}
     </Screen>

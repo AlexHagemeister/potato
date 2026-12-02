@@ -1,0 +1,362 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import type { TitleRecord } from "@/core/library";
+import {
+  cardSort,
+  editSheet,
+  isRowAsked,
+  listsSeenSheet,
+  listsWatchlist,
+  readDeckResult,
+  readListsResult,
+  seenSheet,
+  sendWaitingSaves,
+} from "./title-saves";
+
+const ROW: TitleRecord = {
+  mediaType: "movie",
+  tmdbId: 603,
+  status: "seen",
+  rating: 8,
+  review: null,
+  reviewVisibility: "private",
+  skipUntil: null,
+  createdAt: new Date("2026-10-01T12:00:00.000Z"),
+  updatedAt: new Date("2026-10-03T08:30:15.123Z"),
+};
+const OUTCOME = { previous: null, current: ROW };
+const overJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+
+describe("readDeckResult", () => {
+  test("a saved answer comes back with its rows' dates as Dates", () => {
+    const read = readDeckResult(overJson({ ok: true, outcome: OUTCOME }));
+    expect(read).toEqual({ ok: true, outcome: OUTCOME });
+  });
+
+  test("a refusal keeps its words, its stale mark, the row now there, and an Undo's retry", () => {
+    expect(readDeckResult({ ok: false, error: "Couldn't save. Try again." })).toEqual({ ok: false, error: "Couldn't save. Try again." });
+    expect(readDeckResult(overJson({ ok: false, error: "Changed.", stale: true, current: ROW }))).toEqual({
+      ok: false,
+      error: "Changed.",
+      stale: true,
+      current: ROW,
+    });
+    expect(readDeckResult({ ok: false, error: "Changed.", stale: true, current: null })).toEqual({
+      ok: false,
+      error: "Changed.",
+      stale: true,
+      current: null,
+    });
+    expect(readDeckResult({ ok: false, error: "Couldn't undo. Try again.", retry: true })).toEqual({
+      ok: false,
+      error: "Couldn't undo. Try again.",
+      retry: true,
+    });
+  });
+
+  test.each([
+    ["nothing", undefined],
+    ["null", null],
+    ["text", "ok"],
+    ["an empty object", {}],
+    ["saved with no outcome", { ok: true }],
+    ["saved with an outcome it cannot read", { ok: true, outcome: { previous: null, current: { status: "seen" } } }],
+    ["the Lists shape", { ok: true, value: OUTCOME }],
+    ["a refusal with no words", { ok: false }],
+    ["a refusal whose words are not text", { ok: false, error: 5 }],
+  ])("%s is no answer", (_name, answer) => {
+    expect(readDeckResult(answer)).toBeUndefined();
+  });
+});
+
+describe("readListsResult", () => {
+  test("a saved answer and a refusal read back", () => {
+    expect(readListsResult(overJson({ ok: true, value: OUTCOME }))).toEqual({ ok: true, value: OUTCOME });
+    expect(readListsResult(overJson({ ok: false, error: "Changed.", stale: true, current: ROW }))).toEqual({
+      ok: false,
+      error: "Changed.",
+      stale: true,
+      current: ROW,
+    });
+  });
+
+  test("the deck's shape, or a saved answer with nothing in it, is no answer", () => {
+    expect(readListsResult(overJson({ ok: true, outcome: OUTCOME }))).toBeUndefined();
+    expect(readListsResult({ ok: true })).toBeUndefined();
+    expect(readListsResult(null)).toBeUndefined();
+  });
+});
+
+describe("sending", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  /** A fetch that records each request and answers when the test says. */
+  function stubFetch() {
+    const sent: { url: string; body: unknown; answer: (body: unknown) => Promise<void>; drop: () => Promise<void> }[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) => {
+        sent.push({
+          url: String(input),
+          body: JSON.parse(String(init?.body)),
+          answer: async (body) => {
+            resolve(Response.json(body));
+            await ticks();
+          },
+          drop: async () => {
+            reject(new TypeError("Failed to fetch"));
+            await ticks();
+          },
+        });
+      })) as typeof fetch;
+    return sent;
+  }
+  async function ticks() {
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+  }
+
+  test("two saves for one title leave in the order made, the second when the first has an answer", async () => {
+    const sent = stubFetch();
+    const title = { mediaType: "movie", tmdbId: 9001 } as const;
+    const first = cardSort("pass", title).send();
+    const second = seenSheet(title).save(8, "").send();
+    await ticks();
+    expect(sent.map((s) => s.url)).toEqual(["/api/title/sort"]);
+    await sent[0].answer({ ok: true, outcome: OUTCOME });
+    expect(sent.map((s) => s.url)).toEqual(["/api/title/sort", "/api/deck/seen"]);
+    await sent[1].answer({ ok: false, error: "Changed.", stale: true, current: null });
+    expect(await first).toEqual({ ok: true, outcome: OUTCOME });
+    expect(await second).toEqual({ ok: false, error: "Changed.", stale: true, current: null });
+  });
+
+  test("the same id as a movie and as a series are two titles, sent together", async () => {
+    const sent = stubFetch();
+    const movie = listsWatchlist({ mediaType: "movie", tmdbId: 9002 }).send();
+    const series = listsWatchlist({ mediaType: "tv", tmdbId: 9002 }).send();
+    expect(sent).toHaveLength(2);
+    await sent[0].answer({ ok: true, value: OUTCOME });
+    await sent[1].answer({ ok: true, value: OUTCOME });
+    await Promise.all([movie, series]);
+  });
+
+  test("a dropped connection, or an answer it cannot read, resolves as null and lets the next save leave", async () => {
+    const sent = stubFetch();
+    const title = { mediaType: "movie", tmdbId: 9003 } as const;
+    const first = listsWatchlist(title).send();
+    const second = listsWatchlist(title).send();
+    const third = listsWatchlist(title).send();
+    await sent[0].drop();
+    expect(await first).toBeNull();
+    expect(sent).toHaveLength(2);
+    await sent[1].answer({ ok: true });
+    expect(await second).toBeNull();
+    await sent[2].answer({ ok: true, value: OUTCOME });
+    expect(await third).toEqual({ ok: true, value: OUTCOME });
+  });
+
+  test("a signature names the route and everything sent, so only the very same save matches", () => {
+    const title = { mediaType: "movie", tmdbId: 9004 } as const;
+    const shown = { rating: 7, review: null };
+    const edit = editSheet(title, shown);
+    expect(edit.save(8, "Good.").signature).toBe(edit.save(8, "Good.").signature);
+    expect(edit.save(8, "Good.").signature).not.toBe(edit.save(8, "Good!").signature);
+    expect(edit.save(8, "Good.").signature).not.toBe(edit.save(8.5, "Good.").signature);
+    expect(edit.save(8, "Good.").signature).not.toBe(editSheet(title, { rating: 6, review: null }).save(8, "Good.").signature);
+    expect(cardSort("pass", title).signature).not.toBe(cardSort("skip", title).signature);
+    expect(cardSort("pass", title).key).toBe("movie:9004");
+  });
+
+  const at = (iso: string) => new Date(iso);
+  const row = (status: TitleRecord["status"], updatedAt: string, rating: number | null = null, review: string | null = null): TitleRecord => ({
+    ...ROW,
+    tmdbId: 9100,
+    status,
+    rating,
+    review,
+    updatedAt: at(updatedAt),
+  });
+
+  // A title card's Pass, Skip, Watchlist replace whatever row is there. One sent ahead of an older save as the page
+  // was hidden is sent once more after it, so the last tap is what the title ends on.
+  describe("a card sort the page sent ahead of an older one", () => {
+    const title = { mediaType: "movie", tmdbId: 9100 } as const;
+    const NONE = row("skipped", "2026-10-01T00:00:00.000Z");
+    const WATCHLIST = row("watchlist", "2026-10-03T00:00:01.000Z");
+    const PASSED = row("passed", "2026-10-03T00:00:02.000Z");
+    const PASSED_AGAIN = row("passed", "2026-10-03T00:00:04.000Z");
+
+    test("is sent again once the older one has ended, and its Undo goes back to the row from before the tap", async () => {
+      const sent = stubFetch();
+      const watchlist = cardSort("watchlist", title).send();
+      const pass = cardSort("pass", title).send();
+      await ticks();
+      expect(sent).toHaveLength(1);
+      sendWaitingSaves();
+      expect(sent.map((s) => (s.body as { kind: string }).kind)).toEqual(["watchlist", "pass"]);
+      // The Pass lands first, then the older Watchlist lands on top of it.
+      await sent[1].answer({ ok: true, outcome: { previous: NONE, current: PASSED } });
+      const late = { ...WATCHLIST, updatedAt: at("2026-10-03T00:00:03.000Z") };
+      await sent[0].answer({ ok: true, outcome: { previous: PASSED, current: late } });
+      expect(await watchlist).toEqual({ ok: true, outcome: { previous: PASSED, current: late } });
+      expect(sent.map((s) => (s.body as { kind: string }).kind)).toEqual(["watchlist", "pass", "pass"]);
+      // The second Pass found the Watchlist row, not its own: its answer stands as it is.
+      await sent[2].answer({ ok: true, outcome: { previous: late, current: PASSED_AGAIN } });
+      expect(await pass).toEqual({ ok: true, outcome: { previous: late, current: PASSED_AGAIN } });
+    });
+
+    test("when the second send found its own first row, the answer keeps the first one's previous row", async () => {
+      const sent = stubFetch();
+      const watchlist = cardSort("watchlist", title).send();
+      const pass = cardSort("pass", title).send();
+      sendWaitingSaves();
+      // In order after all: Watchlist, then Pass.
+      await sent[0].answer({ ok: true, outcome: { previous: NONE, current: WATCHLIST } });
+      await sent[1].answer({ ok: true, outcome: { previous: WATCHLIST, current: PASSED } });
+      await sent[2].answer({ ok: true, outcome: { previous: PASSED, current: PASSED_AGAIN } });
+      await watchlist;
+      expect(await pass).toEqual({ ok: true, outcome: { previous: WATCHLIST, current: PASSED_AGAIN } });
+    });
+
+    test("is not sent again when it was refused, or when the page was never hidden", async () => {
+      const sent = stubFetch();
+      const watchlist = cardSort("watchlist", title).send();
+      const pass = cardSort("pass", title).send();
+      sendWaitingSaves();
+      await sent[1].answer({ ok: false, error: "Changed.", stale: true, current: null });
+      await sent[0].answer({ ok: true, outcome: { previous: NONE, current: WATCHLIST } });
+      await Promise.all([watchlist, pass]);
+      expect(sent).toHaveLength(2);
+
+      const first = cardSort("watchlist", title).send();
+      const second = cardSort("pass", title).send();
+      await sent[2].answer({ ok: true, outcome: { previous: NONE, current: WATCHLIST } });
+      await sent[3].answer({ ok: true, outcome: { previous: WATCHLIST, current: PASSED } });
+      await Promise.all([first, second]);
+      expect(sent).toHaveLength(4);
+    });
+  });
+
+  // A rating sheet gives its Save button back when a save has no answer in time (issue 41), so one sheet can save
+  // twice. The second save is judged against what the first one left, not the title as the sheet opened on it.
+  describe("a rating sheet's second Save", () => {
+    const SEEN_7 = row("seen", "2026-10-03T00:00:01.000Z", 7, null);
+    const SEEN_9 = row("seen", "2026-10-03T00:00:02.000Z", 9, "Better on a second look.");
+    const WATCHLIST = row("watchlist", "2026-10-02T00:00:00.000Z");
+
+    test("Seen it: tapped while the first is on its way, it leaves as an edit of the row the first one left", async () => {
+      const sent = stubFetch();
+      const title = { mediaType: "movie", tmdbId: 9101 } as const;
+      const sheet = seenSheet(title);
+      const first = sheet.save(7, "").send();
+      const second = sheet.save(9, "Better on a second look.").send();
+      await ticks();
+      expect(sent).toHaveLength(1);
+      expect(sent[0].body).toEqual({ title, rating: 7, review: null });
+      await sent[0].answer({ ok: true, outcome: { previous: WATCHLIST, current: SEEN_7 } });
+      expect(sent[1].url).toBe("/api/lists/rating");
+      expect(sent[1].body).toEqual({ title, rating: 9, review: "Better on a second look.", shown: { rating: 7, review: null } });
+      await sent[1].answer({ ok: true, value: { previous: SEEN_7, current: SEEN_9 } });
+      expect(await first).toEqual({ ok: true, outcome: { previous: WATCHLIST, current: SEEN_7 } });
+      // In the deck's shape, and its Undo goes back to the row from before the sheet.
+      expect(await second).toEqual({ ok: true, outcome: { previous: WATCHLIST, current: SEEN_9 } });
+    });
+
+    test("Lists: after the first landed late, the next Save is an edit of what it left", async () => {
+      const sent = stubFetch();
+      const title = { mediaType: "movie", tmdbId: 9102 } as const;
+      const sheet = listsSeenSheet(title);
+      const first = sheet.save(7, "").send();
+      await sent[0].answer({ ok: true, value: { previous: WATCHLIST, current: SEEN_7 } });
+      await first;
+      const second = sheet.save(9, "Better on a second look.").send();
+      expect(sent[1].url).toBe("/api/lists/rating");
+      expect((sent[1].body as { shown: unknown }).shown).toEqual({ rating: 7, review: null });
+      await sent[1].answer({ ok: true, value: { previous: SEEN_7, current: SEEN_9 } });
+      expect(await second).toEqual({ ok: true, value: { previous: WATCHLIST, current: SEEN_9 } });
+    });
+
+    test("Edit rating: the second edit names the rating the first one left, and a third the second's", async () => {
+      const sent = stubFetch();
+      const title = { mediaType: "movie", tmdbId: 9103 } as const;
+      const sheet = editSheet(title, { rating: 5, review: "Fine." });
+      const OPENED = row("seen", "2026-10-02T00:00:00.000Z", 5, "Fine.");
+      void sheet.save(7, "").send();
+      void sheet.save(9, "Better on a second look.").send();
+      const third = sheet.save(9.5, "Better on a second look.").send();
+      expect((sent[0].body as { shown: unknown }).shown).toEqual({ rating: 5, review: "Fine." });
+      await sent[0].answer({ ok: true, value: { previous: OPENED, current: SEEN_7 } });
+      expect((sent[1].body as { shown: unknown }).shown).toEqual({ rating: 7, review: null });
+      await sent[1].answer({ ok: true, value: { previous: SEEN_7, current: SEEN_9 } });
+      expect((sent[2].body as { shown: unknown }).shown).toEqual({ rating: 9, review: "Better on a second look." });
+      const last = { ...SEEN_9, rating: 9.5 };
+      await sent[2].answer({ ok: true, value: { previous: SEEN_9, current: last } });
+      expect(await third).toEqual({ ok: true, value: { previous: OPENED, current: last } });
+    });
+
+    test("a first save that was refused changes nothing: the second is judged against the title as the sheet opened on it", async () => {
+      const sent = stubFetch();
+      const title = { mediaType: "movie", tmdbId: 9104 } as const;
+      const sheet = seenSheet(title);
+      const first = sheet.save(7, "").send();
+      const second = sheet.save(9, "").send();
+      await sent[0].answer({ ok: false, error: "Couldn't save. Try again." });
+      expect(sent[1].url).toBe("/api/deck/seen");
+      expect(sent[1].body).toEqual({ title, rating: 9, review: null });
+      await sent[1].answer({ ok: true, outcome: { previous: WATCHLIST, current: { ...SEEN_9, review: null } } });
+      expect((await first)?.ok).toBe(false);
+      expect((await second)?.ok).toBe(true);
+    });
+
+    test("a first save with no answer that did land: the second, refused over this page's own row, is sent once more as an edit of it", async () => {
+      const sent = stubFetch();
+      const title = { mediaType: "movie", tmdbId: 9105 } as const;
+      const sheet = seenSheet(title);
+      const first = sheet.save(7, "").send();
+      await sent[0].drop();
+      expect(await first).toBeNull();
+      const second = sheet.save(9, "Better on a second look.").send();
+      expect(sent[1].url).toBe("/api/deck/seen");
+      await sent[1].answer({ ok: false, error: "Not saved: you already marked this Seen somewhere else.", stale: true, current: SEEN_7 });
+      expect(sent[2].url).toBe("/api/lists/rating");
+      expect(sent[2].body).toEqual({ title, rating: 9, review: "Better on a second look.", shown: { rating: 7, review: null } });
+      await sent[2].answer({ ok: true, value: { previous: SEEN_7, current: SEEN_9 } });
+      expect(await second).toEqual({ ok: true, outcome: { previous: SEEN_7, current: SEEN_9 } });
+    });
+
+    test("refused over a rating this page never asked for, the refusal stands and nothing more is sent", async () => {
+      const sent = stubFetch();
+      const title = { mediaType: "movie", tmdbId: 9106 } as const;
+      const sheet = seenSheet(title);
+      const first = sheet.save(7, "").send();
+      await sent[0].drop();
+      await first;
+      const second = sheet.save(9, "").send();
+      const elsewhere = { ...SEEN_7, rating: 3 };
+      const refusal = { ok: false as const, error: "Not saved: you already marked this Seen somewhere else.", stale: true, current: elsewhere };
+      await sent[1].answer(refusal);
+      expect(await second).toEqual(refusal);
+      expect(sent).toHaveLength(2);
+    });
+
+    test("a first Save of a sheet refused as stale is never sent again: nothing on this page asked for that row", async () => {
+      const sent = stubFetch();
+      const title = { mediaType: "movie", tmdbId: 9107 } as const;
+      const only = seenSheet(title).save(7, "").send();
+      await sent[0].answer({ ok: false, error: "Changed.", stale: true, current: SEEN_7 });
+      expect((await only)?.ok).toBe(false);
+      expect(sent).toHaveLength(1);
+    });
+
+    test("isRowAsked: a Seen row with the rating asked and the review as core stores it", () => {
+      expect(isRowAsked(SEEN_7, { rating: 7, review: "" })).toBe(true);
+      expect(isRowAsked(SEEN_7, { rating: 7, review: "   " })).toBe(true);
+      expect(isRowAsked(SEEN_7, { rating: 7, review: null })).toBe(true);
+      expect(isRowAsked(SEEN_9, { rating: 9, review: "Better on a second look." })).toBe(true);
+      expect(isRowAsked(SEEN_9, { rating: 9, review: "Better" })).toBe(false);
+      expect(isRowAsked(SEEN_7, { rating: 7.5, review: "" })).toBe(false);
+      expect(isRowAsked(WATCHLIST, { rating: 7, review: "" })).toBe(false);
+      expect(isRowAsked(null, { rating: 7, review: "" })).toBe(false);
+    });
+  });
+});

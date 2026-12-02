@@ -1,10 +1,9 @@
-import { sortDeckCardAction, type DeckActionResult } from "@/app/(app)/_deck/actions";
+import { sortDeckCardAction, type DeckActionResult } from "@/app/(app)/_deck/saves";
 import { handleJsonPost } from "@/lib/json-post";
 
 // Pass, Skip, or Watchlist on a Discover card. Thin glue (CLAUDE.md rule 3):
-// it reads the body and calls the same function the deck's server action
-// was, which resolves the user from the session cookie, calls core, and words
-// core's refusals. Core checks the title and the sort, and keeps its
+// it reads the body and calls the function (_deck/saves.ts) that resolves the
+// user from the session cookie, calls core, and words core's refusals. Core checks the title and the sort, and keeps its
 // compare-and-set rules (issues 74 and 83).
 //
 // A route rather than a server action because of issue 106: Next.js runs a
@@ -24,6 +23,6 @@ const NOT_SAVED: DeckActionResult = { ok: false, error: "Couldn't save. Try agai
 type SortArgs = Parameters<typeof sortDeckCardAction>;
 
 export function POST(request: Request): Promise<Response> {
-  // Core refuses an unknown kind or a malformed title, and the action words it.
+  // Core refuses an unknown kind or a malformed title, and the function words it.
   return handleJsonPost(request, NOT_SAVED, ({ kind, title }) => sortDeckCardAction(kind as SortArgs[0], title as SortArgs[1]));
 }

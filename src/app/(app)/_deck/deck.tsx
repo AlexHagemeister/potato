@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Screen } from "../_shell/screen";
-import type { SortKind } from "./actions";
+import type { SortKind } from "./saves";
 import { CardView } from "./card-view";
 import { DeckButtons } from "./deck-buttons";
 import { RatingSheet } from "../_components/rating-sheet";
@@ -177,6 +177,12 @@ export function Deck({
   // failed Pass puts another card on top meanwhile. The sheet covers the
   // screen, so nothing else can be sorted while it is open.
   const [seenCard, setSeenCard] = useState<DeckPageCard | null>(null);
+  /** Stands for this opening of the Seen it sheet: its saves follow from one another (the store's markCardSeen). */
+  const seenOpened = useRef<object>({});
+  /** Saves from the Seen it sheet whose answer it is still waiting for. */
+  const seenWaits = useRef(0);
+  /** Counts changes to the open sheet's rating or review, so a save that lands late can tell whether any came after it. */
+  const seenEdits = useRef(0);
   // Hidden while the Seen it sheet is open: the sheet covers the screen.
   const toast = seenCard ? null : state.toast;
   const notice = seenCard ? null : state.notice;
@@ -208,8 +214,10 @@ export function Deck({
 
   function onTap(kind: SortKind) {
     if (!card) return;
-    if (kind === "seen") setSeenCard(card);
-    else sortCard(kind, card);
+    if (kind === "seen") {
+      seenOpened.current = {};
+      setSeenCard(card);
+    } else sortCard(kind, card);
   }
 
   return (
@@ -266,12 +274,30 @@ export function Deck({
           initialRating={null}
           initialReview={null}
           onCancel={() => setSeenCard(null)}
-          // Waits for the save: on failure the sheet keeps the rating and review and shows the error.
+          // Waits for the save, for a limited time (issue 41): on failure, or with no answer in that time, the sheet
+          // keeps the rating and review and shows the message.
           onSave={async (rating, review) => {
-            const error = await markCardSeen(seenCard, rating, review === "" ? null : review);
+            seenWaits.current++;
+            const edits = seenEdits.current;
+            const error = await markCardSeen(
+              seenCard,
+              rating,
+              review === "" ? null : review,
+              (late) => {
+                // The save landed after its wait ran out. The card has left the deck, so its sheet closes, unless
+                // another Save from it is still waiting for its own answer, which the sheet then shows, or the rating
+                // or review was changed since that Save: then the sheet stays open, so nothing typed is dropped.
+                if (late === null && seenWaits.current === 0 && seenEdits.current === edits) {
+                  setSeenCard((open) => (open === seenCard ? null : open));
+                }
+              },
+              seenOpened.current,
+            );
+            seenWaits.current--;
             if (!error) setSeenCard(null);
             return error;
           }}
+          onEdit={() => seenEdits.current++}
         />
       )}
     </Screen>

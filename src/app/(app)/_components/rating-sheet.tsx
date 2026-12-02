@@ -29,6 +29,16 @@ export interface RatingSheetProps {
    * message to show, or null when removed (the caller closes the sheet).
    */
   onRemove?: () => Promise<string | null>;
+  /**
+   * Called each time the rating or the review is changed in the sheet. A caller that closes the sheet when a slow
+   * save lands late uses it to leave the sheet open when something was changed since that Save (issue 41).
+   */
+  onEdit?: () => void;
+  /**
+   * The error of a Save whose answer came after the sheet stopped waiting for it (issue 41). Shown where the sheet's
+   * own message shows, in its place. The caller clears it when the sheet's next Save starts.
+   */
+  lateError?: string | null;
 }
 
 /**
@@ -159,7 +169,13 @@ export function RatingSheet(props: RatingSheetProps) {
           </div>
         </div>
 
-        <StarInput value={rating} onChange={setRating} />
+        <StarInput
+          value={rating}
+          onChange={(next) => {
+            setRating(next);
+            props.onEdit?.();
+          }}
+        />
 
         <label className="mt-8 block">
           <span className="mb-2 block px-1 text-xs font-semibold tracking-wide text-muted uppercase">
@@ -167,7 +183,10 @@ export function RatingSheet(props: RatingSheetProps) {
           </span>
           <textarea
             value={review}
-            onChange={(e) => setReview(e.target.value)}
+            onChange={(e) => {
+              setReview(e.target.value);
+              props.onEdit?.();
+            }}
             maxLength={REVIEW_MAX_LENGTH}
             rows={6}
             placeholder="What did you think?"
@@ -175,9 +194,9 @@ export function RatingSheet(props: RatingSheetProps) {
           />
         </label>
 
-        {error && (
+        {(props.lateError ?? error) && (
           <p role="alert" className="mt-3 px-1 text-sm text-red-400">
-            {error}
+            {props.lateError ?? error}
           </p>
         )}
 

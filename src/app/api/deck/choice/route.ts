@@ -1,10 +1,10 @@
-import { saveDeckChoiceAction } from "@/app/(app)/_deck/actions";
+import { saveDeckChoiceAction } from "@/app/(app)/_deck/saves";
 import { handleJsonPost } from "@/lib/json-post";
 
 // Saves the Discover mode and filters to the profile. Thin glue (CLAUDE.md
-// rule 3): it reads the body and calls the same function the deck's server
-// action was, which resolves the user from the session cookie and calls
-// core. Core validates the choice.
+// rule 3): it reads the body and calls the function (_deck/saves.ts) that
+// resolves the user from the session cookie and calls core. Core validates
+// the choice.
 //
 // A route rather than a server action because of issue 106: server actions
 // run one at a time, so a change queued in the browser behind other saves was

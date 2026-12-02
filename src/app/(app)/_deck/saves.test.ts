@@ -12,7 +12,7 @@ mock.module("@/lib/current-user", () => ({
   getCurrentUserForRequest: async () => (signedIn ? { id: "user-1" } : null),
 }));
 
-// The core exports the actions module imports. The real ones would reach the database.
+// The core exports the saves module imports. The real ones would reach the database.
 mock.module("@/core/library", () => ({
   getTitleState: async () => ({ ok: false, error: { code: "not_found" } }),
   isChangedElsewhere: (error: CoreError) =>
@@ -28,9 +28,9 @@ mock.module("@/core/library", () => ({
   saveDeckChoice: async () => ({ ok: false, error: { code: "unset" } }),
 }));
 
-// A query string loads a fresh copy, so another test file's mock of "./actions" does not stand in for it.
-const realPath = "./actions?real";
-const actions = (await import(realPath)) as typeof import("./actions");
+// A query string loads a fresh copy, so another test file's mock of "./saves" does not stand in for it.
+const realPath = "./saves?real";
+const actions = (await import(realPath)) as typeof import("./saves");
 
 const ref = { mediaType: "movie", tmdbId: 1 } as const;
 const outcome = { previous: null, current: null } as never;

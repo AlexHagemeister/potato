@@ -1,0 +1,27 @@
+import { sortCardAction, type DeckActionResult } from "@/app/(app)/_deck/saves";
+import { handleJsonPost } from "@/lib/json-post";
+
+// Pass, Skip, or Watchlist on a title card (Search, Lists). Thin glue
+// (CLAUDE.md rule 3), like POST /api/deck/sort: it reads the body and calls
+// the function that resolves the user from the session cookie, calls core,
+// and words core's refusals. Unlike a Discover card's sort, this one moves a
+// title from the list it is on, and core refuses only a Seen title (issues 43
+// and 74). Seen it on a title card is POST /api/deck/seen.
+//
+// A route rather than a server action because of issue 113, for the reason
+// /api/deck/sort gives.
+//
+//   POST /api/title/sort   { kind: "pass" | "skip" | "watchlist", title: { mediaType, tmdbId } }
+//
+// 200 DeckActionResult      saved, or refused with the message the screen shows
+// 400, 403, 415             refused before saving (src/lib/json-post): not JSON, cross-site, not sent as JSON
+export const dynamic = "force-dynamic";
+
+const NOT_SAVED: DeckActionResult = { ok: false, error: "Couldn't save. Try again." };
+
+type Args = Parameters<typeof sortCardAction>;
+
+export function POST(request: Request): Promise<Response> {
+  // Core refuses an unknown kind or a malformed title, and the function words it.
+  return handleJsonPost(request, NOT_SAVED, ({ kind, title }) => sortCardAction(kind as Args[0], title as Args[1]));
+}

@@ -248,8 +248,8 @@ export function withSaves(userId: string, lists: Lists): Lists {
 
 /**
  * A filter load's rows start the rows over, with the Lists saves its read may be older than, as a fresh render's do
- * (issue 168). Next usually sends a page's server actions one at a time, but after a navigation a filter load can be
- * sent while a save is under way, read before it, and answer after it.
+ * (issue 168). A save is its own request, sent when it is made (issue 113), so a filter load can be sent while a
+ * save is under way, read before it, and answer after it.
  */
 export function showLoaded(from: Shown) {
   setShown({ ...from, lists: withSaves(from.userId, from.lists) });
@@ -320,9 +320,8 @@ export type ActedOn = { row: ListRow; filters: FilterChoice };
  * on screen take it where applyTitleRecord puts it. `actedOn` supplies the title and poster when the rows no longer
  * show the title (they started over meanwhile), but only while the rows have the filters it was shown under, since
  * nothing on the phone can tell whether it fits others (issues 121 and 155). Rows under other filters are left as
- * they are. On one Lists screen their filter load read the server after the save, because Next sends a page's server
- * actions one at a time. After a navigation that queue can be bypassed, and a filter load can read before the save:
- * its rows then take the save as a fresh render's do (showLoaded, issue 168).
+ * they are. A filter load can be sent while the save is under way and read before it: its rows then take the save
+ * as a fresh render's do (showLoaded, issue 168).
  */
 export function placeTitle(ref: TitleId, record: TitleRecord | null, actedOn: ActedOn): { unplaced: boolean } {
   if (!shownNow) return { unplaced: false };
