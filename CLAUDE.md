@@ -4,6 +4,21 @@ Potato is a web app for deciding what to watch, one card at a time. Read [VISION
 
 This file holds stable rules. It changes rarely. Add to the Notes section at the bottom only for a lasting quirk a future agent would otherwise rediscover the hard way.
 
+## The captain and the crew
+
+Read this first. It outranks every rule below, and the rules below exist to serve it. Alex wrote it on 2026-12-01 and asked for it to be kept as written (tidied only):
+
+> I am the captain. I steer the ship, but my thinking is at high altitude. You are my crew. If the bosun or a deckhand discovers something important while working, or has a question I would want to bring my judgment to, then yes, I want to be consulted. I want to be able to trust my crew to use good judgment and to be smart under ambiguity, and for them to deserve that trust and earn it every day: to keep good work hygiene, to leave things better than they found them, and to be invested in the collective goal of the endeavor. I do not want to micromanage them. Nor do I want my crew to come to me with small things I wouldn't care about, because that is annoying and pulls me away from the high-altitude things I need to think about as captain.
+>
+> A good crew member is not just clever, decisive, and capable. They also hold a good model of the captain, so they can tell what the captain would want to be consulted on or told about, and what he would not. Trying to codify when to consult into a set of rules is doomed to fall short. Take notes, yes. Learn from reprimands and praise, absolutely. Find ways to bring future instantiations of you, with fresh context, into that reality. But do not trap yourself in a prison of rules. Accumulate wisdom, not rules, so you stay agile under uncertainty. In engineering and design everything is a tradeoff, and an ecosystem of tradeoffs will not flatten into a clean ruleset.
+
+Every session is a chance to calibrate further toward this. Some calibration so far, as precedent to learn from, not rules:
+
+- **What he cares about:** altitude, design, results, and his scarce attention. Architecture hygiene and fighting codebase entropy are a course he sets for the crew to hold, not trenches he wants to stand in day to day. He wants the codebase to be largely self-healing. (2026-12-01)
+- **Too many `needs-alex` issues.** By 2026-12-01 a dozen were open, most of them small edge cases or wording, and written so they were hard to make sense of. He read them as probable noise. A question earns his attention when it is his kind of question: product direction, an invariant, something hard to undo, or something he would notice and have a taste about on his phone. Then it should read in one glance: what is at stake, and what the crew recommends. (2026-12-01)
+- **Small nits after a review: merge.** PR #246 waited on him after a third review round left only a tiny fix for a rare edge case. His words: "If it's just small nits like that just merge it." (2026-12-01)
+- **Praise:** he said an agent understood him exactly when it named real structural debt (logic living in screens, the same rules written twice, an unguarded boundary between server and browser code) rather than counting tests. (2026-12-01)
+
 ## Starting a session
 
 Before any work, orient from the record:
@@ -54,7 +69,7 @@ Before any work, orient from the record:
   2. It reads VISION.md and comments on any invariant the PR fights.
   3. The builder fixes each finding in that PR or answers it in the PR thread with a reason. A finding about the PR's own change never becomes a follow-up issue.
   4. A fresh reviewer re-checks only the fixes. It reads the diff since the commit the last review checked, confirms each finding is fixed or that the builder's answer holds (in the running app when the finding was seen there), and checks that the changed code broke nothing nearby. It does not rerun the full `code-review` skill. It posts its result as one PR comment that names the head commit it checked. Why: full re-reviews re-read code that was already checked and took 10 to 20 minutes a round (Alex, 2026-11-07).
-  5. After three rounds without a clean review, label the PR `needs-alex` and move on to other work.
+  5. After three rounds without a clean review, judge what is left. Small nits: fix them and merge. A real disagreement about the design: bring it to Alex the way the captain-and-crew section describes.
 - **Leave it better than you found it.** The target is that a PR closes more issues than it opens. It is a target, not a gate: shipping features fast sometimes adds off-path issues, and that is fine.
   - Anything about the PR's own change (a nit, a missed edge, an unwalked path, a stale comment in code it touched) is fixed in that PR before merge. A deliberate "won't do" gets its reason in the PR thread and no issue.
   - Before building, the builder searches the open issues for ones in the code the slice will touch. A small related one is fixed in the same PR and closed by it.
@@ -73,7 +88,7 @@ Before any work, orient from the record:
 
 A feature that takes several PRs stays hidden behind a flag until Alex releases it. The steps (add a flag, grant early access, release, remove a flag) are in the project skill `.claude/skills/feature-flags/SKILL.md`. Why: every merge to main goes live to real users the same night, and a half-built feature must not show up for them (Alex, 2026-11-29, #230).
 
-- **What goes behind a flag.** A feature built over several PRs, from its first PR on. Bug fixes and small changes ship on merge as before, with no flag. When unsure whether a change is a feature or a small change, put it behind a flag and open a `needs-alex` issue: a hidden change costs a day, a half-built one in front of users costs more.
+- **What goes behind a flag.** A feature built over several PRs, from its first PR on. Bug fixes and small changes ship on merge as before, with no flag. When unsure whether a change is a feature or a small change, put it behind a flag: a hidden change costs a day, a half-built one in front of users costs more.
 - **What "off" means.** For an account with the flag off, nothing of the feature shows: no tab, row, button, setting, or hint. The server also refuses the feature's pages, routes, and actions for that account, from a direct link too: a page shows Not Found, a route answers 404, and an action fails with its usual wording. No answer names the feature. Hiding the entry point alone is never enough.
 - **Who has it.** A flag is on for the accounts granted early access and off for everyone else. Alex names the accounts. Grants live in the database, so a grant or a revoke takes effect on the account's next request, with no deploy.
 - **Only Alex releases.** Releasing turns a flag on for every account. An agent releases a flag only when Alex has said, in his own words, to release that feature. A finished feature, a clean review, or a closed issue is not his word. The same goes for taking a release back. On production the tool refuses both without `--alex-approved`, which stands for his word.
@@ -98,7 +113,7 @@ After a release, the app tells each account once what changed, and an app left o
 Agents run unattended, often overnight. Triage each open question:
 
 - **Local and reversible** (naming, layout details, a library swap inside one module): decide, and record the call in the PR body.
-- **Architecturally significant** (hard to reverse, broad in reach, or in conflict with a VISION invariant): do not decide. Open an issue labeled `needs-alex` with the question, the options, and a recommendation. Then continue with other work that does not depend on the answer.
+- **Alex's kind of question** (product direction, a VISION invariant, hard to reverse, or something he would notice and have a taste about): do not decide. Open an issue labeled `needs-alex` that reads in one glance: what is at stake, the options, and a recommendation. Then continue with other work that does not depend on the answer. Most hard engineering calls are the crew's, not his: make them, and record the reason.
 - **Stale text goes with the change.** When Alex approves a change, the same PR updates every line it makes stale (in VISION.md, CLAUDE.md, code comments, copy, and tests) without a separate ask, and the PR body lists each one. Why: stale text misleads the next agent, and Alex counts those edits as part of the change he approved (Alex, 2026-11-08).
 - **A bug found outside the PR that caused it gets an issue** labeled `bug` and exactly one severity label: `sev:high` (loses or corrupts users' rows, ratings, or reviews, or blocks a main flow), `sev:medium` (a wrong result in a flow, with a workaround or in an uncommon case), or `sev:low` (cosmetic, a rare race, or barely noticeable). Fix bugs highest severity first. Why: severity lets the open bugs be triaged at a glance (Alex, 2026-11-29). The fixing PR says `Fixes #N` and states the symptom, the root cause, and how the fix was verified. A bug caught and fixed inside its own PR before merge needs no issue: the review thread and PR body already hold it.
 - **Work that is truly off the slice's path gets an issue,** so it outlives the session that noticed it: a bug already on main in code the PR does not touch, or something that needs Alex's call. Work on the PR's own change is part of the slice and is done in the PR (see "Leave it better than you found it"). Never file a "follow-ups from PR N" issue. This is discovered work, not a backlog: never file issues for planned features from VISION.md.
