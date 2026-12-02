@@ -6,8 +6,10 @@
 
 import { changeCountry, getProfileSettings, type ProfileSettings, type StreamingService } from "@/core/settings/profile";
 import { updateUserSettings, type CoreError, type Result } from "@/core/library";
+import { setDisplayName, setFindableByName, type FriendSettings } from "@/core/friends";
 import { setUsername } from "@/core/usernames";
 import { getCurrentUserForRequest } from "@/lib/current-user";
+import { displayNameErrorMessage } from "./display-name-copy";
 import { usernameErrorMessage } from "./username-copy";
 
 export type ActionResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -27,6 +29,8 @@ function messageFor(error: CoreError): string {
     case "invalid_username":
     case "username_taken":
       return usernameErrorMessage(error) ?? "Couldn't save that. Try again.";
+    case "invalid_display_name":
+      return displayNameErrorMessage(error.reason);
     case "feature_off":
       // The expected refusal for an account without the flag, not a fault:
       // the usual wording, which names no feature, and nothing logged.
@@ -100,4 +104,18 @@ export async function saveServicesAction(providerIds: number[]): Promise<ActionR
  */
 export async function setUsernameAction(username: string): Promise<ActionResult<string>> {
   return run((userId) => setUsername(userId, username));
+}
+
+/**
+ * Changes the name friends see (issue 224) and returns the Friends settings.
+ * Null goes back to the name on the Google account. Core checks the
+ * `friends` flag and the rule.
+ */
+export async function setDisplayNameAction(name: string | null): Promise<ActionResult<FriendSettings>> {
+  return run((userId) => setDisplayName(userId, name));
+}
+
+/** Turns "Let people find me by name" on or off (issue 224) and returns the Friends settings. */
+export async function setFindableByNameAction(findable: boolean): Promise<ActionResult<FriendSettings>> {
+  return run((userId) => setFindableByName(userId, findable));
 }

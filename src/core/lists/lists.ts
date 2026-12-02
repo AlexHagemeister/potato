@@ -20,10 +20,7 @@ import { listSortFor, type ListSorts } from "./sort";
 /** Rows per page. Enough to fill several screens, small enough that a cold metadata cache stays quick. */
 export const LISTS_PAGE_SIZE = 50;
 
-/** The list an address names (`?list=seen`). Anything else opens the Watchlist. */
-export function listFromParam(value: unknown): ListStatus {
-  return (LIST_STATUSES as readonly unknown[]).includes(value) ? (value as ListStatus) : "watchlist";
-}
+export { listFromParam } from "./params";
 
 /** One row of a list, ready to display. */
 export interface ListRow extends TitleId {
