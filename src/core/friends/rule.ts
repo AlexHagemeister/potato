@@ -23,8 +23,10 @@ export type DisplayNameProblem = "not_text" | "empty" | "too_long" | "bad_charac
 // invisible marks that flip text direction, which can make a name read
 // backwards. Emoji (joiners included), accents, and every script are fine.
 const BAD_CHARACTERS = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
-// What doesn't show on screen: spaces and other invisible format marks. A name of only these looks blank.
-const INVISIBLE = /[\p{Z}\p{Cf}]/gu;
+// What doesn't show on screen: spaces, invisible format marks, and the few
+// letters and symbols that draw as blank (the Hangul fillers, the blank
+// Braille pattern, the Khmer inherent vowels). A name of only these looks blank.
+const INVISIBLE = /[\p{Z}\p{Cf}\u115F\u1160\u17B4\u17B5\u2800\u3164\uFFA0]/gu;
 
 /**
  * Checks a display name and returns it as it will be saved: spaces at either

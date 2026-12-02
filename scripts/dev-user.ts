@@ -79,7 +79,8 @@ async function show(userId: string): Promise<void> {
     .where(or(eq(friendships.userLow, userId), eq(friendships.userHigh, userId)));
   const friendCount = pairs.filter((p) => p.status === "friends").length;
   const incoming = pairs.filter((p) => p.status === "pending" && !p.mine).length;
-  const outgoing = pairs.filter((p) => p.status !== "friends" && p.mine).length;
+  // Pending or declined: the sender sees both as a request waiting. A withdrawn row shows nothing.
+  const outgoing = pairs.filter((p) => (p.status === "pending" || p.status === "declined") && p.mine).length;
   console.log(
     `  watchlist ${byStatus.watchlist ?? 0}, passed ${byStatus.passed ?? 0}, ` +
       `seen ${byStatus.seen ?? 0}, skipped ${byStatus.skipped ?? 0}; ` +
