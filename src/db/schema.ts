@@ -20,6 +20,10 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+// The value lists live in constants.ts (see there for why). Re-exported here for server code.
+import { FRIENDSHIP_STATUSES, MEDIA_TYPES, REVIEW_VISIBILITIES, TITLE_STATUSES } from "./constants";
+export { FRIENDSHIP_STATUSES, MEDIA_TYPES, REVIEW_VISIBILITIES, TITLE_STATUSES };
+
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
   timestamp("updated_at", { withTimezone: true })
@@ -99,9 +103,6 @@ export const verifications = pgTable(
 // App tables
 // ---------------------------------------------------------------------------
 
-export const MEDIA_TYPES = ["movie", "tv"] as const;
-export const TITLE_STATUSES = ["watchlist", "passed", "seen", "skipped"] as const;
-export const REVIEW_VISIBILITIES = ["private"] as const;
 
 /**
  * One row per user per title (CLAUDE.md architecture rule 2). The primary key
@@ -319,8 +320,6 @@ export const friendProfiles = pgTable(
   ],
 );
 
-export const FRIENDSHIP_STATUSES = ["pending", "declined", "friends"] as const;
-
 /**
  * One row per pair of users who have a request or a friendship between them.
  * core/friends owns it. The pair is stored in order (user_low < user_high),
@@ -328,10 +327,13 @@ export const FRIENDSHIP_STATUSES = ["pending", "declined", "friends"] as const;
  * requests sent at the same moment meet on the same row instead of making two.
  *
  * requested_by is the one who sent the request. status:
- *   pending   waiting for the other to answer
- *   declined  the other declined. To the sender it still looks like pending.
- *   friends   accepted. Each sees the other's lists.
- * Cancelling a request and unfriending delete the row, so either can ask again.
+ *   pending    waiting for the other to answer
+ *   declined   the other declined. To the sender it still looks like pending.
+ *   withdrawn  the sender cancelled a request that had been declined. Neither
+ *              sees anything, and a new request from the same sender goes
+ *              straight back to declined, so a decline sticks.
+ *   friends    accepted. Each sees the other's lists.
+ * Cancelling a pending request and unfriending delete the row, so either can ask again.
  */
 export const friendships = pgTable(
   "friendships",
@@ -354,6 +356,6 @@ export const friendships = pgTable(
     // database's default collation would say about letter case.
     check("friendships_order_check", sql`${t.userLow} collate "C" < ${t.userHigh} collate "C"`),
     check("friendships_requested_by_check", sql`${t.requestedBy} in (${t.userLow}, ${t.userHigh})`),
-    check("friendships_status_check", sql`${t.status} in ('pending', 'declined', 'friends')`),
+    check("friendships_status_check", sql`${t.status} in ('pending', 'declined', 'withdrawn', 'friends')`),
   ],
 );

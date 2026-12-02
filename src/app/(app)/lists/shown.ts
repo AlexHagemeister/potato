@@ -3,7 +3,10 @@
 
 import { sameFilterChoice, type FilterChoice } from "@/core/filters";
 import type { ActionOutcome, ListSort, TitleRecord } from "@/core/library/types";
-import { applyTitleRecord, placeTitleRecord, type ListRow, type ListSorts } from "@/core/lists";
+// Not from "@/core/lists": that index also exports the server reads, which
+// would put the database schema in the client bundle.
+import type { ListRow, ListSorts } from "@/core/lists";
+import { applyTitleRecord, placeTitleRecord } from "@/core/lists/apply-record";
 import { formatTitleKey } from "@/core/title-id";
 import { LIST_STATUSES, type ListStatus, type TitleId } from "@/core/types";
 

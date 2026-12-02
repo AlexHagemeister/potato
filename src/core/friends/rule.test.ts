@@ -34,6 +34,14 @@ describe("display names", () => {
     expect(reason("🥔".repeat(41))).toBe("!too_long");
     expect(reason("Al\u0000ex")).toBe("!bad_characters");
     expect(reason("Al\u007fex")).toBe("!bad_characters");
+    // Direction marks can make a name read backwards.
+    expect(reason("Al\u202Eex")).toBe("!bad_characters");
+    expect(reason("\u2066Alex")).toBe("!bad_characters");
+    // Only invisible marks: looks blank.
+    expect(reason("\u200B\u200B")).toBe("!empty");
+    expect(reason("\u200D")).toBe("!empty");
+    // A joined emoji keeps its joiner.
+    expect(reason("👩‍👩‍👧 Fam")).toBe("👩‍👩‍👧 Fam");
     for (const input of [undefined, null, 5, {}, ["Alex"]]) expect(reason(input)).toBe("!not_text");
   });
   test("the database check holds the same length and trim rule", () => {

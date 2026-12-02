@@ -12,7 +12,7 @@
 // Not a *.test.ts file, so CI's `bun test` (which has no database) skips it.
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { inArray, sql } from "drizzle-orm";
@@ -67,6 +67,14 @@ const D = user("D", `${tag} Delta`); // has the flag, no username
 const E = user("e", `${tag} Echo`); // username, no flag
 const ALL = [A, B, C, D, E];
 const handle = (key: string) => `f${runId}_${key.toLowerCase()}`;
+/** Person.key for an account, as the store makes it: md5 of its id. */
+const keyOf = (id: string) => createHash("md5").update(id).digest("hex");
+/** What the screen sends to act on a test user: their username and key. */
+const target = (key: string) => {
+  const u = ALL.find((x) => x.id.toLowerCase().startsWith(`${key.toLowerCase()}-`));
+  if (!u) throw new Error(`no test user ${key}`);
+  return { username: handle(key), key: keyOf(u.id) };
+};
 
 const OFF = { ok: false, error: { code: "feature_off" } };
 let checks = 0;
@@ -138,6 +146,14 @@ try {
   assert.ok(!(await found(A.id, `${tag} alpha`)).length, "the old Google name no longer matches");
   check("search matches name word starts and username starts in any case, and skips self, no username, and no flag");
 
+  // 3b. A word can start after a hyphen or a bracket.
+  await friends.setDisplayName(C.id, `${tag}-Charlie (Chazz)`);
+  assert.deepEqual(await found(A.id, "CHARLIE"), [handle("c")]);
+  assert.deepEqual(await found(A.id, "chazz"), [handle("c")]);
+  assert.deepEqual(await found(A.id, "harlie"), []);
+  await friends.setDisplayName(C.id, null);
+  check("a name word can start after a hyphen or bracket, and only at a word start");
+
   // 4. LIKE wildcards are literal.
   assert.deepEqual(await found(A.id, `f${runId}%`), []);
   assert.deepEqual(await found(A.id, `f${runId.slice(0, 2)}_${runId.slice(3)}`), []);
@@ -152,29 +168,29 @@ try {
   check("with find-by-name off, only the whole username finds them");
 
   // 6. Requests across a mixed-case pair, decline silent, then mutual.
-  assert.deepEqual(await friends.actOnFriend(A.id, handle("b"), "send"), { ok: true, value: "requested" });
+  assert.deepEqual(await friends.actOnFriend(A.id, target("b"), "send"), { ok: true, value: "requested" });
   const [row] = await pairRows();
   assert.deepEqual([row.user_low, row.user_high], [B.id, A.id], "byte order: 'B' sorts before 'a'");
-  assert.deepEqual(await friends.actOnFriend(B.id, handle("a"), "decline"), { ok: true, value: "none" });
+  assert.deepEqual(await friends.actOnFriend(B.id, target("a"), "decline"), { ok: true, value: "none" });
   const a1 = await friends.getFriends(A.id);
   const b1 = await friends.getFriends(B.id);
   assert.deepEqual(a1.ok && a1.value.outgoing.map((p) => p.relation), ["requested"]);
   assert.deepEqual(b1.ok && [b1.value.incoming.length, b1.value.outgoing.length], [0, 0]);
-  assert.deepEqual(await friends.actOnFriend(B.id, handle("a"), "send"), { ok: true, value: "friends" });
+  assert.deepEqual(await friends.actOnFriend(B.id, target("a"), "send"), { ok: true, value: "friends" });
   const a2 = await friends.getFriends(A.id);
   assert.deepEqual(a2.ok && a2.value.friends.map((p) => [p.username, p.name]), [[handle("b"), B.name]]);
   assert.equal((await pairRows()).length, 1);
   check("a request reaches the other person, decline is silent, and sending back after a decline makes friends");
 
   // 7. Both send at the same moment: one row, friends.
-  await Promise.all([friends.actOnFriend(A.id, handle("c"), "send"), friends.actOnFriend(C.id, handle("a"), "send")]);
+  await Promise.all([friends.actOnFriend(A.id, target("c"), "send"), friends.actOnFriend(C.id, target("a"), "send")]);
   const ac = (await pairRows()).filter((r) => [r.user_low, r.user_high].includes(C.id));
   assert.equal(ac.length, 1);
   assert.equal(ac[0].status, "friends");
   check("two requests sent at the same moment meet on one row and make friends");
 
   // 8. Unfriend from one side removes it for both.
-  assert.deepEqual(await friends.actOnFriend(C.id, handle("a"), "unfriend"), { ok: true, value: "none" });
+  assert.deepEqual(await friends.actOnFriend(C.id, target("a"), "unfriend"), { ok: true, value: "none" });
   const a3 = await friends.getFriends(A.id);
   const c3 = await friends.getFriends(C.id);
   assert.deepEqual(a3.ok && a3.value.friends.map((p) => p.username), [handle("b")]);
@@ -182,23 +198,65 @@ try {
   check("unfriending takes effect for both people");
 
   // 9. Cancel, and stale answers change nothing.
-  await friends.actOnFriend(A.id, handle("c"), "send");
-  await friends.actOnFriend(A.id, handle("c"), "cancel");
-  assert.deepEqual(await friends.actOnFriend(C.id, handle("a"), "accept"), { ok: true, value: "none" });
+  await friends.actOnFriend(A.id, target("c"), "send");
+  await friends.actOnFriend(A.id, target("c"), "cancel");
+  assert.deepEqual(await friends.actOnFriend(C.id, target("a"), "accept"), { ok: true, value: "none" });
   assert.equal((await pairRows()).filter((r) => [r.user_low, r.user_high].includes(C.id)).length, 0);
   check("a cancelled request can't be accepted, and leaves no row");
 
-  // 10. Not found, and the database refuses bad rows on its own.
-  for (const target of [handle("a"), handle("e"), "nobody_here_" + runId.slice(0, 4)]) {
-    assert.deepEqual(await friends.actOnFriend(A.id, target, "send"), { ok: false, error: { code: "person_not_found" } });
+  // 9b. A decline sticks: cancelling it leaves a withdrawn row, and asking again lands declined.
+  await friends.actOnFriend(A.id, target("c"), "send");
+  await friends.actOnFriend(C.id, target("a"), "decline");
+  assert.deepEqual(await friends.actOnFriend(A.id, target("c"), "cancel"), { ok: true, value: "none" });
+  const acRow = async () => (await pairRows()).filter((r) => [r.user_low, r.user_high].includes(C.id));
+  assert.deepEqual((await acRow()).map((r) => r.status), ["withdrawn"]);
+  const c4 = await friends.getFriends(C.id);
+  const a5 = await friends.getFriends(A.id);
+  assert.deepEqual(c4.ok && [c4.value.incoming.length, c4.value.outgoing.length], [0, 0]);
+  assert.deepEqual(a5.ok && a5.value.outgoing, []);
+  assert.deepEqual(await friends.actOnFriend(A.id, target("c"), "send"), { ok: true, value: "requested" });
+  assert.deepEqual((await acRow()).map((r) => [r.status, r.requested_by]), [["declined", A.id]]);
+  const c5 = await friends.getFriends(C.id);
+  assert.deepEqual(c5.ok && c5.value.incoming, []);
+  // Withdrawn again, then the one who declined asks: a new request for the other.
+  await friends.actOnFriend(A.id, target("c"), "cancel");
+  assert.deepEqual(await friends.actOnFriend(C.id, target("a"), "send"), { ok: true, value: "requested" });
+  assert.deepEqual((await acRow()).map((r) => [r.status, r.requested_by]), [["pending", C.id]]);
+  const a6 = await friends.getFriends(A.id);
+  assert.deepEqual(a6.ok && a6.value.incoming.map((p) => p.username), [handle("c")]);
+  await friends.actOnFriend(A.id, target("c"), "decline");
+  check("a cancelled decline stays declined for a new request from the same sender, and the decliner can still ask");
+
+  // 9c. A username freed by a rename and claimed by someone else is not acted on from a stale screen.
+  const stale = target("b");
+  await db.execute(sql`update usernames set username = ${handle("b") + "x"} where user_id = ${B.id}`);
+  await db.insert(usernames).values({ userId: D.id, username: handle("b") });
+  for (const action of ["send", "cancel", "accept", "decline", "unfriend"] as const) {
+    assert.deepEqual(await friends.actOnFriend(A.id, stale, action), { ok: false, error: { code: "person_not_found" } });
   }
-  assert.deepEqual(await friends.actOnFriend(D.id, handle("a"), "send"), { ok: false, error: { code: "username_required" } });
+  assert.equal((await pairRows()).filter((r) => [r.user_low, r.user_high].includes(D.id)).length, 0, "no row with the new holder");
+  const ab = (await pairRows()).filter((r) => [r.user_low, r.user_high].includes(B.id));
+  assert.deepEqual(ab.map((r) => r.status), ["friends"], "the old holder's friendship is untouched");
+  assert.deepEqual(await friends.actOnFriend(A.id, { username: handle("b"), key: keyOf(D.id) }, "send"), {
+    ok: true,
+    value: "requested",
+  });
+  await friends.actOnFriend(A.id, { username: handle("b"), key: keyOf(D.id) }, "cancel");
+  await db.execute(sql`delete from usernames where user_id = ${D.id}`);
+  await db.execute(sql`update usernames set username = ${handle("b")} where user_id = ${B.id}`);
+  check("a stale username and key that no longer match are refused, and nothing is written");
+
+  // 10. Not found, and the database refuses bad rows on its own.
+  for (const t of [target("a"), target("e"), { username: "nobody_here_" + runId.slice(0, 4), key: keyOf(B.id) }]) {
+    assert.deepEqual(await friends.actOnFriend(A.id, t, "send"), { ok: false, error: { code: "person_not_found" } });
+  }
+  assert.deepEqual(await friends.actOnFriend(D.id, target("a"), "send"), { ok: false, error: { code: "username_required" } });
   assert.equal(
     await sqlState(() => db.execute(sql`insert into friendships (user_low, user_high, requested_by, status) values (${A.id}, ${B.id}, ${A.id}, 'pending')`)),
     "23514",
   );
   assert.equal(
-    await sqlState(() => db.execute(sql`insert into friendships (user_low, user_high, requested_by, status) values (${C.id}, ${D.id}, ${E.id}, 'pending')`)),
+    await sqlState(() => db.execute(sql`insert into friendships (user_low, user_high, requested_by, status) values (${D.id}, ${C.id}, ${E.id}, 'pending')`)),
     "23514",
   );
   assert.equal(await sqlState(() => db.execute(sql`insert into friend_profiles (user_id, display_name) values (${D.id}, ' x')`)), "23514");
@@ -208,7 +266,7 @@ try {
   await db.delete(users).where(inArray(users.id, [B.id]));
   const a4 = await friends.getFriends(A.id);
   assert.deepEqual(a4.ok && a4.value.friends, []);
-  assert.equal((await pairRows()).length, 0);
+  assert.equal((await pairRows()).filter((r) => [r.user_low, r.user_high].includes(B.id)).length, 0);
   check("deleting an account deletes its friendships");
 } finally {
   await db.delete(users).where(inArray(users.id, ALL.map((u) => u.id)));

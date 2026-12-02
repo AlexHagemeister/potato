@@ -20,8 +20,17 @@
 //     Declining is silent: the sender keeps seeing "requested". Two people who
 //     send each other a request become friends, and so do you and someone
 //     whose request you declined, the moment you send them one.
-//   - Cancelling a request and unfriending are silent, take effect for both
-//     people, and leave nothing behind, so either can ask again later.
+//   - A decline sticks. If the sender cancels a declined request and asks
+//     again, the new request is declined already: the person who declined
+//     never sees it. If the one who declined asks later, that is a new
+//     request for the other to answer.
+//   - Cancelling a request that was never answered, and unfriending, are
+//     silent, take effect for both people, and leave nothing behind, so
+//     either can ask again later.
+//   - An action names the other person by username and by key (Person.key),
+//     and does nothing unless both still belong to the same account. A
+//     username freed by a rename and claimed by someone else is never acted
+//     on from a screen that showed its old holder.
 //   - Every action is one statement on the friendships row for the pair, so
 //     two people acting at the same moment can't leave the pair in a state
 //     neither asked for.
@@ -47,6 +56,12 @@ export type Relation =
 /** Another user, as Friends shows them. Never their email or their id. */
 export interface Person {
   username: string;
+  /**
+   * Which account this is, without saying its id: the same for the same
+   * account always, different for every other. An action must send it back
+   * with the username (see FriendTarget).
+   */
+  key: string;
   /** Their display name: the one they picked, else the name on their Google account. */
   name: string;
   relation: Relation;
@@ -78,14 +93,24 @@ export interface FriendsOverview {
 /** What the store reads for one row of the friendships table, seen from one user. */
 export interface PairRow {
   username: string;
+  key: string;
   name: string;
-  status: "pending" | "declined" | "friends";
+  status: "pending" | "declined" | "withdrawn" | "friends";
   requestedByMe: boolean;
   /** When the row last changed, for newest-first order. */
   updatedAt: Date;
 }
 
 export type PairAction = "send" | "cancel" | "accept" | "decline" | "unfriend";
+
+/** The person an action is for: their username and key, as a search or the overview gave them. */
+export interface FriendTarget {
+  username: string;
+  key: string;
+}
+
+/** The form of Person.key: 32 lowercase hex digits. */
+export const PERSON_KEY = /^[0-9a-f]{32}$/;
 
 export interface FriendStore {
   /** The user's settings, or null when no user has this id. */
@@ -109,29 +134,34 @@ export interface FriendStore {
     query: PeopleQuery,
     limit: number,
     released: boolean,
-  ): Promise<{ username: string; name: string; row: Omit<PairRow, "username" | "name" | "updatedAt"> | null }[]>;
+  ): Promise<{ username: string; key: string; name: string; row: Omit<PairRow, "username" | "key" | "name" | "updatedAt"> | null }[]>;
   /** Every friendships row the user is in whose other person has the feature. */
   list(userId: string, released: boolean): Promise<PairRow[]>;
   /**
-   * Does `action` on the row between the user and the holder of `username`,
-   * in one statement, and returns the row after it (null: no row), or
-   * `not_found` when no one with the feature holds that username or it is the
-   * user's own. An action that does not apply to the row as it is (accepting
-   * a request that was cancelled) changes nothing and returns the row as it is.
+   * Does `action` on the row between the user and the account `target`
+   * names, in one statement, and returns the row after it (null: no row), or
+   * `not_found` when no account with the feature holds that username with
+   * that key, or it is the user's own. An action that does not apply to the
+   * row as it is (accepting a request that was cancelled) changes nothing and
+   * returns the row as it is.
    *
-   *   send      no row: a pending request from the user. Their request
-   *             (pending or declined): friends. Anything else: unchanged.
-   *   cancel    the user's own request (pending or declined): deleted.
+   *   send      no row: a pending request from the user.
+   *             Their request (pending or declined): friends.
+   *             The user's own withdrawn request: declined again.
+   *             Their withdrawn request: a pending request from the user.
+   *             Anything else: unchanged.
+   *   cancel    the user's own pending request: deleted.
+   *             The user's own declined request: withdrawn.
    *   accept    their pending request: friends.
    *   decline   their pending request: declined.
    *   unfriend  friends: deleted.
    */
   act(
     userId: string,
-    username: string,
+    target: FriendTarget,
     action: PairAction,
     released: boolean,
-  ): Promise<{ row: Omit<PairRow, "username" | "name" | "updatedAt"> | null } | "not_found">;
+  ): Promise<{ row: Omit<PairRow, "username" | "key" | "name" | "updatedAt"> | null } | "not_found">;
 }
 
 export interface Friends {
@@ -146,23 +176,36 @@ export interface Friends {
   /** People who match the query. Errors: `invalid_people_query`, `username_required`. */
   searchPeople(userId: unknown, query: unknown): Promise<Result<Person[]>>;
   /**
-   * Does a request action with the holder of `username` and returns where
-   * they stand with you after it. An action that no longer applies (they
-   * cancelled before you accepted) changes nothing and returns where they
-   * stand now. Errors: `person_not_found`, `username_required` (send only).
+   * Does a request action with the person `target` names (a FriendTarget)
+   * and returns where they stand with you after it. An action that no longer
+   * applies (they cancelled before you accepted) changes nothing and returns
+   * where they stand now. Errors: `person_not_found` (also when the username
+   * now belongs to someone else), `invalid_friend_action`,
+   * `username_required` (send only).
    */
-  act(userId: unknown, username: unknown, action: PairAction): Promise<Result<Person["relation"]>>;
+  act(userId: unknown, target: unknown, action: unknown): Promise<Result<Person["relation"]>>;
 }
 
 /** Where the other person stands, from a row seen from the user's side. */
 export function relationOf(row: { status: PairRow["status"]; requestedByMe: boolean } | null): Relation {
   if (row === null) return "none";
   if (row.status === "friends") return "friends";
+  if (row.status === "withdrawn") return "none";
   if (row.requestedByMe) return "requested";
   return row.status === "pending" ? "incoming" : "none";
 }
 
 const ACTIONS: ReadonlySet<string> = new Set<PairAction>(["send", "cancel", "accept", "decline", "unfriend"]);
+
+/** A FriendTarget from client input, or null when it can't name anyone. */
+function readTarget(input: unknown): FriendTarget | null {
+  if (typeof input !== "object" || input === null) return null;
+  const { username, key } = input as Record<string, unknown>;
+  // A username is all lowercase letters, digits, and underscores, so anything else is nobody.
+  if (typeof username !== "string" || !/^[a-z0-9_]{1,40}$/.test(username)) return null;
+  if (typeof key !== "string" || !PERSON_KEY.test(key)) return null;
+  return { username, key };
+}
 
 export function createFriends(deps: {
   /** Ok when the Friends flag is on for this account, otherwise `feature_off`. */
@@ -225,7 +268,7 @@ export function createFriends(deps: {
     const [me, rows] = await Promise.all([settingsOf(u.value), isReleased().then((r) => store.list(u.value, r))]);
     if (!me.ok) return me;
     const newestFirst = (a: PairRow, b: PairRow) => b.updatedAt.getTime() - a.updatedAt.getTime();
-    const person = (row: PairRow): Person => ({ username: row.username, name: row.name, relation: relationOf(row) });
+    const person = (row: PairRow): Person => ({ username: row.username, key: row.key, name: row.name, relation: relationOf(row) });
     const incoming = rows.filter((r) => relationOf(r) === "incoming").sort(newestFirst).map(person);
     const outgoing = rows.filter((r) => relationOf(r) === "requested").sort(newestFirst).map(person);
     const friends = rows
@@ -252,21 +295,23 @@ export function createFriends(deps: {
     if (!own.ok) return own;
     const found = await store.search(u.value, q.value, SEARCH_MAX_RESULTS, await isReleased());
     return ok(
-      found.slice(0, SEARCH_MAX_RESULTS).map((p) => ({ username: p.username, name: p.name, relation: relationOf(p.row) })),
+      found
+        .slice(0, SEARCH_MAX_RESULTS)
+        .map((p) => ({ username: p.username, key: p.key, name: p.name, relation: relationOf(p.row) })),
     );
   }
 
-  async function act(userId: unknown, username: unknown, action: PairAction): Promise<Result<Relation>> {
+  async function act(userId: unknown, target: unknown, action: unknown): Promise<Result<Relation>> {
     const u = await gate(userId);
     if (!u.ok) return u;
-    if (typeof action !== "string" || !ACTIONS.has(action)) throw new Error(`unknown friends action: ${String(action)}`);
-    // A username is all lowercase letters, digits, and underscores, so anything else is nobody.
-    if (typeof username !== "string" || !/^[a-z0-9_]{1,40}$/.test(username)) return fail({ code: "person_not_found" });
+    if (typeof action !== "string" || !ACTIONS.has(action)) return fail({ code: "invalid_friend_action" });
+    const t = readTarget(target);
+    if (t === null) return fail({ code: "person_not_found" });
     if (action === "send") {
       const own = await requireOwnUsername(u.value);
       if (!own.ok) return own;
     }
-    const outcome = await store.act(u.value, username, action, await isReleased());
+    const outcome = await store.act(u.value, t, action as PairAction, await isReleased());
     if (outcome === "not_found") return fail({ code: "person_not_found" });
     return ok(relationOf(outcome.row));
   }

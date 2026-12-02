@@ -28,6 +28,14 @@ function pairIs(me: string, other: SQL, alias: SQL = sql`f`): SQL {
 /** The display name: the one picked, else the Google name. */
 const NAME = sql`coalesce(p.display_name, u.name)`;
 
+/**
+ * Person.key for the account in `userIdColumn`: a hash of its id, so the
+ * client can name the account an action is for without learning its id.
+ */
+function keyOf(userIdColumn: SQL): SQL {
+  return sql`md5(${userIdColumn})`;
+}
+
 interface RawRow {
   status: PairRow["status"];
   requested_by: string;
@@ -47,37 +55,57 @@ async function guardUser(write: () => Promise<unknown>): Promise<"saved" | "unkn
   }
 }
 
-/** The write each action makes on the pair's row. `t` is the other person, `pre` the row before. */
+/**
+ * The write each action makes on the pair's row, as the CTEs that make it,
+ * ending in `up`: the row after the write (a row of nulls for a delete, none
+ * when nothing changed). `t` is the other person.
+ */
 function writeFor(me: string, action: PairAction): SQL {
+  const one = (statement: SQL) => sql`up as (${statement})`;
   switch (action) {
     case "send":
-      return sql`insert into friendships as f (user_low, user_high, requested_by, status)
+      // A withdrawn row is a decline the sender took back (see cancel). The
+      // same sender asking again lands declined, so the person who declined
+      // never sees it. The other person asking is a new request.
+      return one(sql`insert into friendships as f (user_low, user_high, requested_by, status)
         select least(${me} collate "C", t.id collate "C"), greatest(${me} collate "C", t.id collate "C"), ${me}, 'pending' from t
         on conflict (user_low, user_high) do update set
           status = case
             when f.status = 'friends' then 'friends'
+            when f.status = 'withdrawn' and f.requested_by = excluded.requested_by then 'declined'
+            when f.status = 'withdrawn' then 'pending'
             when f.requested_by = excluded.requested_by then f.status
             else 'friends' end,
+          requested_by = case when f.status = 'withdrawn' then excluded.requested_by else f.requested_by end,
           updated_at = case
+            when f.status = 'withdrawn' then now()
             when f.status <> 'friends' and f.requested_by <> excluded.requested_by then now()
             else f.updated_at end
-        returning f.status, f.requested_by`;
+        returning f.status, f.requested_by`);
     case "cancel":
-      return sql`delete from friendships f using t
-        where ${pairIs(me, sql`t.id`)} and f.requested_by = ${me} and f.status in ('pending', 'declined')
-        returning null::text as status, null::text as requested_by`;
+      // An unanswered request goes. A declined one is kept as withdrawn, so
+      // the decline still holds if the sender asks again.
+      return sql`d as (
+          delete from friendships f using t
+          where ${pairIs(me, sql`t.id`)} and f.requested_by = ${me} and f.status = 'pending'
+          returning null::text as status, null::text as requested_by
+        ), w as (
+          update friendships f set status = 'withdrawn', updated_at = now() from t
+          where ${pairIs(me, sql`t.id`)} and f.requested_by = ${me} and f.status = 'declined'
+          returning f.status, f.requested_by
+        ), up as (select * from d union all select * from w)`;
     case "accept":
-      return sql`update friendships f set status = 'friends', updated_at = now() from t
+      return one(sql`update friendships f set status = 'friends', updated_at = now() from t
         where ${pairIs(me, sql`t.id`)} and f.requested_by = t.id and f.status = 'pending'
-        returning f.status, f.requested_by`;
+        returning f.status, f.requested_by`);
     case "decline":
-      return sql`update friendships f set status = 'declined', updated_at = now() from t
+      return one(sql`update friendships f set status = 'declined', updated_at = now() from t
         where ${pairIs(me, sql`t.id`)} and f.requested_by = t.id and f.status = 'pending'
-        returning f.status, f.requested_by`;
+        returning f.status, f.requested_by`);
     case "unfriend":
-      return sql`delete from friendships f using t
+      return one(sql`delete from friendships f using t
         where ${pairIs(me, sql`t.id`)} and f.status = 'friends'
-        returning null::text as status, null::text as requested_by`;
+        returning null::text as status, null::text as requested_by`);
   }
 }
 
@@ -119,13 +147,17 @@ export const postgresFriendStore: FriendStore = {
 
   async search(userId, query, limit, released) {
     const text = escapeLike(query.text);
-    const namePrefix = `${text}%`;
-    const nameWord = `% ${text}%`;
+    const namePrefix = sql`lower(${`${text}%`})`;
+    // A word starts after a space, or after any other mark that isn't a
+    // letter or digit: "pot" finds "Bramble Potts", "Bramble-Potts", and "(Potts)".
+    const nameWord = sql`lower(${`% ${text}%`})`;
     const usernamePrefix = query.usernameLike ? `${text}%` : null;
     const exact = query.exactUsername;
     const lowerName = sql`lower(${NAME})`;
+    const words = sql`(' ' || ${lowerName})`;
+    const wordsSplit = sql`(' ' || regexp_replace(${lowerName}, '[^[:alnum:]]+', ' ', 'g'))`;
     const result = await getDb().execute(sql`
-      select un.username, ${NAME} as name, f.status, f.requested_by
+      select un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, f.status, f.requested_by
       from usernames un
       join users u on u.id = un.user_id
       left join friend_profiles p on p.user_id = un.user_id
@@ -136,8 +168,8 @@ export const postgresFriendStore: FriendStore = {
           un.username = ${exact}
           or (coalesce(p.findable_by_name, true) and (
             (${usernamePrefix}::text is not null and un.username like ${usernamePrefix} escape '\\')
-            or ${lowerName} like ${namePrefix} escape '\\'
-            or ${lowerName} like ${nameWord} escape '\\'
+            or ${words} like ${nameWord} escape '\\'
+            or ${wordsSplit} like ${nameWord} escape '\\'
           ))
         )
       order by
@@ -147,22 +179,23 @@ export const postgresFriendStore: FriendStore = {
         ${lowerName},
         un.username
       limit ${limit}`);
-    return (result.rows as unknown as ({ username: string; name: string } & ({ status: null; requested_by: null } | RawRow))[]).map(
-      (r) => ({ username: r.username, name: r.name, row: r.status === null ? null : seenBy(userId, r as RawRow) }),
-    );
+    return (
+      result.rows as unknown as ({ username: string; key: string; name: string } & ({ status: null; requested_by: null } | RawRow))[]
+    ).map((r) => ({ username: r.username, key: r.key, name: r.name, row: r.status === null ? null : seenBy(userId, r as RawRow) }));
   },
 
   async list(userId, released) {
     const result = await getDb().execute(sql`
-      select un.username, ${NAME} as name, f.status, f.requested_by, f.updated_at
+      select un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, f.status, f.requested_by, f.updated_at
       from friendships f
       join usernames un on un.user_id = case when f.user_low = ${userId} then f.user_high else f.user_low end
       join users u on u.id = un.user_id
       left join friend_profiles p on p.user_id = un.user_id
       where (f.user_low = ${userId} or f.user_high = ${userId})
         and ${hasFeature(sql`un.user_id`, released)}`);
-    return (result.rows as unknown as ({ username: string; name: string; updated_at: string | Date } & RawRow)[]).map((r) => ({
+    return (result.rows as unknown as ({ username: string; key: string; name: string; updated_at: string | Date } & RawRow)[]).map((r) => ({
       username: r.username,
+      key: r.key,
       name: r.name,
       status: r.status,
       requestedByMe: r.requested_by === userId,
@@ -170,16 +203,17 @@ export const postgresFriendStore: FriendStore = {
     }));
   },
 
-  async act(userId, username, action, released) {
+  async act(userId, target, action, released) {
+    // The username and the key must name the same account, so a username
+    // freed by a rename and claimed by someone else is never acted on.
     const result = await getDb().execute(sql`
       with t as (
         select un.user_id as id from usernames un
-        where un.username = ${username} and un.user_id <> ${userId} and ${hasFeature(sql`un.user_id`, released)}
+        where un.username = ${target.username} and ${keyOf(sql`un.user_id`)} = ${target.key}
+          and un.user_id <> ${userId} and ${hasFeature(sql`un.user_id`, released)}
       ), pre as (
         select f.status, f.requested_by from friendships f, t where ${pairIs(userId, sql`t.id`)}
-      ), up as (
-        ${writeFor(userId, action)}
-      )
+      ), ${writeFor(userId, action)}
       select (select count(*) from t)::int as found,
              (select count(*) from up)::int as changed,
              (select row_to_json(up) from up) as after,

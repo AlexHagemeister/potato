@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { createFlags } from "../flags";
 import { createFriends, type FriendStore, type PairAction, type PairRow } from "./friends";
 
 // A test-only flag stands in for `friends`, granted per test, as the
 // feature-flags skill asks: both sides of the flag are tested here.
 const FLAG = "test-friends";
+
+/** Person.key for an account id, as postgres.ts makes it. */
+const keyFor = (id: string) => createHash("md5").update(id).digest("hex");
 
 interface User {
   id: string;
@@ -57,7 +61,9 @@ function memoryStore(users: User[], granted: Set<string>) {
         if (u.username === q.exactUsername) return true;
         if (!u.findable) return false;
         const name = nameOf(u).toLowerCase();
-        return (q.usernameLike && u.username.startsWith(q.text)) || name.startsWith(q.text) || name.includes(` ${q.text}`);
+        const words = ` ${name}`;
+        const split = ` ${name.replace(/[^\p{L}\p{N}]+/gu, " ")}`;
+        return (q.usernameLike && u.username.startsWith(q.text)) || words.includes(` ${q.text}`) || split.includes(` ${q.text}`);
       });
       const rank = (u: User) => [
         u.username === q.exactUsername ? 0 : 1,
@@ -69,7 +75,9 @@ function memoryStore(users: User[], granted: Set<string>) {
         for (let i = 0; i < 3; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
         return nameOf(a).toLowerCase().localeCompare(nameOf(b).toLowerCase());
       });
-      return hits.slice(0, limit).map((u) => ({ username: u.username!, name: nameOf(u), row: seen(me, pairs.get(key(me, u.id))) }));
+      return hits
+        .slice(0, limit)
+        .map((u) => ({ username: u.username!, key: keyFor(u.id), name: nameOf(u), row: seen(me, pairs.get(key(me, u.id))) }));
     },
     async list(me, released) {
       calls += 1;
@@ -79,13 +87,15 @@ function memoryStore(users: User[], granted: Set<string>) {
         if (a !== me && b !== me) continue;
         const other = byId.get(a === me ? b : a)!;
         if (!other.username || !has(other.id, released)) continue;
-        rows.push({ username: other.username, name: nameOf(other), status: row.status, requestedByMe: row.requestedBy === me, updatedAt: row.updatedAt });
+        rows.push({ username: other.username, key: keyFor(other.id), name: nameOf(other), status: row.status, requestedByMe: row.requestedBy === me, updatedAt: row.updatedAt });
       }
       return rows;
     },
-    async act(me, username, action: PairAction, released) {
+    async act(me, target, action: PairAction, released) {
       calls += 1;
-      const other = [...byId.values()].find((u) => u.username === username && u.id !== me && has(u.id, released));
+      const other = [...byId.values()].find(
+        (u) => u.username === target.username && keyFor(u.id) === target.key && u.id !== me && has(u.id, released),
+      );
       if (!other) return "not_found";
       const k = key(me, other.id);
       const row = pairs.get(k);
@@ -93,10 +103,13 @@ function memoryStore(users: User[], granted: Set<string>) {
       switch (action) {
         case "send":
           if (!row) pairs.set(k, { status: "pending", requestedBy: me, updatedAt: now });
+          else if (row.status === "withdrawn")
+            pairs.set(k, { status: row.requestedBy === me ? "declined" : "pending", requestedBy: me, updatedAt: now });
           else if (row.status !== "friends" && row.requestedBy !== me) pairs.set(k, { ...row, status: "friends", updatedAt: now });
           break;
         case "cancel":
-          if (row && row.requestedBy === me && row.status !== "friends") pairs.delete(k);
+          if (row && row.requestedBy === me && row.status === "pending") pairs.delete(k);
+          else if (row && row.requestedBy === me && row.status === "declined") pairs.set(k, { ...row, status: "withdrawn", updatedAt: now });
           break;
         case "accept":
           if (row && row.requestedBy === other.id && row.status === "pending") pairs.set(k, { ...row, status: "friends", updatedAt: now });
@@ -122,6 +135,13 @@ const USERS: User[] = [
   { id: "e", googleName: "Eve No Username" },
   { id: "f", googleName: "Frank Noflag", username: "frank" },
 ];
+
+/** The target an action sends for the person who holds `username` in USERS. */
+function to(username: string) {
+  const u = USERS.find((x) => x.username === username);
+  if (!u) throw new Error(`no test user ${username}`);
+  return { username, key: keyFor(u.id) };
+}
 
 function setup(opts: { granted?: string[]; released?: boolean } = {}) {
   const granted = new Set(opts.granted ?? ["a", "b", "c", "d", "e"]);
@@ -150,6 +170,20 @@ describe("search", () => {
     // "oss" is inside a word, not at its start.
     expect(names(await friends.searchPeople("a", "oss"))).toEqual([]);
   });
+  test("a word can start after a hyphen or other mark, not only a space", async () => {
+    const { friends } = setup();
+    await friends.setDisplayName("b", "Blake Moss-Potts (Bee)");
+    expect(names(await friends.searchPeople("a", "potts"))).toEqual(["potato_lord"]);
+    expect(names(await friends.searchPeople("a", "bee"))).toEqual(["potato_lord"]);
+    expect(names(await friends.searchPeople("a", "otts"))).toEqual([]);
+  });
+  test("each person carries a key: the same for the same account, different for each", async () => {
+    const { friends } = setup();
+    const found = await friends.searchPeople("a", "potato");
+    expect(found.ok && found.value.map((p) => p.key)).toEqual([to("potato_lord").key]);
+    expect(to("potato_lord").key).not.toBe(to("casey").key);
+    expect(to("potato_lord").key).toMatch(/^[0-9a-f]{32}$/);
+  });
   test("never finds yourself, someone without a username, or someone without the feature", async () => {
     const { friends } = setup();
     expect(names(await friends.searchPeople("c", "alex"))).toEqual(["alex"]);
@@ -176,11 +210,11 @@ describe("search", () => {
   });
   test("shows each person's relation to you", async () => {
     const { friends } = setup();
-    await friends.act("a", "potato_lord", "send");
+    await friends.act("a", to("potato_lord"), "send");
     const r = await friends.searchPeople("a", "blake");
-    expect(r).toEqual({ ok: true, value: [{ username: "potato_lord", name: "Blake Moss", relation: "requested" }] });
+    expect(r).toEqual({ ok: true, value: [{ ...to("potato_lord"), name: "Blake Moss", relation: "requested" }] });
     const back = await friends.searchPeople("b", "alex");
-    expect(back.ok && back.value[0]).toEqual({ username: "alex", name: "Alex Hagemeister", relation: "incoming" });
+    expect(back.ok && back.value[0]).toEqual({ ...to("alex"), name: "Alex Hagemeister", relation: "incoming" });
   });
   test("needs a username of your own, and a valid query", async () => {
     const { friends, calls } = setup();
@@ -194,10 +228,10 @@ describe("search", () => {
 describe("requests", () => {
   test("send, then accept: both are friends and see each other", async () => {
     const { friends } = setup();
-    expect(await friends.act("a", "potato_lord", "send")).toEqual({ ok: true, value: "requested" });
+    expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "requested" });
     const b = await friends.getFriends("b");
     expect(b.ok && b.value.incoming.map((p) => p.username)).toEqual(["alex"]);
-    expect(await friends.act("b", "alex", "accept")).toEqual({ ok: true, value: "friends" });
+    expect(await friends.act("b", to("alex"), "accept")).toEqual({ ok: true, value: "friends" });
     const a = await friends.getFriends("a");
     const b2 = await friends.getFriends("b");
     expect(a.ok && a.value.friends.map((p) => p.username)).toEqual(["potato_lord"]);
@@ -206,84 +240,147 @@ describe("requests", () => {
   });
   test("decline is silent: the sender still sees requested, the decliner sees nothing", async () => {
     const { friends } = setup();
-    await friends.act("a", "potato_lord", "send");
-    expect(await friends.act("b", "alex", "decline")).toEqual({ ok: true, value: "none" });
+    await friends.act("a", to("potato_lord"), "send");
+    expect(await friends.act("b", to("alex"), "decline")).toEqual({ ok: true, value: "none" });
     const a = await friends.getFriends("a");
     const b = await friends.getFriends("b");
     expect(a.ok && a.value.outgoing.map((p) => [p.username, p.relation])).toEqual([["potato_lord", "requested"]]);
     expect(b.ok && [b.value.incoming, b.value.outgoing, b.value.friends]).toEqual([[], [], []]);
     // Sending again changes nothing for the sender.
-    expect(await friends.act("a", "potato_lord", "send")).toEqual({ ok: true, value: "requested" });
+    expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "requested" });
     const b2 = await friends.getFriends("b");
     expect(b2.ok && b2.value.incoming).toEqual([]);
   });
   test("sending to someone whose request you declined makes you friends", async () => {
     const { friends } = setup();
-    await friends.act("a", "potato_lord", "send");
-    await friends.act("b", "alex", "decline");
-    expect(await friends.act("b", "alex", "send")).toEqual({ ok: true, value: "friends" });
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "decline");
+    expect(await friends.act("b", to("alex"), "send")).toEqual({ ok: true, value: "friends" });
   });
   test("two people who send each other a request become friends", async () => {
     const { friends } = setup();
-    await friends.act("a", "potato_lord", "send");
-    expect(await friends.act("b", "alex", "send")).toEqual({ ok: true, value: "friends" });
+    await friends.act("a", to("potato_lord"), "send");
+    expect(await friends.act("b", to("alex"), "send")).toEqual({ ok: true, value: "friends" });
   });
   test("cancel removes the request for both, and either can ask again", async () => {
     const { friends, pairs } = setup();
-    await friends.act("a", "potato_lord", "send");
-    expect(await friends.act("a", "potato_lord", "cancel")).toEqual({ ok: true, value: "none" });
+    await friends.act("a", to("potato_lord"), "send");
+    expect(await friends.act("a", to("potato_lord"), "cancel")).toEqual({ ok: true, value: "none" });
     expect(pairs.size).toBe(0);
-    expect(await friends.act("b", "alex", "send")).toEqual({ ok: true, value: "requested" });
+    expect(await friends.act("b", to("alex"), "send")).toEqual({ ok: true, value: "requested" });
   });
-  test("cancel works on a declined request too, and a new request reaches them again", async () => {
-    const { friends } = setup();
-    await friends.act("a", "potato_lord", "send");
-    await friends.act("b", "alex", "decline");
-    await friends.act("a", "potato_lord", "cancel");
-    await friends.act("a", "potato_lord", "send");
+  test("a decline sticks: cancelling it and asking again never reaches them", async () => {
+    const { friends, pairs } = setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "decline");
+    expect(await friends.act("a", to("potato_lord"), "cancel")).toEqual({ ok: true, value: "none" });
+    // Withdrawn: nobody sees anything.
+    expect([...pairs.values()].map((r) => r.status)).toEqual(["withdrawn"]);
+    const a = await friends.getFriends("a");
+    expect(a.ok && [a.value.incoming, a.value.outgoing, a.value.friends]).toEqual([[], [], []]);
     const b = await friends.getFriends("b");
-    expect(b.ok && b.value.incoming.map((p) => p.username)).toEqual(["alex"]);
+    expect(b.ok && [b.value.incoming, b.value.outgoing, b.value.friends]).toEqual([[], [], []]);
+    // Asking again: the sender sees requested, the decliner still sees nothing.
+    expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "requested" });
+    const b2 = await friends.getFriends("b");
+    expect(b2.ok && b2.value.incoming).toEqual([]);
+    expect([...pairs.values()].map((r) => r.status)).toEqual(["declined"]);
+  });
+  test("after a withdrawn decline, the one who declined can still ask, and that is a new request", async () => {
+    const { friends } = setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "decline");
+    await friends.act("a", to("potato_lord"), "cancel");
+    expect(await friends.act("b", to("alex"), "send")).toEqual({ ok: true, value: "requested" });
+    const a = await friends.getFriends("a");
+    expect(a.ok && a.value.incoming.map((p) => p.username)).toEqual(["potato_lord"]);
+    expect(await friends.act("a", to("potato_lord"), "accept")).toEqual({ ok: true, value: "friends" });
+  });
+  test("a withdrawn row answers no other action", async () => {
+    const { friends } = setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "decline");
+    await friends.act("a", to("potato_lord"), "cancel");
+    for (const action of ["cancel", "accept", "decline", "unfriend"] as const) {
+      expect(await friends.act("a", to("potato_lord"), action)).toEqual({ ok: true, value: "none" });
+      expect(await friends.act("b", to("alex"), action)).toEqual({ ok: true, value: "none" });
+    }
   });
   test("unfriend is for both, leaves nothing, and either can ask again", async () => {
     const { friends, pairs } = setup();
-    await friends.act("a", "potato_lord", "send");
-    await friends.act("b", "alex", "accept");
-    expect(await friends.act("b", "alex", "unfriend")).toEqual({ ok: true, value: "none" });
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "accept");
+    expect(await friends.act("b", to("alex"), "unfriend")).toEqual({ ok: true, value: "none" });
     expect(pairs.size).toBe(0);
     const a = await friends.getFriends("a");
     expect(a.ok && a.value.friends).toEqual([]);
-    expect(await friends.act("a", "potato_lord", "send")).toEqual({ ok: true, value: "requested" });
+    expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "requested" });
   });
   test("an action that no longer applies changes nothing and says where things stand", async () => {
     const { friends } = setup();
     // Accepting a request that was cancelled.
-    await friends.act("a", "potato_lord", "send");
-    await friends.act("a", "potato_lord", "cancel");
-    expect(await friends.act("b", "alex", "accept")).toEqual({ ok: true, value: "none" });
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("a", to("potato_lord"), "cancel");
+    expect(await friends.act("b", to("alex"), "accept")).toEqual({ ok: true, value: "none" });
     // You can't accept or decline your own request, or cancel theirs.
-    await friends.act("a", "potato_lord", "send");
-    expect(await friends.act("a", "potato_lord", "accept")).toEqual({ ok: true, value: "requested" });
-    expect(await friends.act("b", "alex", "cancel")).toEqual({ ok: true, value: "incoming" });
+    await friends.act("a", to("potato_lord"), "send");
+    expect(await friends.act("a", to("potato_lord"), "accept")).toEqual({ ok: true, value: "requested" });
+    expect(await friends.act("b", to("alex"), "cancel")).toEqual({ ok: true, value: "incoming" });
     // Unfriending someone who isn't a friend.
-    expect(await friends.act("b", "alex", "unfriend")).toEqual({ ok: true, value: "incoming" });
+    expect(await friends.act("b", to("alex"), "unfriend")).toEqual({ ok: true, value: "incoming" });
     // Sending to a friend keeps you friends.
-    await friends.act("b", "alex", "accept");
-    expect(await friends.act("a", "potato_lord", "send")).toEqual({ ok: true, value: "friends" });
+    await friends.act("b", to("alex"), "accept");
+    expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "friends" });
   });
-  test("nobody, yourself, no feature, or a malformed name is person_not_found", async () => {
+  test("nobody, yourself, no feature, or a malformed target is person_not_found", async () => {
     const { friends } = setup();
-    for (const target of ["nobody", "alex", "frank", "", "ALEX", 5, null, "a".repeat(41)]) {
+    const key = to("potato_lord").key;
+    const targets: unknown[] = [
+      { username: "nobody", key },
+      to("alex"),
+      to("frank"),
+      { username: "", key },
+      { username: "POTATO_LORD", key },
+      { username: "a".repeat(41), key },
+      { username: "potato_lord", key: key.toUpperCase() },
+      { username: "potato_lord", key: key.slice(1) },
+      { username: "potato_lord" },
+      "potato_lord",
+      5,
+      null,
+    ];
+    for (const target of targets) {
       expect(await friends.act("a", target, "send")).toEqual({ ok: false, error: { code: "person_not_found" } });
     }
   });
+  test("a username that now belongs to someone else is not acted on from a stale screen", async () => {
+    const { friends, byId, pairs } = setup();
+    const stale = to("potato_lord");
+    // Blake renames, and Casey takes the old username.
+    byId.get("b")!.username = "blake_new";
+    byId.get("c")!.username = "potato_lord";
+    for (const action of ["send", "cancel", "accept", "decline", "unfriend"] as const) {
+      expect(await friends.act("a", stale, action)).toEqual({ ok: false, error: { code: "person_not_found" } });
+    }
+    expect(pairs.size).toBe(0);
+    // The fresh target for Casey works.
+    expect(await friends.act("a", { username: "potato_lord", key: to("casey").key }, "send")).toEqual({ ok: true, value: "requested" });
+  });
+  test("an unknown action is refused, not thrown", async () => {
+    const { friends, pairs } = setup();
+    for (const action of ["befriend", "", null, 3]) {
+      expect(await friends.act("a", to("potato_lord"), action)).toEqual({ ok: false, error: { code: "invalid_friend_action" } });
+    }
+    expect(pairs.size).toBe(0);
+  });
   test("sending needs a username of your own; answering does not reach that check", async () => {
     const { friends } = setup();
-    expect(await friends.act("e", "alex", "send")).toEqual({ ok: false, error: { code: "username_required" } });
+    expect(await friends.act("e", to("alex"), "send")).toEqual({ ok: false, error: { code: "username_required" } });
   });
   test("someone who loses the feature drops out of your lists, and their rows stay", async () => {
     const { friends, granted, pairs } = setup();
-    await friends.act("a", "potato_lord", "send");
-    await friends.act("b", "alex", "accept");
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "accept");
     granted.delete("b");
     const a = await friends.getFriends("a");
     expect(a.ok && a.value.friends).toEqual([]);
@@ -294,14 +391,14 @@ describe("requests", () => {
   });
   test("lists: incoming and outgoing newest first, friends by name", async () => {
     const { friends } = setup();
-    await friends.act("b", "alex", "send");
-    await friends.act("c", "alex", "send");
-    await friends.act("a", "dana_x", "send");
+    await friends.act("b", to("alex"), "send");
+    await friends.act("c", to("alex"), "send");
+    await friends.act("a", to("dana_x"), "send");
     const a = await friends.getFriends("a");
     expect(a.ok && a.value.incoming.map((p) => p.username)).toEqual(["casey", "potato_lord"]);
     expect(a.ok && a.value.outgoing.map((p) => p.username)).toEqual(["dana_x"]);
-    await friends.act("a", "casey", "accept");
-    await friends.act("a", "potato_lord", "accept");
+    await friends.act("a", to("casey"), "accept");
+    await friends.act("a", to("potato_lord"), "accept");
     const a2 = await friends.getFriends("a");
     expect(a2.ok && a2.value.friends.map((p) => p.name)).toEqual(["Blake Moss", "Casey Alexander"]);
   });
@@ -353,7 +450,7 @@ describe("with the flag off", () => {
     expect(await friends.getFriends("a")).toEqual(OFF);
     expect(await friends.searchPeople("a", "")).toEqual(OFF);
     for (const action of ["send", "cancel", "accept", "decline", "unfriend"] as const) {
-      expect(await friends.act("a", "potato_lord", action)).toEqual(OFF);
+      expect(await friends.act("a", to("potato_lord"), action)).toEqual(OFF);
     }
     for (const caller of [null, undefined, "", 42]) expect(await friends.getFriends(caller)).toEqual(OFF);
     expect(calls()).toBe(0);

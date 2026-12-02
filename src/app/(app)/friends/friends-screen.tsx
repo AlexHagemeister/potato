@@ -194,7 +194,7 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
     setBusy((b) => new Set(b).add(person.username));
     setError(null);
     try {
-      const r = await friendAction(person.username, action);
+      const r = await friendAction({ username: person.username, key: person.key }, action);
       if (r.ok) {
         onOverview(r.value.overview);
         setAnswer((a) =>
@@ -210,6 +210,13 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
         );
       } else {
         setError(r.error);
+        // The screen may be out of date (they renamed, or lost the feature):
+        // read it again so it shows where things stand now.
+        void reloadFriendsAction()
+          .then((o) => {
+            if (o.ok) onOverview(o.value);
+          })
+          .catch(() => {});
       }
     } catch {
       setError("Couldn't do that. Check your connection and try again.");

@@ -13,6 +13,7 @@ export {
   type Friends,
   type FriendsOverview,
   type FriendStore,
+  type FriendTarget,
   type PairAction,
   type Person,
   type Relation,

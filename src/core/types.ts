@@ -1,14 +1,14 @@
 // Shared core types. A title is always the pair (media type, TMDB ID)
 // (CLAUDE.md architecture rule 1), so every title-shaped type extends TitleId.
 
-import type { TITLE_STATUSES } from "../db/schema";
+import type { TITLE_STATUSES } from "../db/constants";
 import type { MediaType, TitleId } from "./title-id";
 
 export type { MediaType, TitleId };
 
 /**
- * A user's one status for a title (CLAUDE.md architecture rule 2). The schema's
- * TITLE_STATUSES is the one list. This is a type-only import, so the deck pulls
+ * A user's one status for a title (CLAUDE.md architecture rule 2).
+ * TITLE_STATUSES in db/constants is the one list. This is a type-only import, so the deck pulls
  * no database code in at runtime.
  */
 export type TitleStatus = (typeof TITLE_STATUSES)[number];

@@ -3,7 +3,9 @@
 // writes it when the user picks a sort for Seen, and the tab bar reads it to build the Lists tab's link. The address
 // stays the one thing the Lists screen reads its sorts from. Core decides what a valid Seen sort is (listSortFor).
 
-import { DEFAULT_LIST_SORTS, listSortFor, listSortsToParams } from "@/core/lists";
+// From sort.ts, not "@/core/lists": that index also exports the server reads,
+// which would put the database schema in every page's bundle.
+import { DEFAULT_LIST_SORTS, listSortFor, listSortsToParams } from "@/core/lists/sort";
 import type { ListSort } from "@/core/library";
 
 const KEY = "potatoSeenSort";

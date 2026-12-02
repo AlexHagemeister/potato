@@ -19,8 +19,12 @@ export const SEARCH_MAX_RESULTS = 20;
 /** Why a display name was refused. */
 export type DisplayNameProblem = "not_text" | "empty" | "too_long" | "bad_characters";
 
-// Control characters (left after white space is made spaces). Emoji, accents, and every script are fine.
-const BAD_CHARACTERS = /\p{Cc}/u;
+// Control characters (left after white space is made spaces), and the
+// invisible marks that flip text direction, which can make a name read
+// backwards. Emoji (joiners included), accents, and every script are fine.
+const BAD_CHARACTERS = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+// What doesn't show on screen: spaces and other invisible format marks. A name of only these looks blank.
+const INVISIBLE = /[\p{Z}\p{Cf}]/gu;
 
 /**
  * Checks a display name and returns it as it will be saved: spaces at either
@@ -33,7 +37,7 @@ export function validateDisplayName(input: unknown): Result<string> {
   // Tabs and line breaks are white space, made one space like any other run.
   const value = input.replace(/\s+/gu, " ").trim();
   if (BAD_CHARACTERS.test(value)) return bad("bad_characters");
-  if (value.length === 0) return bad("empty");
+  if (value.replace(INVISIBLE, "").length === 0) return bad("empty");
   if ([...value].length > DISPLAY_NAME_MAX_LENGTH) return bad("too_long");
   return ok(value);
 }

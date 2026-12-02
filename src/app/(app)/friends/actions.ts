@@ -3,7 +3,15 @@
 // 3): each one resolves the user from the session cookie, never from client
 // input, calls core, and words core's typed errors for the screen. Every
 // check, the `friends` flag included, lives in core.
-import { actOnFriend, getFriends, searchPeople, type FriendsOverview, type PairAction, type Person } from "@/core/friends";
+import {
+  actOnFriend,
+  getFriends,
+  searchPeople,
+  type FriendsOverview,
+  type FriendTarget,
+  type PairAction,
+  type Person,
+} from "@/core/friends";
 import type { CoreError, Result } from "@/core/result";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 
@@ -19,6 +27,7 @@ function messageFor(error: CoreError): string {
     case "unknown_user":
       return SIGNED_OUT;
     case "person_not_found":
+      // Also when their username now belongs to someone else (a rename).
       return "That person can't be found anymore.";
     case "username_required":
       return "Pick a username first.";
@@ -52,15 +61,16 @@ export async function searchPeopleAction(query: string): Promise<ActionResult<Pe
 }
 
 /**
- * Sends, cancels, accepts, declines, or unfriends, then reads the Friends
+ * Sends, cancels, accepts, declines, or unfriends the person `target` names
+ * (their username and key, as the screen got them), then reads the Friends
  * screen again. Returns where that person stands with you now, and the screen.
  */
 export async function friendAction(
-  username: string,
+  target: FriendTarget,
   action: PairAction,
 ): Promise<ActionResult<{ relation: Person["relation"]; overview: FriendsOverview }>> {
   return run(async (userId) => {
-    const done = await actOnFriend(userId, username, action);
+    const done = await actOnFriend(userId, target, action);
     if (!done.ok) return done;
     const overview = await getFriends(userId);
     if (!overview.ok) return overview;

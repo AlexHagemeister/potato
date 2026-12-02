@@ -2,7 +2,7 @@
 // constraints. Checking here too turns bad input into a typed error the
 // caller can show, instead of a constraint violation.
 
-import { TITLE_STATUSES } from "@/db/schema";
+import { TITLE_STATUSES } from "@/db/constants";
 import { fail, ok, type Result } from "../result";
 import { titleIdError, type TitleId } from "../title-id";
 import type { TitleStatus } from "../types";

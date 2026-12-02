@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { DEFAULT_LIST_SORT, type ListSort } from "@/core/library/types";
-import { describeListSort, SORT_OPTIONS, sortOptionsFor, type SortBy } from "@/core/lists";
+import { describeListSort, SORT_OPTIONS, sortOptionsFor, type SortBy } from "@/core/lists/sort";
 import type { ListStatus } from "@/core/types";
 
 export interface SortControlProps {

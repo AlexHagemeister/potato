@@ -89,6 +89,8 @@ export type CoreError =
    * user's own, or its holder does not have the Friends feature.
    */
   | { code: "person_not_found" }
+  /** A Friends action that is not send, cancel, accept, decline, or unfriend. */
+  | { code: "invalid_friend_action" }
   /** The What's-new notes to record as closed are not a list of strings, or the list is too long (whats-new). */
   | { code: "invalid_note_ids" }
   /**
