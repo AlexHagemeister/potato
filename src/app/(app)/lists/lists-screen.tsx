@@ -146,6 +146,9 @@ const writesInFlight = new Set<Promise<unknown>>();
 
 /** How long after coming up with the page the lists are read again (the title card's rule, title-screen.tsx). */
 const READ_AFTER_LOAD_MS = 2000;
+// Whether that read has been made for this document. Back mounts the screen again on the address the document
+// opened on, and a second read there would drop the Show more pages of a scrolled list for a moment.
+let readAfterLoadDone = false;
 
 async function writesSettled() {
   while (writesInFlight.size > 0) await Promise.allSettled([...writesInFlight]);
@@ -511,14 +514,17 @@ export function ListsScreen({
 
   // The rows are read once more shortly after the screen came up with the page (a reload, or the app starting
   // here): a save the last page sent as it went away (title-saves' hookPageExit) can land after this page's own
-  // read. One read, not a watch. A reload waits for this screen's saves and reads again if one was made meanwhile,
+  // read. One read per document, not a watch. A reload waits for this screen's saves and reads again if one was made meanwhile,
   // so it never undoes a tap on screen. Not when the page is shown again after being hidden, as the title card does:
   // every Lists save names the row it changes, so core refuses one that arrives out of order, and this read would
   // drop the Show more pages of a list someone has scrolled down.
   useEffect(() => {
     const first = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-    if (first === undefined || first.name !== window.location.href) return;
-    const timer = setTimeout(() => void reloadRef.current(), READ_AFTER_LOAD_MS);
+    if (readAfterLoadDone || first === undefined || first.name !== window.location.href) return;
+    const timer = setTimeout(() => {
+      readAfterLoadDone = true;
+      void reloadRef.current();
+    }, READ_AFTER_LOAD_MS);
     return () => clearTimeout(timer);
   }, []);
 
