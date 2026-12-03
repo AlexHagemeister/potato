@@ -16,8 +16,8 @@ The rules for building, reviewing, and merging are in CLAUDE.md. They bind this 
 You are the orchestrator. You get your bearings, pick the issue, write the briefs, check the results yourself, and merge. You never write the fix.
 
 - You start one builder and, after it, one reviewer per review round, on the model CLAUDE.md names for builders and reviewers. Set it on every launch. Never start an agent on a stronger model in this routine.
-- Wait for each agent in the foreground. Nobody is in the conversation, so a turn that ends while an agent is still working stalls the run. When an agent reports back, act on it at once.
-- One agent alive at a time. An agent that returns an error has failed: go to "When the run cannot finish".
+- One agent alive at a time, and its hand-back is the only signal that it is done. Agent launches come back in the background on this machine whatever the launch asks for. So after a launch, do nothing that moves the run forward until that agent's report arrives: no reviewer because the PR has appeared, no merge because the review comment has appeared. An agent that has opened its PR or posted its comment is often still walking or cleaning up. Do not poll GitHub while you wait. When the report arrives, act on it at once. (Why: the first run started the reviewer while the builder was still walking, so two dev servers ran in one worktree, and the second merged before the reviewer had reported, 2026-12-03.)
+- An agent that returns an error has failed: go to "When the run cannot finish".
 - The whole run has three hours. Note the time when you start (`date`), and check it at each numbered step. Past three hours, go to "When the run cannot finish".
 - Check by evidence, not by report: read the diff and the CI result yourself before you merge.
 
@@ -53,10 +53,13 @@ Read the rest from the top, each in full with its comments, and the code it name
 2. **It is in bounds.** The fix needs nothing from the "Never" list below.
 3. **Nobody else is in that code.** No open PR touches the files the fix will change.
 4. **It fits one run.** One builder can reproduce it, fix it, test it, and walk it in about an hour.
+5. **It is not the same bug again.** Look at the routine's merges of the last seven days (`gh pr list --state merged --search "head:fix-one/" --limit 10`). If this issue is in the same code as one of them and is the same kind of failure, another patch is the wrong fix: the shared cause is still there, and each patch adds rules around it. Skip it, and make sure one `tech-debt` issue names the shared cause, the fixes made so far, and the issues that come from it (file it if none does; it counts toward the run's two). That issue is a later run's pick when it fits one run, and otherwise waits for a session that can take it whole. (Why: on 2026-12-03 two runs patched the same rule twice, about 200 lines, and each review found the next bug of the family.)
 
 An old "Follow-ups from #N" issue is a checklist. Its unit of work is one unticked item, or a few that live in the same code. Apply the tests to the item, not the whole issue. Rank a checklist by its worst unticked item, judged by CLAUDE.md's severity definitions, not by the label the issue carries: a checklist of small leftovers waits behind a real `sev:medium` bug.
 
 When an issue fails a test, add the `fix-one-skip` label and one comment, written the way CLAUDE.md asks of every agent comment, that says in a sentence which test failed and why. If it already carries the label, add the comment only when your reason is new. This is what keeps tomorrow's run from re-reading it. Do not open a `needs-alex` issue for a skipped issue.
+
+When an unticked item turns out to be fixed already, tick it and name the PR that fixed it, after checking that PR's diff really covers it. That is housekeeping on the way, not the day's fix: keep picking.
 
 When one item of a checklist fails a test, do not label the issue. Edit the issue body and add to the end of that item's line "(fix-one skipped <date>: <reason>)", leaving it unticked. Later runs pass over an item marked that way for 14 days. Label the whole issue only when every unticked item is marked.
 
@@ -76,7 +79,7 @@ Code that writes or deletes users' rows is in scope (Alex, 2026-12-03), with the
 
 ## 3. Brief the builder
 
-Start one builder (Agent tool, foreground). The brief carries:
+Start one builder (Agent tool). The brief carries:
 
 - **The issue**, by number, and for a checklist issue the exact items. Tell it to read the issue and its comments in full.
 - **What fixed means:** two or three checks you wrote before the build, each one something that can be seen: a test that fails on main and passes on the branch, a step in the app and what shows after it.
@@ -84,9 +87,10 @@ Start one builder (Agent tool, foreground). The brief carries:
 - **Reproduce first.** Before changing anything, make the bug happen on main, in the running app at 390 by 844 or with a failing test, and keep the output. If it cannot be made to happen after a real attempt, stop and report what was tried. Do not fix a bug that was not seen.
 - **Scope.** Fix what causes this issue and nothing beside it. Anything else broken goes into a "noticed, not touched" list in the report, never into the diff.
 - **The "Never" list above**, word for word, with the instruction to stop and report if the fix turns out to need any of it.
-- **How to finish:** tests for the change, the whole test suite, typecheck and lint, its own walk of the flow, then push and open the PR the way CLAUDE.md asks (`Fixes #N` only when the whole issue is done, the symptom, the root cause, how it was verified, each judgment call, a screenshot for a UI change). It does not merge.
+- **How to finish:** tests for the change, the whole test suite, typecheck and lint, its own walk of the flow, then push and open the PR the way CLAUDE.md asks (the symptom, the root cause, how it was verified, each judgment call, a screenshot for a UI change). The PR says `Fixes #N` when the symptom the issue describes is fixed. Notes in the issue like "also in this code, not walked" do not keep it open. On a checklist issue it says `Fixes #N` only when no unticked item is left. It does not merge.
+- **Safari's engine.** Potato runs on an iPhone, so a fix that leans on how the browser itself behaves (history and Back, events, storage, scrolling, focus, the keyboard, anything offline) is walked in WebKit as well as Chromium: Playwright's `webkit` with its iPhone device settings. Use `playwright@1.61.1`, the version whose Chromium and WebKit are installed on this machine. The report says which engines each walk ran in.
 - **The machine rules:** never `pkill` or `killall`, stop only its own server by PID, file moves as standalone commands.
-- **Its report:** what changed, each check and what it showed, the PR number, judgment calls, and the noticed-not-touched list.
+- **Its report:** what changed, which browser engines the walks ran in, each check and what it showed, the PR number, judgment calls, and the noticed-not-touched list.
 
 ## 4. If the bug would not reproduce
 
@@ -94,7 +98,7 @@ Read the builder's evidence. If it holds, comment it on the issue and close the 
 
 ## 5. Review
 
-Pick the tier from CLAUDE.md by what the diff touches: the full review for code that writes or deletes users' rows, the lighter one for a small fix, the targeted one otherwise. Start a fresh reviewer (foreground). Give it the PR number, the issue, and your checks from step 3. Never give it the builder's report or reasoning. Tell it to go looking for where the fix fails, and to post its findings on the PR.
+Pick the tier from CLAUDE.md by what the diff touches: the full review for code that writes or deletes users' rows, the lighter one for a small fix, the targeted one otherwise. Start a fresh reviewer, only after the builder has handed back. Give it the PR number, the issue, and your checks from step 3. Never give it the builder's report or reasoning. Tell it to go looking for where the fix fails, and to post its findings on the PR.
 
 The reviewer's brief also carries its setup, because it walks the app too: it works in the builder's worktree without changing files, runs its own dev server on a free port (the builder's server is stopped by then: confirm it), walks as the test user `fix-one-<issue number>-review`, stops its server by PID when done, and never runs `pkill` or `killall`.
 
@@ -114,10 +118,10 @@ Findings go back to the same builder (SendMessage to its agent id), then a fresh
 ## 7. Close out
 
 1. On a checklist issue, tick the items that were fixed, each with the PR number. Close the issue when no unticked item is left.
-2. From the builder's noticed-not-touched list, file at most two issues, the most severe, after checking they are not already open. Label each the way CLAUDE.md says (`bug` with one severity, or `tech-debt`, or `chore`). The cap keeps the routine from filling the heap faster than it empties it.
+2. From the builder's noticed-not-touched list and the reviewer's findings outside the PR's change, file at most two issues, the most severe, after checking they are not already open. One issue is one symptom with its steps. Never add a new bug to an existing issue's thread to keep that issue open, and file only what an agent saw happen: a risk read from the code and not reproduced is one line in your final message, not an issue. Label each the way CLAUDE.md says (`bug` with one severity, or `tech-debt`, or `chore`). The cap keeps the routine from filling the heap faster than it empties it.
 3. Clean up: confirm no dev server of this run is still listening (stop any by its PID), run `bun run dev:user delete` for `fix-one-<issue number>` and `fix-one-<issue number>-review`, remove the worktree, and delete the local branch. Leave the worktree and the remote branch in place only when a PR is still open.
 4. Tell Alex, with one push notification (the PushNotification tool: load it with ToolSearch if it is not loaded), in plain words for a phone:
-   - outcome 1: what was broken and that the fix is live, with the PR number
+   - outcome 1: what was broken and that the fix is live, with the PR number. If the fix leans on browser behaviour and was not walked in WebKit, say so and give the few taps that would check it on his phone.
    - outcome 2: which issue was closed and why
    - outcome 3: what stopped the merge and what he is being asked, in one sentence
    - outcome 4: no notification
