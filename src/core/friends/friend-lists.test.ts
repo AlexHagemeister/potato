@@ -90,9 +90,12 @@ describe("a friend's lists", () => {
     expect(reads).toEqual([{ userId: "blake-id", status: "seen", options: { filters: undefined, sort: "rating_asc", cursor: "next", servicesOf: "me" } }]);
     // The key the first page gave still names the account: the page comes. Any other key: nobody.
     expect((await lists.getFriendListRows("me", "blake", "seen", { key: BLAKE.key })).ok).toBe(true);
+    expect(reads.length).toBe(2);
     for (const key of ["x".repeat(32), "", null, 5]) {
       expect(await lists.getFriendListRows("me", "blake", "seen", { key })).toEqual(NOBODY);
     }
+    // A wrong key is refused before any list is read.
+    expect(reads.length).toBe(2);
     reads.length = 1;
     for (const status of ["skipped", "", null, 3]) {
       const refused = await lists.getFriendListRows("me", "blake", status, {});

@@ -15,7 +15,7 @@ const FAILED = "Couldn't load more. Try again.";
 
 /**
  * The next page of one of a friend's lists, under the same filters and sort as the page before. `gone` when the
- * person is no longer a friend the reader can see (unfriended, or the username now belongs to another account): the screen sends the reader back.
+ * person is no longer a friend the reader can see (unfriended, renamed, or the username now belongs to another account): the screen sends the reader back.
  */
 export async function loadMoreFriendListAction(
   friend: { username: string; key: string },
