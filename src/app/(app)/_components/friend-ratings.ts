@@ -114,8 +114,9 @@ async function fetchTitles(keys: readonly string[]): Promise<Map<string, readonl
 
 /**
  * Makes sure the card on screen (`top`) has a read, and the cards queued behind it (`ahead`, nearest first, by
- * formatTitleKey) have one before they come up. A read of `top` older than FRESH_MS is dropped first, so it is not
- * shown while it is read again. `load` and `now` exist for tests.
+ * formatTitleKey) have one before they come up. A read of `top` older than FRESH_MS is read again. A card that
+ * was already on screen keeps showing its old read meanwhile, and a queued card that comes up with an old read
+ * shows nothing until the new one lands. `load` and `now` exist for tests.
  */
 export async function want(
   top: string,
