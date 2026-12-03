@@ -9,6 +9,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from "../pg-error";
 import type { FriendStore, PairAction, PairRow } from "./friends";
+import type { FriendRatingRow, FriendRatingStore } from "./on-title";
 import { escapeLike } from "./rule";
 
 const FLAG = "friends";
@@ -34,6 +35,29 @@ const NAME = sql`coalesce(p.display_name, u.name)`;
  */
 function keyOf(userIdColumn: SQL): SQL {
   return sql`md5(${userIdColumn})`;
+}
+
+/**
+ * The user's friends right now, one row each (id, username, key, name): the
+ * one statement of who may read something of whose. An account is in it only
+ * while its friendships row with the user is `friends` and it has the feature
+ * and a username. Every read on a friend's behalf selects from this
+ * (findFriend, ratingsOnTitles), so they can't come to differ. The user's own
+ * feature is checked before any of them runs (the flag gate in friends.ts and
+ * on-title.ts). The friendships_order_check constraint keeps a row's two
+ * accounts different, so the user is never their own friend.
+ */
+function friendsOf(userId: string, released: boolean): SQL {
+  return sql`
+    select un.user_id as id, un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name
+    from friendships f
+    join usernames un on un.user_id = case when f.user_low = ${userId} then f.user_high else f.user_low end
+    join users u on u.id = un.user_id
+    left join friend_profiles p on p.user_id = un.user_id
+    where (f.user_low = ${userId} or f.user_high = ${userId})
+      and f.status = 'friends'
+      and un.user_id <> ${userId}
+      and ${hasFeature(sql`un.user_id`, released)}`;
 }
 
 interface RawRow {
@@ -205,15 +229,9 @@ export const postgresFriendStore: FriendStore = {
 
   async findFriend(userId, username, released) {
     const result = await getDb().execute(sql`
-      select un.user_id as id, un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name
-      from usernames un
-      join users u on u.id = un.user_id
-      left join friend_profiles p on p.user_id = un.user_id
-      join friendships f on ${pairIs(userId, sql`un.user_id`)}
-      where un.username = ${username}
-        and un.user_id <> ${userId}
-        and f.status = 'friends'
-        and ${hasFeature(sql`un.user_id`, released)}`);
+      select fr.id, fr.username, fr.key, fr.name
+      from (${friendsOf(userId, released)}) fr
+      where fr.username = ${username}`);
     const row = result.rows[0] as unknown as { id: string; username: string; key: string; name: string } | undefined;
     return row ?? null;
   },
@@ -238,5 +256,46 @@ export const postgresFriendStore: FriendStore = {
     // A delete returns a row of nulls: no row after it.
     const after = row.changed > 0 ? (row.after?.status ? row.after : null) : row.before;
     return { row: seenBy(userId, after) };
+  },
+};
+
+/**
+ * The store behind friends' ratings on a title (on-title.ts). One statement:
+ * the user's friends (friendsOf), joined to their Seen rows for the titles
+ * asked. A review comes back only where its visibility is 'friends', so a
+ * private one's text never leaves the database. The friend's id is used for
+ * the join and not selected.
+ */
+export const postgresFriendRatingStore: FriendRatingStore = {
+  async ratingsOnTitles(userId, refs, released) {
+    if (refs.length === 0) return [];
+    const titles = sql.join(
+      refs.map((r) => sql`(${r.mediaType}, ${r.tmdbId}::int)`),
+      sql`, `,
+    );
+    const result = await getDb().execute(sql`
+      select ts.media_type, ts.tmdb_id, fr.username, fr.name, ts.rating,
+             case when ts.review_visibility = 'friends' then ts.review end as review
+      from (${friendsOf(userId, released)}) fr
+      join title_status ts on ts.user_id = fr.id
+      where ts.status = 'seen'
+        and (ts.media_type, ts.tmdb_id) in (${titles})`);
+    return (
+      result.rows as unknown as {
+        media_type: FriendRatingRow["mediaType"];
+        tmdb_id: number;
+        username: string;
+        name: string;
+        rating: string | number;
+        review: string | null;
+      }[]
+    ).map((r) => ({
+      mediaType: r.media_type,
+      tmdbId: Number(r.tmdb_id),
+      username: r.username,
+      name: r.name,
+      rating: Number(r.rating),
+      review: r.review,
+    }));
   },
 };

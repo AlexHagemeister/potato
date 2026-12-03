@@ -1,6 +1,7 @@
 // Shapes the library core takes and returns. A title is always the pair
 // (media type, TMDB ID) (CLAUDE.md architecture rule 1).
 
+import type { REVIEW_VISIBILITIES } from "@/db/constants";
 import type { Candidate, DeckFilters, ListStatus, TitleId, TitleStatus } from "../types";
 
 /** The rating scale: half a star to 10 stars, in half steps (Alex, 2026-11-07, widening his ruling on issue 3). */
@@ -10,8 +11,17 @@ export const RATING_MAX = 10;
 /** Longest review the core accepts, in UTF-16 code units. A guard against runaway input, not a style rule. */
 export const REVIEW_MAX_LENGTH = 10_000;
 
-/** The one visibility reviews can have today (CLAUDE.md rule 6, VISION invariant 9). */
-export type ReviewVisibility = "private";
+/**
+ * Who may read a review besides its writer (CLAUDE.md rule 6, VISION invariant 9): "private" is nobody, "friends" is
+ * the writer's friends (issue 229). The title_status_review_visibility_check constraint holds the same list.
+ */
+export type ReviewVisibility = (typeof REVIEW_VISIBILITIES)[number];
+
+/**
+ * The visibility a row gets when it becomes Seen, and when a review is written on a Seen row that had none: friends
+ * see every review (Alex's ruling, 2026-12-02). A row written before issue 229 holds "private" until it is relabeled.
+ */
+export const NEW_REVIEW_VISIBILITY: ReviewVisibility = "friends";
 
 /** One title_status row, as the core hands it out. */
 export interface TitleRecord extends TitleId {
@@ -20,6 +30,7 @@ export interface TitleRecord extends TitleId {
   rating: number | null;
   /** Only ever set when status is "seen". */
   review: string | null;
+  /** Who may read the review. Set by the write that made the row Seen or first gave it a review, and kept by every later edit. */
   reviewVisibility: ReviewVisibility;
   /** Set exactly when status is "skipped": the moment the title returns to the deck. */
   skipUntil: Date | null;

@@ -1,4 +1,5 @@
 import { deckSettingsKey } from "@/core/deck-queue";
+import { isFlagOn } from "@/core/flags";
 import { getDeckChoice, getUserSettings } from "@/core/settings/user-settings";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { Deck } from "./_deck/deck";
@@ -22,12 +23,18 @@ export default async function DiscoverPage() {
   // Read after the settings, so the settings row already exists.
   const choice = await getDeckChoice(user.id);
   if (!choice.ok) return <SignedOutScreen />;
+  // Whether each card ends with friends' ratings and reviews (issue 229, the `friends` flag). A failed read leaves them out.
+  const extra = await isFlagOn(user.id, "friends").catch((error: unknown) => {
+    console.error("discover: the friends flag could not be read:", error);
+    return false;
+  });
   return (
     <Deck
       userId={user.id}
       settingsKey={deckSettingsKey(settings.value)}
       hasServices={settings.value.providerIds.length > 0}
       savedChoice={choice.value}
+      extra={extra}
     />
   );
 }

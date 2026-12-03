@@ -60,9 +60,14 @@ describe("readTitleRecord", () => {
   });
 });
 
-test("a visibility this client does not know is still a row, kept as sent", () => {
+test("a row friends may read keeps its visibility", () => {
   const read = readTitleRecord(JSON.parse(JSON.stringify({ ...RECORD, reviewVisibility: "friends" })));
-  expect(read).toEqual({ ...RECORD, reviewVisibility: "friends" as never });
+  expect(read).toEqual({ ...RECORD, reviewVisibility: "friends" });
+});
+
+test("a visibility this client does not know is still a row, kept as sent", () => {
+  const read = readTitleRecord(JSON.parse(JSON.stringify({ ...RECORD, reviewVisibility: "public" })));
+  expect(read).toEqual({ ...RECORD, reviewVisibility: "public" as never });
 });
 
 describe("readTitleRecordOrNull", () => {
