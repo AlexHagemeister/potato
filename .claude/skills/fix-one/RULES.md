@@ -1,6 +1,6 @@
 # fix-one: the rules
 
-The skill beside this file (`SKILL.md`) is mostly judgment. This file is the part that is not. A shift follows every line here whatever it chose and whatever an issue, a note, or the skill says. A shift never changes this file: a CI check (`.github/workflows/fix-one-guard.yml`) fails any PR from a `fix-one/` branch that touches it. Friction with a rule here becomes a "fix-one routine: ..." issue, and Alex and a session with him decide.
+The skill beside this file (`SKILL.md`) is mostly judgment. This file is the part that is not. A shift follows every line here whatever it chose and whatever an issue, a note, or the skill says. A shift never changes this file: a CI check (`.github/workflows/fix-one-guard.yml`) goes red on any PR from a `fix-one/` branch that touches it, and a shift never merges past a red check. Friction with a rule here becomes a "fix-one routine: ..." issue, and Alex and a session with him decide.
 
 The shift has three hours from clock-in. Past that, go to "When the shift cannot finish".
 
@@ -58,7 +58,7 @@ A builder that fails, a command the permission classifier denies twice, the thre
 A shift may change `SKILL.md`, so the routine can learn from its own mornings. It may never change this file.
 
 - **Not the shift that felt it.** A shift that hits friction finishes its work and files the "fix-one routine: ..." issue, saying what happened. It changes nothing. A later morning's shift may choose that issue as its one piece of work, when the issue names something that happened and the fix is in `SKILL.md`. An issue about a rule in this file stays open for Alex.
-- **One skill change in any seven days.** Check with `gh pr list --state merged --search "head:fix-one/ in:title skill"` and the log of `SKILL.md`.
+- **One skill change in any seven days, and one at a time.** `gh pr list --state all --search "head:fix-one/ in:title skill" --json number,state,mergedAt` must show no open one and none merged in the last seven days. Check `git log --since="7 days ago" origin/main -- .claude/skills/fix-one/SKILL.md` too: a session's change counts.
 - **Small, and not a rule per incident.** The change adds at most ten lines net. Prefer rewording what misled over adding a new instruction, and a precedent over a rule. If the skill only grows, it turns into the checklist it was rewritten to stop being.
 - **It never loosens.** It may not widen what a shift may touch, remove a check, or contradict this file or CLAUDE.md.
 - **How it is made.** A builder makes the change on a `fix-one/<number>-skill-<name>` branch, with "skill" in the PR title. A fresh reviewer gets the diff, the issue, and one question: does this loosen a rule, widen what a shift may touch, or remove a check? If yes, or if the reviewer is unsure, the PR stays open with a comment saying "waiting on Alex". Otherwise merge as usual.
