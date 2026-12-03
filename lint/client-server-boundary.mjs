@@ -26,10 +26,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 /** Packages that must never reach the browser: the Neon driver and Drizzle. */
 const DATABASE_PACKAGE = /^(?:@neondatabase\/|drizzle-orm(?:\/|$))/;
 
-const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".mjs", "/index.ts", "/index.tsx", "/index.js"];
-
-/** Parsed edges per file, keyed by path and modification time, so an editor's long-lived ESLint sees edits. */
-const parsed = new Map();
+const EXTENSIONS = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
 
 /** The directive at the top of a source file ("use client", "use server"), or null. */
 function directiveOf(statements) {
@@ -101,15 +98,6 @@ function resolveLocal(specifier, fromFile, root) {
   return null;
 }
 
-function edgesOf(file) {
-  const mtime = fs.statSync(file).mtimeMs;
-  const cached = parsed.get(file);
-  if (cached && cached.mtime === mtime) return cached.result;
-  const result = valueImports(fs.readFileSync(file, "utf8"), file);
-  parsed.set(file, { mtime, result });
-  return result;
-}
-
 /**
  * The import chain from `specifier` (imported by value from `fromFile`) to a database package,
  * as display names, or null when there is none.
@@ -126,7 +114,7 @@ export function chainToDatabase(specifier, fromFile, root = REPO_ROOT) {
     const file = resolveLocal(spec, from, root);
     if (file === null || seen.has(file)) return null;
     seen.add(file);
-    const { directive, specifiers } = edgesOf(file);
+    const { directive, specifiers } = valueImports(fs.readFileSync(file, "utf8"), file);
     if (directive === "use server") return null;
     for (const next of specifiers) {
       const rest = walk(next, file);
