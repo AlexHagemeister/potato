@@ -116,6 +116,7 @@ After a release, the app tells each account once what changed, and an app left o
 A scheduled task on Alex's Mac runs every morning, picks one open bug, chore, or tech-debt issue, and carries it to a merged fix that is live, with no input from him. Its steps are in the project skill `.claude/skills/fix-one/SKILL.md`. Why: "I want this whole codebase to be largely self-healing" (Alex, 2026-12-01). It is a trial, started 2026-12-03.
 
 - **It follows the rules in this file.** The skill adds only how to pick, what is off limits, and how to finish. It merges on its own unless something blocks it or truly needs Alex (Alex, 2026-12-03).
+- **One exception to the review rule.** When a fix it merged fails to deploy, the routine merges a PR that only reverts that merge, without a review: the revert restores code that was already reviewed.
 - **Its branches are named `fix-one/<issue>-<name>`.** Leave an open PR on such a branch to the next morning's run.
 - **The `fix-one-skip` label** marks an issue the routine read and could not take, with the reason in a comment. It is the routine's own note, not a ruling: any session may still fix that issue.
 
