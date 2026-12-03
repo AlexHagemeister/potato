@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { getCard } from "@/core/deck-service";
+import { isFlagOn } from "@/core/flags";
 import { formatTitleKey, parseTitleKey } from "@/core/title-id";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { SignedOutScreen } from "../../../_shell/signed-out";
@@ -18,8 +19,15 @@ export default async function TitlePage({ params }: PageProps<"/title/[mediaType
   const ref = parseTitleKey(`${mediaType}:${tmdbId}`);
   if (!ref) notFound();
 
-  // getCard throws when TMDB is down: the tab's error boundary offers a retry.
-  const result = await getCard(user.id, ref);
+  // getCard throws when TMDB is down: the tab's error boundary offers a retry. Beside it, whether this account's
+  // Reviews section holds friends' reviews too (issue 229, the `friends` flag). A failed read leaves them out.
+  const [result, extra] = await Promise.all([
+    getCard(user.id, ref),
+    isFlagOn(user.id, "friends").catch((error: unknown) => {
+      console.error("title: the friends flag could not be read:", error);
+      return false;
+    }),
+  ]);
   if (!result.ok) {
     if (result.error.code === "unknown_title" || result.error.code === "invalid_title") notFound();
     // The session outlived its user row.
@@ -28,5 +36,5 @@ export default async function TitlePage({ params }: PageProps<"/title/[mediaType
   }
   // Keyed on the title and its state: when a refresh finds it changed elsewhere, the screen starts over from the new
   // state, and a card opened from another card's suggestions (SimilarRow) never inherits that card's screen.
-  return <TitleScreen key={`${formatTitleKey(ref)}|${JSON.stringify(result.value.userState)}`} card={result.value} />;
+  return <TitleScreen key={`${formatTitleKey(ref)}|${JSON.stringify(result.value.userState)}`} card={result.value} extra={extra} />;
 }

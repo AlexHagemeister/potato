@@ -31,6 +31,9 @@
 //     knows a person only while the two of you are friends. To anyone else,
 //     and from the moment either unfriends, they are a person who can't be
 //     found, the same answer as for a username nobody holds.
+//   - A friend's rating and review of a title (on-title.ts) reach you on
+//     the card under the same rule, checked on every read: only while the
+//     two of you are friends.
 //   - An action names the other person by username and by key (Person.key),
 //     and does nothing unless both still belong to the same account. A
 //     username freed by a rename and claimed by someone else is never acted

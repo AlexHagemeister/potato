@@ -5,6 +5,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { Screen } from "../_shell/screen";
 import type { SortKind } from "./saves";
 import { CardView } from "./card-view";
+import { ExtraNote, ExtraReviews } from "../_components/extra-reviews";
+import { Reviews } from "../_components/reviews";
 import { DeckButtons } from "./deck-buttons";
 import { RatingSheet } from "../_components/rating-sheet";
 import { FilterControl } from "../_components/filter-control";
@@ -151,18 +153,23 @@ function Body({ view, filters, onClearFilters }: { view: Exclude<DeckView, { kin
  * holds the mode picker and the filters, and a change to either refetches the
  * queue the same way (the store's chooseDeck). `hasServices` says whether the
  * user picked any streaming services, which "On my services" needs.
- * `savedChoice` is the mode and filters saved to the profile.
+ * `savedChoice` is the mode and filters saved to the profile. `extra`: the
+ * account has something for a Reviews section under each card (the server
+ * decides, per request). The name says nothing about what, because prop names
+ * survive the build (extra-reviews.tsx).
  */
 export function Deck({
   userId,
   settingsKey,
   hasServices,
   savedChoice,
+  extra = false,
 }: {
   userId: string;
   settingsKey: string;
   hasServices: boolean;
   savedChoice: DeckChoice;
+  extra?: boolean;
 }) {
   const state = useDeck();
   const view = viewOf(state);
@@ -254,7 +261,15 @@ export function Deck({
       )}
 
       {card ? (
-        <CardView key={titleKey(card)} card={card} />
+        <>
+          <CardView key={titleKey(card)} card={card} />
+          {/*
+            Below everything else on the card, like a title screen's Reviews (Alex's ruling on PR 233). It loads after
+            the card and sits under it, so the card and the four buttons never wait for it or move (VISION invariant
+            4). Not keyed by the card: it stays mounted from card to card and reads the queued cards together.
+          */}
+          {extra && <Reviews yours={null} more={<ExtraReviews title={card} ahead={state.queue.cards.slice(1)} />} />}
+        </>
       ) : (
         <Body
           view={view as Exclude<DeckView, { kind: "card" }>}
@@ -298,6 +313,7 @@ export function Deck({
             return error;
           }}
           onEdit={() => seenEdits.current++}
+          note={extra ? <ExtraNote /> : undefined}
         />
       )}
     </Screen>

@@ -1,0 +1,2 @@
+ALTER TABLE "title_status" DROP CONSTRAINT "title_status_review_visibility_check";--> statement-breakpoint
+ALTER TABLE "title_status" ADD CONSTRAINT "title_status_review_visibility_check" CHECK ("title_status"."review_visibility" in ('private', 'friends'));

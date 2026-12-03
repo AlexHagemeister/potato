@@ -154,6 +154,8 @@ switch (target.command) {
         status: row.status,
         rating: row.rating,
         review: row.review,
+        // As the app writes them (core/library): a row that becomes Seen is one friends may read (issue 229).
+        reviewVisibility: row.status === "seen" ? ("friends" as const) : ("private" as const),
         skipUntil: row.status === "skipped" ? skipUntil : null,
       };
       await db

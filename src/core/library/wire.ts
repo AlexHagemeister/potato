@@ -31,7 +31,7 @@ export function readTitleRecord(value: unknown): TitleRecord | undefined {
   if (typeof r.status !== "string" || !Object.hasOwn(STATUSES, r.status)) return undefined;
   if (r.rating !== null && (typeof r.rating !== "number" || !Number.isFinite(r.rating))) return undefined;
   if (r.review !== null && typeof r.review !== "string") return undefined;
-  // Any visibility is a row. Only "private" exists today, but a server newer than this client may send another, and
+  // Any visibility is a row. This client knows "private" and "friends", but a server newer than it may send another, and
   // that must not turn a save that landed into "no answer". It is kept as sent, so an Undo hands back the row as it
   // was, and the server, which knows its own values, checks it (validate.ts).
   if (typeof r.reviewVisibility !== "string") return undefined;

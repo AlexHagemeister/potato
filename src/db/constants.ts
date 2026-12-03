@@ -5,5 +5,5 @@
 // (CLAUDE.md, Feature flags: "nothing of the feature shows").
 export const MEDIA_TYPES = ["movie", "tv"] as const;
 export const TITLE_STATUSES = ["watchlist", "passed", "seen", "skipped"] as const;
-export const REVIEW_VISIBILITIES = ["private"] as const;
+export const REVIEW_VISIBILITIES = ["private", "friends"] as const;
 export const FRIENDSHIP_STATUSES = ["pending", "declined", "withdrawn", "friends"] as const;

@@ -719,6 +719,104 @@ try {
     assert.equal(await rowCount(A, ref), 0);
   });
 
+  console.log("Review visibility (issue 229)");
+
+  const visibility = async (ref: TitleId) => (await state(A, ref))?.reviewVisibility;
+  /** A Seen row as one written before issue 229: the column's default, 'private'. */
+  const legacySeen = async (rating: number, review: string | null) => {
+    const ref = fresh();
+    const at = tick().toISOString();
+    await db.execute(sql`insert into title_status (user_id, media_type, tmdb_id, status, rating, review, created_at, updated_at)
+      values (${A}, ${ref.mediaType}, ${ref.tmdbId}, 'seen', ${rating}, ${review}, ${at}, ${at})`);
+    assert.equal(await visibility(ref), "private");
+    return ref;
+  };
+
+  await check("a row that becomes Seen is one friends may read, from no list, the Watchlist, or a list move; other writes leave it", async () => {
+    const a = fresh();
+    const seen = unwrap(await lib.markSeen(A, a, { rating: 8, review: "New." }, { now: tick() }));
+    assert.equal(seen.current?.reviewVisibility, "friends");
+    assert.equal(await visibility(a), "friends");
+
+    const b = fresh();
+    for (const sort of [lib.watchlistTitle, lib.passTitle, lib.skipTitle]) {
+      unwrap(await sort(A, b, { now: tick() }));
+      assert.equal(await visibility(b), "private", "a row that is not Seen keeps the column's default");
+    }
+    unwrap(await lib.markSeen(A, b, { rating: 7 }, { now: tick() }));
+    assert.equal(await visibility(b), "friends", "Seen it from another list");
+
+    const c = fresh();
+    unwrap(await lib.watchlistTitle(A, c, { now: tick() }));
+    const moved = unwrap(await lib.moveTitle(A, c, { from: "watchlist", to: "seen", rating: 6, review: "Moved." }, { now: tick() }));
+    assert.equal(moved.current?.reviewVisibility, "friends");
+    unwrap(await lib.restoreTitleState(A, c, JSON.parse(JSON.stringify(moved))));
+    assert.deepEqual([(await state(A, c))?.status, await visibility(c)], ["watchlist", "private"], "undo puts the Watchlist row back as it was");
+  });
+
+  await check("an edit never changes who may read a review; only a review written where there was none is new", async () => {
+    // A review written before issue 229 stays private through every edit of it.
+    const old = await legacySeen(5, "Old.");
+    unwrap(await lib.updateRatingReview(A, old, { review: "Old, edited." }, { rating: 5, review: "Old." }, { now: tick() }));
+    assert.equal(await visibility(old), "private", "changing the words");
+    unwrap(await lib.updateRatingReview(A, old, { rating: 6 }, { rating: 5, review: "Old, edited." }, { now: tick() }));
+    assert.equal(await visibility(old), "private", "changing the rating");
+    unwrap(await lib.updateRatingReview(A, old, { rating: 7, review: "Both." }, { rating: 6, review: "Old, edited." }, { now: tick() }));
+    assert.equal(await visibility(old), "private", "changing both");
+    unwrap(await lib.updateRatingReview(A, old, { review: null }, { rating: 7, review: "Both." }, { now: tick() }));
+    assert.equal(await visibility(old), "private", "clearing it");
+    // A review written on a row that has none is a new review.
+    const written = unwrap(await lib.updateRatingReview(A, old, { review: "Written now." }, { rating: 7 }, { now: tick() }));
+    assert.equal(written.current?.reviewVisibility, "friends");
+    unwrap(await lib.restoreTitleState(A, old, JSON.parse(JSON.stringify(written))));
+    assert.deepEqual([(await state(A, old))?.review, await visibility(old)], [null, "private"], "undo takes the review and its visibility back");
+
+    const bare = await legacySeen(4, null);
+    unwrap(await lib.updateRatingReview(A, bare, { rating: 4.5 }, { rating: 4 }, { now: tick() }));
+    assert.equal(await visibility(bare), "private", "a rating edit on a row with no review");
+    unwrap(await lib.updateRatingReview(A, bare, { review: "First words." }, { rating: 4.5 }, { now: tick() }));
+    assert.equal(await visibility(bare), "friends");
+
+    // A row friends may read stays that way through edits too.
+    const open = fresh();
+    unwrap(await lib.markSeen(A, open, { rating: 9, review: "Open." }, { now: tick() }));
+    unwrap(await lib.updateRatingReview(A, open, { review: null }, { rating: 9, review: "Open." }, { now: tick() }));
+    unwrap(await lib.updateRatingReview(A, open, { review: "Open again." }, { rating: 9 }, { now: tick() }));
+    assert.equal(await visibility(open), "friends");
+  });
+
+  await check("undo puts a removed row back with the visibility it had, 'private' or 'friends'", async () => {
+    const old = await legacySeen(5, "Keep me private.");
+    const gone = unwrap(await lib.removeRatingReview(A, old, { rating: 5, review: "Keep me private." }));
+    assert.equal(await rowCount(A, old), 0);
+    unwrap(await lib.restoreTitleState(A, old, JSON.parse(JSON.stringify(gone))));
+    assert.deepEqual([(await state(A, old))?.review, await visibility(old)], ["Keep me private.", "private"]);
+
+    const open = fresh();
+    unwrap(await lib.markSeen(A, open, { rating: 9, review: "Open." }, { now: tick() }));
+    const removed = unwrap(await lib.removeRatingReview(A, open, { rating: 9, review: "Open." }));
+    const back = unwrap(await lib.restoreTitleState(A, open, JSON.parse(JSON.stringify(removed))));
+    assert.equal(back.current?.reviewVisibility, "friends");
+    assert.equal(await visibility(open), "friends");
+    // The redo and its undo keep it as well.
+    unwrap(await lib.restoreTitleState(A, open, JSON.parse(JSON.stringify(back))));
+    assert.equal(await rowCount(A, open), 0);
+  });
+
+  await check("an undo naming a visibility the column does not hold is invalid_snapshot, and the database refuses one written around the core", async () => {
+    const ref = fresh();
+    const seen = unwrap(await lib.markSeen(A, ref, { rating: 8 }, { now: tick() }));
+    const forged = JSON.parse(JSON.stringify(seen));
+    forged.current.reviewVisibility = "public";
+    const refused = await lib.restoreTitleState(A, ref, forged);
+    assert.equal(!refused.ok && refused.error.code, "invalid_snapshot");
+    await assert.rejects(
+      db.execute(sql`update title_status set review_visibility = 'public' where user_id = ${A} and media_type = ${ref.mediaType} and tmdb_id = ${ref.tmdbId}`),
+      sqlState("23514", "title_status_review_visibility_check"),
+    );
+    assert.equal(await visibility(ref), "friends");
+  });
+
   console.log("One row per title");
 
   await check("the primary key refuses a second row for the same title", async () => {
