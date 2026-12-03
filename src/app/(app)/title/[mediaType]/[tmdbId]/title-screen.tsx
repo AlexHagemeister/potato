@@ -31,6 +31,7 @@ import {
 } from "../../../title-saves";
 import { readTitleRow } from "./actions";
 import { undoAfterFailedTap, undoAfterFailedUndo } from "./kept-undo";
+import { afterLeaving, whenBackOnline, type LeaveRefresh } from "./leave-refresh";
 import { SimilarRow } from "./similar-row";
 import { ExtraNote, ExtraReviews } from "../../../_components/extra-reviews";
 import { Reviews } from "../../../_components/reviews";
@@ -207,6 +208,31 @@ function markListsStaleUnlessShowing() {
   if (window.location.pathname !== "/lists") markListsStale();
 }
 
+const onLists = () => window.location.pathname === "/lists";
+/** The browser's hint that it has no connection. Only a hint: connected with no internet still reads online. */
+const online = () => navigator.onLine !== false;
+
+/** A refresh waiting for the connection to come back (leave-refresh.ts), from the card that left last. */
+let refreshWaiting: (() => void) | null = null;
+
+/** Carries out what leave-refresh decided. `refresh` refreshes the screen showing (the router's refresh). */
+function carryOut(plan: LeaveRefresh, refresh: () => void) {
+  if (plan === "refresh") refresh();
+  else if (plan === "mark_stale") markListsStale();
+  else {
+    // Refreshing now would be a full browser navigation to the offline page (issue 198). One listener serves every
+    // card that leaves before the connection comes back: they all refresh the same screen.
+    if (refreshWaiting === null) window.addEventListener("online", refreshBackOnline, { once: true });
+    refreshWaiting = refresh;
+  }
+}
+
+function refreshBackOnline() {
+  const refresh = refreshWaiting;
+  refreshWaiting = null;
+  if (refresh) carryOut(whenBackOnline({ onLists: onLists() }), refresh);
+}
+
 /**
  * `extra`: the account has more for the Reviews section than its own review (the server decides, per request). The
  * name says nothing about what, because prop names survive the build (extra-reviews.tsx).
@@ -247,7 +273,8 @@ export function TitleScreen({ card, extra = false }: { card: Card; extra?: boole
 
   // Back restores the previous screen from the router's cache. If this card changed the title in a way the Lists
   // rows kept for Back couldn't take, that copy is stale, so once the next screen is up, refresh it from the server.
-  // A save still under way does that when it settles (landed).
+  // With no connection the refresh waits for it to come back (leave-refresh.ts, issue 198). A save still under way
+  // does that when it settles (landed).
   useEffect(() => {
     const flag = changed;
     gone.current = false;
@@ -256,7 +283,7 @@ export function TitleScreen({ card, extra = false }: { card: Card; extra?: boole
       if (flag.current)
         setTimeout(() => {
           markListsStaleUnlessShowing();
-          router.refresh();
+          carryOut(afterLeaving({ justLeft: true, onLists: onLists(), online: online() }), () => router.refresh());
         }, 0);
     };
   }, [router]);
@@ -282,12 +309,12 @@ export function TitleScreen({ card, extra = false }: { card: Card; extra?: boole
    * A change the kept Lists rows couldn't take settled after Back. The refresh on leaving ran without it, so refresh
    * now, but only while Lists is the screen showing: a refresh starts it over from the server. On any other screen,
    * Lists is marked to reload when Back next brings it up. Search reads a row's status again when its save settles
-   * (the finish in write), and the Lists tab reads the server when tapped.
+   * (the finish in write), and the Lists tab reads the server when tapped. With no connection the refresh waits for
+   * it to come back (leave-refresh.ts, issue 198).
    */
   function refreshAfterLeaving() {
     if (!gone.current) return;
-    if (window.location.pathname === "/lists") router.refresh();
-    else markListsStale();
+    carryOut(afterLeaving({ justLeft: false, onLists: onLists(), online: online() }), () => router.refresh());
   }
 
   useEffect(() => {
