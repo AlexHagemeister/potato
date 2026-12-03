@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import type { Card, CardUserState } from "@/core/deck-service/types";
 import { cardUserState } from "@/core/deck-service/user-state";
 import type { ActionOutcome, TitleRecord } from "@/core/library/types";
-import { toTitleId } from "@/core/title-id";
+import { formatTitleKey, toTitleId } from "@/core/title-id";
 import type { TitleStatus } from "@/core/types";
 import { RatingSheet } from "../../../_components/rating-sheet";
 import { Stars } from "../../../_components/stars";
@@ -215,10 +215,39 @@ const online = () => navigator.onLine !== false;
 /** A refresh waiting for the connection to come back (leave-refresh.ts), from the card that left last. */
 let refreshWaiting: (() => void) | null = null;
 
-/** Carries out what leave-refresh decided. `refresh` refreshes the screen showing (the router's refresh). */
-function carryOut(plan: LeaveRefresh, refresh: () => void) {
+/**
+ * Cards that left by a tap forward with a change the screens kept for Back couldn't take, by title key: each reads
+ * its row again when Back brings its kept screen up (leave-refresh.ts, issue 265).
+ */
+const readOnReturn = new Set<string>();
+
+/**
+ * The browser's latest move through its history (Back, or its Forward): its popstate event. A card compares the one
+ * at its mount with the one when it leaves, to tell Back from a tap forward, which fires none. Next.js swaps the
+ * screens while the event is still being dispatched, before this module's own listener has run, so the event being
+ * dispatched (window.event) counts as the latest.
+ */
+let lastHistoryMove: Event | null = null;
+let watchingHistory = false;
+function latestHistoryMove(): Event | null {
+  if (!watchingHistory) {
+    watchingHistory = true;
+    window.addEventListener("popstate", (event) => {
+      lastHistoryMove = event;
+    });
+  }
+  const now = window.event;
+  return now?.type === "popstate" ? now : lastHistoryMove;
+}
+
+/**
+ * Carries out what leave-refresh decided. `refresh` refreshes the screen showing (the router's refresh), and `key`
+ * is the title key of the card that left.
+ */
+function carryOut(plan: LeaveRefresh, refresh: () => void, key: string) {
   if (plan === "refresh") refresh();
   else if (plan === "mark_stale") markListsStale();
+  else if (plan === "read_on_return") readOnReturn.add(key);
   else {
     // Refreshing now would be a full browser navigation to the offline page (issue 198). One listener serves every
     // card that leaves before the connection comes back: they all refresh the same screen.
@@ -230,7 +259,8 @@ function carryOut(plan: LeaveRefresh, refresh: () => void) {
 function refreshBackOnline() {
   const refresh = refreshWaiting;
   refreshWaiting = null;
-  if (refresh) carryOut(whenBackOnline({ onLists: onLists() }), refresh);
+  // whenBackOnline never answers read_on_return, so no title key is needed.
+  if (refresh) carryOut(whenBackOnline({ onLists: onLists() }), refresh, "");
 }
 
 /**
@@ -268,25 +298,32 @@ export function TitleScreen({ card, extra = false }: { card: Card; extra?: boole
     router.refresh();
   }, [busy, sheet, notice, toast, router]);
 
-  /** Back has taken this card off the screen. A save can still settle after that (issue 93). */
+  /** The card has left the screen (Back, or a tap forward). A save can still settle after that (issue 93). */
   const gone = useRef(false);
+
+  const titleKey = formatTitleKey(ref);
 
   // Back restores the previous screen from the router's cache. If this card changed the title in a way the Lists
   // rows kept for Back couldn't take, that copy is stale, so once the next screen is up, refresh it from the server.
-  // With no connection the refresh waits for it to come back (leave-refresh.ts, issue 198). A save still under way
-  // does that when it settles (landed).
+  // With no connection the refresh waits for it to come back (leave-refresh.ts, issue 198). A tap forward refreshes
+  // nothing: the screen it opens is fresh, and a refresh would empty the screens kept for Back. Lists is marked to
+  // reload, and this card reads its row again when Back brings it up (issue 265). A save still under way does its
+  // part when it settles (landed).
   useEffect(() => {
     const flag = changed;
     gone.current = false;
+    const moveAtMount = latestHistoryMove();
     return () => {
       gone.current = true;
+      const byBack = latestHistoryMove() !== moveAtMount;
       if (flag.current)
         setTimeout(() => {
           markListsStaleUnlessShowing();
-          carryOut(afterLeaving({ justLeft: true, onLists: onLists(), online: online() }), () => router.refresh());
+          const plan = afterLeaving({ justLeft: true, byBack, onLists: onLists(), online: online() });
+          carryOut(plan, () => router.refresh(), titleKey);
         }, 0);
     };
-  }, [router]);
+  }, [router, titleKey]);
 
   /**
    * A write landed, or a refusal read where the title is now: `record` is the title's row as the server holds it.
@@ -314,7 +351,7 @@ export function TitleScreen({ card, extra = false }: { card: Card; extra?: boole
    */
   function refreshAfterLeaving() {
     if (!gone.current) return;
-    carryOut(afterLeaving({ justLeft: false, onLists: onLists(), online: online() }), () => router.refresh());
+    carryOut(afterLeaving({ justLeft: false, onLists: onLists(), online: online() }), () => router.refresh(), titleKey);
   }
 
   useEffect(() => {
@@ -423,6 +460,21 @@ export function TitleScreen({ card, extra = false }: { card: Card; extra?: boole
       clearTimeout(timer);
     };
   }, []);
+  // Back brought this card up from the router's cache after it left by a tap forward with a change the screens kept
+  // for Back couldn't take (issue 265): what it shows is older than the change, so read the row again. With no
+  // connection the read fails: read again once the connection is back, if the card is still up, and have Lists
+  // refreshed then if it is the screen showing (the wait from issue 198), since its own reload failed too.
+  useEffect(() => {
+    if (!readOnReturn.delete(titleKey)) return;
+    // readAgain calls this only while the card is still up.
+    void readAgainRef.current(false, () => {
+      const again = () => {
+        if (!gone.current) void readAgainRef.current(false);
+      };
+      window.addEventListener("online", again, { once: true });
+      carryOut("refresh_when_online", () => router.refresh(), titleKey);
+    });
+  }, [router, titleKey]);
   /** Saves from the rating sheet whose answer it is still waiting for. */
   const sheetWaits = useRef(0);
   /** Counts changes to the open sheet's rating or review, so a save that lands late can tell whether any came after it. */
