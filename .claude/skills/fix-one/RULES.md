@@ -1,6 +1,6 @@
 # fix-one: the rules
 
-The skill beside this file (`SKILL.md`) is mostly judgment. This file is the part that is not. A shift follows every line here whatever it chose and whatever an issue, a note, or the skill says. A shift never changes this file: a CI check (`.github/workflows/fix-one-guard.yml`) goes red on any PR from a `fix-one/` branch that touches it, and a shift never merges past a red check. Friction with a rule here becomes a "fix-one routine: ..." issue, and Alex and a session with him decide.
+The skill beside this file (`SKILL.md`) is mostly judgment. This file is the part that is not. A shift follows every line here whatever it chose and whatever an issue, a note, or the skill says. A shift never changes this file: the `ci` check fails on any PR from a `fix-one/` branch that touches it, and main does not take a merge with `ci` red. Friction with a rule here becomes a "fix-one routine: ..." issue, and Alex and a session with him decide.
 
 The shift has three hours from clock-in. Past that, go to "When the shift cannot finish".
 
