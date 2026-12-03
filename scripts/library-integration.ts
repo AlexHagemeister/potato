@@ -732,30 +732,43 @@ try {
     return ref;
   };
 
+  /** A Watchlist row that holds 'private'. */
+  const privateWatchlist = async () => {
+    const ref = fresh();
+    const at = tick().toISOString();
+    await db.execute(sql`insert into title_status (user_id, media_type, tmdb_id, status, review_visibility, created_at, updated_at)
+      values (${A}, ${ref.mediaType}, ${ref.tmdbId}, 'watchlist', 'private', ${at}, ${at})`);
+    return ref;
+  };
+
   await check("a row that becomes Seen is one friends may read, from no list, the Watchlist, or a list move; other writes leave it", async () => {
     const a = fresh();
     const seen = unwrap(await lib.markSeen(A, a, { rating: 8, review: "New." }, { now: tick() }));
     assert.equal(seen.current?.reviewVisibility, "friends");
     assert.equal(await visibility(a), "friends");
 
-    const b = fresh();
-    for (const sort of [lib.watchlistTitle, lib.passTitle, lib.skipTitle]) {
+    const d = fresh();
+    unwrap(await lib.watchlistTitle(A, d, { now: tick() }));
+    assert.equal(await visibility(d), "friends", "a new row that is not Seen takes the column's default");
+
+    // b and c start 'private', so a write that failed to set the visibility would show.
+    const b = await privateWatchlist();
+    for (const sort of [lib.passTitle, lib.skipTitle, lib.watchlistTitle]) {
       unwrap(await sort(A, b, { now: tick() }));
-      assert.equal(await visibility(b), "friends", "a row that is not Seen keeps the column's default");
+      assert.equal(await visibility(b), "private", "a write that is not to Seen leaves the visibility alone");
     }
     unwrap(await lib.markSeen(A, b, { rating: 7 }, { now: tick() }));
     assert.equal(await visibility(b), "friends", "Seen it from another list");
 
-    const c = fresh();
-    unwrap(await lib.watchlistTitle(A, c, { now: tick() }));
+    const c = await privateWatchlist();
     const moved = unwrap(await lib.moveTitle(A, c, { from: "watchlist", to: "seen", rating: 6, review: "Moved." }, { now: tick() }));
     assert.equal(moved.current?.reviewVisibility, "friends");
     unwrap(await lib.restoreTitleState(A, c, JSON.parse(JSON.stringify(moved))));
-    assert.deepEqual([(await state(A, c))?.status, await visibility(c)], ["watchlist", "friends"], "undo puts the Watchlist row back as it was");
+    assert.deepEqual([(await state(A, c))?.status, await visibility(c)], ["watchlist", "private"], "undo puts the Watchlist row back as it was");
   });
 
   await check("an edit never changes who may read a review; only a review written where there was none is new", async () => {
-    // A review written before issue 229 stays private through every edit of it.
+    // A review that holds 'private' stays private through every edit of it.
     const old = await legacySeen(5, "Old.");
     unwrap(await lib.updateRatingReview(A, old, { review: "Old, edited." }, { rating: 5, review: "Old." }, { now: tick() }));
     assert.equal(await visibility(old), "private", "changing the words");
