@@ -32,7 +32,7 @@ import {
 import { readTitleRow } from "./actions";
 import { undoAfterFailedTap, undoAfterFailedUndo } from "./kept-undo";
 import { SimilarRow } from "./similar-row";
-import { ExtraReviews } from "../../../_components/extra-reviews";
+import { ExtraNote, ExtraReviews } from "../../../_components/extra-reviews";
 import { Reviews } from "../../../_components/reviews";
 
 // The full card for one title, opened from Search, Lists, or another title's "You might also like" row. The same card and
@@ -706,6 +706,7 @@ export function TitleScreen({ card, extra = false }: { card: Card; extra?: boole
           onCancel={() => setSheet(null)}
           onSave={saveSeen}
           onEdit={() => sheetEdits.current++}
+          note={extra ? <ExtraNote /> : undefined}
           // Only while the card shows the title Seen with the rating and review this sheet opened with. After an edit
           // refused because the title changed elsewhere, there is either nothing left to remove (it left Seen) or a
           // rating and review this sheet never showed (Seen again elsewhere), so Remove goes.

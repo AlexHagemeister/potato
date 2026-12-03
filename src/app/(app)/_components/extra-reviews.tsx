@@ -13,3 +13,10 @@ const More = dynamic(() => import("./more-reviews"));
 export function ExtraReviews({ title, ahead }: ComponentProps<typeof More>) {
   return <More title={title} ahead={ahead} />;
 }
+
+// The same for a line under the rating sheet's review box (rating-sheet.tsx `note`).
+const Note = dynamic(() => import("./review-note"));
+
+export function ExtraNote() {
+  return <Note />;
+}

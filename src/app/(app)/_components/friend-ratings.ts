@@ -16,10 +16,12 @@
 //
 //   - A screen that shows cards starts over (startOver) each time it opens: coming back to Discover from the Friends
 //     tab, or opening a title, reads again. So someone you unfriended is gone from the next card you open.
-//   - A read made ahead of its card is used for FRESH_MS at most. A card that comes on screen with an older read
-//     shows nothing until it has been read again. So when the other person unfriends you while you sort, their
-//     rating can still show on a card for up to FRESH_MS after that, and on the card on screen until you leave it.
-//   - Coming back to the app (the page visible again) checks the card on screen the same way.
+//   - A read made ahead of its card is used for FRESH_MS at most, counted from when its request was sent. A card
+//     that comes on screen with an older read shows nothing, from its first render, until it has been read again
+//     (friendsOn). So when the other person unfriends you while you sort, their rating can still show on a queued
+//     card for up to FRESH_MS after that, and on the card already on screen until you leave it: that card keeps
+//     what it showed, so its boxes never vanish while you read them.
+//   - Coming back to the app (the page visible again) reads the card on screen again if its read is that old.
 //
 // A failed read shows nothing: the section is a bonus, never in the way, and never an error.
 import type { FriendsOnTitlesResponse } from "@/app/api/friends/titles/route";
@@ -42,6 +44,8 @@ const reads = new Map<string, Read>();
 const asking = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
+/** The card on screen: the `top` of the last `want`. It keeps the read it showed, however old (see friendsOn). */
+let onScreen: string | null = null;
 /** Bumped by startOver, so an answer to a request sent before it is dropped. */
 let epoch = 0;
 
@@ -60,15 +64,23 @@ export const getVersion = () => version;
 // The server renders no read.
 export const getServerVersion = () => 0;
 
-/** The friends read for a title (by formatTitleKey). Empty when nobody rated it, and while nothing has been read. */
-export function friendsOn(key: string): readonly FriendOnTitle[] {
-  return reads.get(key)?.friends ?? NONE;
+/**
+ * The friends read for a title (by formatTitleKey). Empty when nobody rated it, and while nothing has been read. A
+ * read older than FRESH_MS counts as none, so a queued card that comes on screen never shows an old read, not even
+ * for the one render before `want` reads it again. The card already on screen is the exception: it keeps what it
+ * showed. `now` exists for tests.
+ */
+export function friendsOn(key: string, now: () => number = Date.now): readonly FriendOnTitle[] {
+  const read = reads.get(key);
+  if (!read) return NONE;
+  return key === onScreen || now() - read.at < FRESH_MS ? read.friends : NONE;
 }
 
 /** Forgets every read. A screen calls it when it opens, so nothing read before it opened is ever shown on it. */
 export function startOver() {
   epoch++;
   asking.clear();
+  onScreen = null;
   if (reads.size === 0) return;
   reads.clear();
   changed();
@@ -116,10 +128,14 @@ export async function want(
     const read = reads.get(key);
     return read !== undefined && at - read.at < FRESH_MS;
   };
-  if (reads.has(top) && !fresh(top)) {
+  // A card newly on screen with an old read loses it. The card that was already on screen keeps it.
+  if (reads.has(top) && !fresh(top) && onScreen !== top) {
     reads.delete(top);
     changed();
   }
+  onScreen = top;
+  // A card still on screen with an old read is asked for again here (back in the foreground), and keeps showing
+  // what it has until the new read lands.
   const keys = titlesToAsk(top, ahead.slice(0, AHEAD), (key) => fresh(key) || asking.has(key));
   if (keys.length === 0) return;
   for (const key of keys) asking.add(key);
@@ -128,7 +144,7 @@ export async function want(
   if (sentIn !== epoch) return;
   for (const key of keys) asking.delete(key);
   if (!found) return;
-  const readAt = now();
-  for (const key of keys) reads.set(key, { at: readAt, friends: found.get(key) ?? NONE });
+  // Dated from when the request was sent: the server checked the friendships about then, not when its answer came.
+  for (const key of keys) reads.set(key, { at, friends: found.get(key) ?? NONE });
   changed();
 }

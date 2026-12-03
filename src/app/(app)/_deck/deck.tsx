@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { Screen } from "../_shell/screen";
 import type { SortKind } from "./saves";
 import { CardView } from "./card-view";
-import { ExtraReviews } from "../_components/extra-reviews";
+import { ExtraNote, ExtraReviews } from "../_components/extra-reviews";
 import { Reviews } from "../_components/reviews";
 import { DeckButtons } from "./deck-buttons";
 import { RatingSheet } from "../_components/rating-sheet";
@@ -313,6 +313,7 @@ export function Deck({
             return error;
           }}
           onEdit={() => seenEdits.current++}
+          note={extra ? <ExtraNote /> : undefined}
         />
       )}
     </Screen>

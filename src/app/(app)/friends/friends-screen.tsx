@@ -398,7 +398,7 @@ function FriendRow({ person, busy, onRemove }: { person: Person; busy: boolean; 
       <div className="px-4 py-3">
         <p className="text-sm">
           Remove <span className="font-semibold">{person.name}</span> as a friend? You&apos;ll stop seeing each other&apos;s
-          lists. They won&apos;t be told.
+          lists and reviews. They won&apos;t be told.
         </p>
         <div className="mt-2 flex justify-end gap-2">
           <SmallButton onClick={() => setConfirming(false)} disabled={busy}>

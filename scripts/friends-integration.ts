@@ -295,7 +295,11 @@ try {
   assert.deepEqual(seen.value.lists.seen.rows.map((r) => r.rating), [6.5, 9], "their ratings, in their rating's order");
   const sent = JSON.stringify(seen.value);
   assert.ok(!sent.includes("private words"), "no review leaves core");
-  assert.ok(!sent.includes(B.id) && !sent.includes("606"), "no account id and no skipped title leave core");
+  assert.ok(!sent.includes(B.id), "no account id leaves core");
+  // By the rows themselves, not a search of the text: the digits 606 can turn up in a key or a time.
+  const everyRow = Object.values(seen.value.lists).flatMap((list) => list.rows);
+  assert.deepEqual(everyRow.map((r) => r.tmdbId).sort((a, b) => a - b), [603, 604, 605, 1396], "no skipped title leaves core");
+  assert.ok(everyRow.every((r) => r.status !== ("skipped" as string)));
   check("a friend reads the Watchlist, Seen with ratings, and Passed: no reviews, no Skipped titles, no account id");
 
   // Everyone who is not a friend right now gets the same answer, on a first page and on a later one.

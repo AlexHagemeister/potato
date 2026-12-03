@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { REVIEW_MAX_LENGTH } from "@/core/library/types";
 import { Poster } from "./poster";
 import { StarInput } from "./star-input";
@@ -39,6 +39,8 @@ export interface RatingSheetProps {
    * own message shows, in its place. The caller clears it when the sheet's next Save starts.
    */
   lateError?: string | null;
+  /** A quiet line under the review box, when the caller has one to show there. */
+  note?: ReactNode;
 }
 
 /**
@@ -193,6 +195,7 @@ export function RatingSheet(props: RatingSheetProps) {
             className="block w-full resize-none rounded-2xl bg-surface px-4 py-3 outline-none placeholder:text-muted"
           />
         </label>
+        {props.note}
 
         {(props.lateError ?? error) && (
           <p role="alert" className="mt-3 px-1 text-sm text-red-400">

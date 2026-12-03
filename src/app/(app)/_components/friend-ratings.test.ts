@@ -36,9 +36,9 @@ describe("the reads a screen holds (issue 229)", () => {
     const { requests, load } = loader(["movie:1", "movie:3"]);
     await want("movie:1", keys(2, 20), load, () => 0);
     expect(requests).toEqual([keys(1, AHEAD + 1)]);
-    expect(friendsOn("movie:1")).toEqual([AMY]);
-    expect(friendsOn("movie:2")).toEqual([]);
-    expect(friendsOn("movie:3")).toEqual([AMY]);
+    expect(friendsOn("movie:1", () => 0)).toEqual([AMY]);
+    expect(friendsOn("movie:2", () => 0)).toEqual([]);
+    expect(friendsOn("movie:3", () => 0)).toEqual([AMY]);
   });
 
   test("sorting through the deck sends a request about once every AHEAD cards, not once a card", async () => {
@@ -62,25 +62,25 @@ describe("the reads a screen holds (issue 229)", () => {
     expect(requests).toEqual([["movie:1", "movie:2"]]);
     answer(new Map([["movie:1", [AMY]]]));
     await first;
-    expect(friendsOn("movie:1")).toEqual([AMY]);
+    expect(friendsOn("movie:1", () => 0)).toEqual([AMY]);
   });
 
   test("a read older than FRESH_MS is not shown when its card comes on screen: it is dropped and read again", async () => {
     const first = loader(["movie:5"]);
     await want("movie:1", keys(2, 6), first.load, () => 0);
-    expect(friendsOn("movie:5")).toEqual([AMY]);
+    expect(friendsOn("movie:5", () => 0)).toEqual([AMY]);
     // The friendship ended meanwhile. The card comes on screen after the read got old.
     let shownWhileReading: readonly FriendOnTitle[] = [AMY];
     const requests: string[][] = [];
     const second = async (asked: readonly string[]) => {
       requests.push([...asked]);
-      shownWhileReading = friendsOn("movie:5");
+      shownWhileReading = friendsOn("movie:5", () => 0);
       return new Map<string, readonly FriendOnTitle[]>();
     };
     await want("movie:5", ["movie:6"], second, () => FRESH_MS);
     expect(shownWhileReading).toEqual([]);
     expect(requests).toEqual([["movie:5", "movie:6"]]);
-    expect(friendsOn("movie:5")).toEqual([]);
+    expect(friendsOn("movie:5", () => 0)).toEqual([]);
   });
 
   test("a read still fresh is used as it is", async () => {
@@ -88,27 +88,27 @@ describe("the reads a screen holds (issue 229)", () => {
     await want("movie:1", keys(2, 3), load, () => 0);
     await want("movie:2", keys(3, 2), load, () => FRESH_MS - 1);
     expect(requests.length).toBe(1);
-    expect(friendsOn("movie:2")).toEqual([AMY]);
+    expect(friendsOn("movie:2", () => 0)).toEqual([AMY]);
   });
 
   test("a failed read shows nothing, changes nothing, and the next call asks again", async () => {
     const failed = async () => null;
     const before = getVersion();
     await want("movie:1", ["movie:2"], failed, () => 0);
-    expect(friendsOn("movie:1")).toEqual([]);
+    expect(friendsOn("movie:1", () => 0)).toEqual([]);
     expect(getVersion()).toBe(before);
     const { requests, load } = loader(["movie:1"]);
     await want("movie:1", ["movie:2"], load, () => 1);
     expect(requests).toEqual([["movie:1", "movie:2"]]);
-    expect(friendsOn("movie:1")).toEqual([AMY]);
+    expect(friendsOn("movie:1", () => 0)).toEqual([AMY]);
   });
 
   test("starting over forgets every read, and an answer to a request sent before it is dropped", async () => {
     const { load } = loader(["movie:1"]);
     await want("movie:1", [], load, () => 0);
-    expect(friendsOn("movie:1")).toEqual([AMY]);
+    expect(friendsOn("movie:1", () => 0)).toEqual([AMY]);
     startOver();
-    expect(friendsOn("movie:1")).toEqual([]);
+    expect(friendsOn("movie:1", () => 0)).toEqual([]);
 
     let answer: (found: Map<string, readonly FriendOnTitle[]>) => void = () => {};
     const slow = () => new Promise<Map<string, readonly FriendOnTitle[]>>((resolve) => (answer = resolve));
@@ -116,9 +116,52 @@ describe("the reads a screen holds (issue 229)", () => {
     startOver();
     answer(new Map([["movie:1", [AMY]]]));
     await sent;
-    expect(friendsOn("movie:1")).toEqual([]);
+    expect(friendsOn("movie:1", () => 0)).toEqual([]);
     // The screen that opened asks for itself.
     await want("movie:1", [], load, () => 0);
-    expect(friendsOn("movie:1")).toEqual([AMY]);
+    expect(friendsOn("movie:1", () => 0)).toEqual([AMY]);
+  });
+
+  test("a queued card whose read got old shows nothing from its first render, before anything reads it again", async () => {
+    const { load } = loader(["movie:1", "movie:2"]);
+    await want("movie:1", ["movie:2"], load, () => 0);
+    // Ten minutes on card 1. Card 2 renders before any effect has run.
+    const later = () => 10 * FRESH_MS;
+    expect(friendsOn("movie:2", later)).toEqual([]);
+    expect(friendsOn("movie:2", () => FRESH_MS - 1)).toEqual([AMY]);
+  });
+
+  test("the card already on screen keeps what it showed, and is read again when the app comes back", async () => {
+    const { load } = loader(["movie:1"]);
+    await want("movie:1", [], load, () => 0);
+    const later = () => 10 * FRESH_MS;
+    expect(friendsOn("movie:1", later)).toEqual([AMY]);
+    // Back in the foreground: the same card asks again, shows the old read meanwhile, then the new one.
+    let shownWhileReading: readonly FriendOnTitle[] = [];
+    const requests: string[][] = [];
+    await want(
+      "movie:1",
+      [],
+      async (asked) => {
+        requests.push([...asked]);
+        shownWhileReading = friendsOn("movie:1", later);
+        return new Map<string, readonly FriendOnTitle[]>();
+      },
+      later,
+    );
+    expect(requests).toEqual([["movie:1"]]);
+    expect(shownWhileReading).toEqual([AMY]);
+    expect(friendsOn("movie:1", later)).toEqual([]);
+  });
+
+  test("a read is dated from when its request was sent, not from when the answer came", async () => {
+    let clock = 0;
+    const slow = async (asked: readonly string[]) => {
+      clock = 14_000;
+      return new Map(asked.map((k) => [k, [AMY]] as const));
+    };
+    await want("movie:1", ["movie:2"], slow, () => clock);
+    expect(friendsOn("movie:2", () => FRESH_MS - 1)).toEqual([AMY]);
+    expect(friendsOn("movie:2", () => FRESH_MS)).toEqual([]);
   });
 });
