@@ -19,7 +19,8 @@ export type ReviewVisibility = (typeof REVIEW_VISIBILITIES)[number];
 
 /**
  * The visibility a row gets when it becomes Seen, and when a review is written on a Seen row that had none: friends
- * see every review (Alex's ruling, 2026-12-02). A row written before issue 229 holds "private" until it is relabeled.
+ * see every review (Alex's ruling, 2026-12-02). Rows written before issue 229 were relabeled from "private" by
+ * migration 0009, and the column's default is "friends", so "private" is held by no row unless an Undo puts one back.
  */
 export const NEW_REVIEW_VISIBILITY: ReviewVisibility = "friends";
 
