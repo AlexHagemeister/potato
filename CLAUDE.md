@@ -111,6 +111,14 @@ After a release, the app tells each account once what changed, and an app left o
 - **When a flag is removed, its notes lose their flag field in the same PR.** That PR sets each such note's `date` to the flag's release time (from `bun run flags:prod list`) when that is later than the date it has, and keeps the id. Why: the flag's rows are deleted next, and without them the note's date alone must still keep it from accounts created after the release. The typecheck fails on a note that names a flag no longer in the registry.
 - **The refresh prompt** compares the commit the open app was served by with the one `GET /api/version` reports now (`VERCEL_GIT_COMMIT_SHA`). It checks when the app returns to the foreground and every five minutes while it is visible. It has no flag and no notes: it works from every deploy on. The repo has no service worker, so a reload is all it takes to get the new version.
 
+## The morning fix-one routine
+
+A scheduled task on Alex's Mac runs every morning, picks one open bug, chore, or tech-debt issue, and carries it to a merged fix that is live, with no input from him. Its steps are in the project skill `.claude/skills/fix-one/SKILL.md`. Why: "I want this whole codebase to be largely self-healing" (Alex, 2026-12-01). It is a trial, started 2026-12-03.
+
+- **It follows the rules in this file.** The skill adds only how to pick, what is off limits, and how to finish. It merges on its own unless something blocks it or truly needs Alex (Alex, 2026-12-03).
+- **Its branches are named `fix-one/<issue>-<name>`.** Leave an open PR on such a branch to the next morning's run.
+- **The `fix-one-skip` label** marks an issue the routine read and could not take, with the reason in a comment. It is the routine's own note, not a ruling: any session may still fix that issue.
+
 ## Deciding without Alex
 
 Agents run unattended, often overnight. Triage each open question:
