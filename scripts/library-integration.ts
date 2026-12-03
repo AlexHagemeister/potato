@@ -722,12 +722,12 @@ try {
   console.log("Review visibility (issue 229)");
 
   const visibility = async (ref: TitleId) => (await state(A, ref))?.reviewVisibility;
-  /** A Seen row as one written before issue 229: the column's default, 'private'. */
+  /** A Seen row that holds 'private': what an Undo of a snapshot from before migration 0009 can put back. */
   const legacySeen = async (rating: number, review: string | null) => {
     const ref = fresh();
     const at = tick().toISOString();
-    await db.execute(sql`insert into title_status (user_id, media_type, tmdb_id, status, rating, review, created_at, updated_at)
-      values (${A}, ${ref.mediaType}, ${ref.tmdbId}, 'seen', ${rating}, ${review}, ${at}, ${at})`);
+    await db.execute(sql`insert into title_status (user_id, media_type, tmdb_id, status, rating, review, review_visibility, created_at, updated_at)
+      values (${A}, ${ref.mediaType}, ${ref.tmdbId}, 'seen', ${rating}, ${review}, 'private', ${at}, ${at})`);
     assert.equal(await visibility(ref), "private");
     return ref;
   };
@@ -741,7 +741,7 @@ try {
     const b = fresh();
     for (const sort of [lib.watchlistTitle, lib.passTitle, lib.skipTitle]) {
       unwrap(await sort(A, b, { now: tick() }));
-      assert.equal(await visibility(b), "private", "a row that is not Seen keeps the column's default");
+      assert.equal(await visibility(b), "friends", "a row that is not Seen keeps the column's default");
     }
     unwrap(await lib.markSeen(A, b, { rating: 7 }, { now: tick() }));
     assert.equal(await visibility(b), "friends", "Seen it from another list");
@@ -751,7 +751,7 @@ try {
     const moved = unwrap(await lib.moveTitle(A, c, { from: "watchlist", to: "seen", rating: 6, review: "Moved." }, { now: tick() }));
     assert.equal(moved.current?.reviewVisibility, "friends");
     unwrap(await lib.restoreTitleState(A, c, JSON.parse(JSON.stringify(moved))));
-    assert.deepEqual([(await state(A, c))?.status, await visibility(c)], ["watchlist", "private"], "undo puts the Watchlist row back as it was");
+    assert.deepEqual([(await state(A, c))?.status, await visibility(c)], ["watchlist", "friends"], "undo puts the Watchlist row back as it was");
   });
 
   await check("an edit never changes who may read a review; only a review written where there was none is new", async () => {

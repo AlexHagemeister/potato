@@ -122,7 +122,7 @@ export const titleStatus = pgTable(
     review: text("review"),
     reviewVisibility: text("review_visibility", { enum: REVIEW_VISIBILITIES })
       .notNull()
-      .default("private"),
+      .default("friends"),
     skipUntil: timestamp("skip_until", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

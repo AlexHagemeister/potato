@@ -280,7 +280,7 @@ try {
   const NOBODY = { ok: false, error: { code: "person_not_found" } };
   await db.insert(titleStatus).values([
     { userId: B.id, mediaType: "movie", tmdbId: 603, status: "watchlist" },
-    { userId: B.id, mediaType: "movie", tmdbId: 604, status: "seen", rating: 9, review: `${tag} private words` },
+    { userId: B.id, mediaType: "movie", tmdbId: 604, status: "seen", rating: 9, review: `${tag} private words`, reviewVisibility: "private" },
     { userId: B.id, mediaType: "tv", tmdbId: 1396, status: "seen", rating: 6.5 },
     { userId: B.id, mediaType: "movie", tmdbId: 605, status: "passed" },
     { userId: B.id, mediaType: "movie", tmdbId: 606, status: "skipped", skipUntil: new Date(Date.now() + 86_400_000) },
@@ -325,7 +325,7 @@ try {
   check("a declined request, a pending one, a stranger, yourself, no feature, and nobody read nothing");
 
   // 10c. Friends' ratings and reviews on a card (issue 229). A and B are friends. B's rows above were written
-  // around core, so they hold the column's default visibility, 'private', as every row from before issue 229 does.
+  // around core, and the reviewed one names 'private', the one value that keeps a review's text from friends.
   const MATRIX = { mediaType: "movie", tmdbId: 604 } as const;
   const ASKED = [
     { mediaType: "movie", tmdbId: 603 }, // B: Watchlist
