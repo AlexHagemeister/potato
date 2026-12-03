@@ -608,7 +608,9 @@ function deckUserState(s: UserTitleState | undefined): CardUserState | null {
  * The stream learns the list's last page from its first read, and from then
  * on steps over window pages that lie past it. A step that turns out to lie
  * past the end (the first read of a short list, or a list that shrank) reads
- * as an empty page and is stepped over the same way.
+ * as an empty page and is stepped over the same way. Handing out a page's
+ * last title moves the position to the next step at once, so a call that
+ * stops at a page's end never leaves the next call a used-up page to read.
  */
 class Stream {
   private step: number;
@@ -668,22 +670,32 @@ class Stream {
     for (;;) {
       if (!(await this.load())) return undefined;
       const results = this.results!;
-      if (this.offset < results.length) {
-        this.progressed = true;
-        return results[this.offset++];
-      }
       this.progressed = true;
-      // The next step whose page exists. Inside the window that skips pages past the list's end.
-      do this.step++;
-      while (this.step <= this.order.length && this.pageAt(this.step) > this.lastPage);
-      // Past the window a step is its own page number, so the list is done once the step passes its last page.
-      if (this.step > this.order.length && this.step > this.lastPage) {
-        this.exhausted = true;
-        return undefined;
+      if (this.offset < results.length) {
+        const title = results[this.offset++];
+        // Handing out a page's last title moves on at once, so a call that stops here saves the next step, not a
+        // used-up page the next call would read again only to step past it (issue 36).
+        if (this.offset === results.length) this.advance();
+        return title;
       }
-      this.offset = 0;
-      this.results = null;
+      // A page with nothing left to read: a step past the list's end, or a position saved at a page's end.
+      this.advance();
+      if (this.exhausted) return undefined;
     }
+  }
+
+  /** Moves to the first title of the next step whose page exists, or marks the stream exhausted when there is none. */
+  private advance(): void {
+    // The next step whose page exists. Inside the window that skips pages past the list's end.
+    do this.step++;
+    while (this.step <= this.order.length && this.pageAt(this.step) > this.lastPage);
+    // Past the window a step is its own page number, so the list is done once the step passes its last page.
+    if (this.step > this.order.length && this.step > this.lastPage) {
+      this.exhausted = true;
+    } else {
+      this.offset = 0;
+    }
+    this.results = null;
   }
 }
 

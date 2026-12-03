@@ -174,7 +174,114 @@ describe("getDeck: paging", () => {
     const { page } = await deck(w, { mode: "popular", filters: { mediaTypes: ["movie"] } });
     const state = decodeCursor((page as { nextCursor: string }).nextCursor);
     if (typeof state === "string") throw new Error(state);
-    expect([...state.positions]).toEqual([["popular:movie", { page: 1, offset: 20 }]]);
+    expect([...state.positions]).toEqual([["popular:movie", { page: 2, offset: 0 }]]);
+  });
+
+  /** Pages a deck to its end. Returns each call's cards and the list pages each call read. */
+  async function pageThrough(w: FakeWorld, request: DeckRequest) {
+    const { service, calls } = fakeService(w);
+    const dealt: string[][] = [];
+    const reads: number[][] = [];
+    let cursor: string | null = null;
+    do {
+      const before = calls.lists.length;
+      const result = await service.getDeck(USER, { ...request, cursor });
+      if (!result.ok) throw new Error(`expected ok, got ${JSON.stringify(result.error)}`);
+      const page = result.value;
+      if (page.kind !== "cards") throw new Error("expected cards");
+      dealt.push(keysOf(page.cards));
+      reads.push(calls.lists.slice(before).map((c) => c.page));
+      cursor = page.nextCursor;
+    } while (cursor !== null && dealt.length < 100);
+    expect(cursor).toBeNull();
+    return { dealt, reads };
+  }
+
+  test("a call that ends at the end of a page moves the cursor to the next page, so the next call does not read it again (issue 36)", async () => {
+    const w = world({ lists: { "popular:movie": [range("movie", 1, 20), range("movie", 21, 20), range("movie", 41, 20)] } });
+    const request = { mode: "popular" as const, filters: { mediaTypes: ["movie" as const] } };
+    const { page, calls } = await deck(w, request);
+    expect(calls.lists.map((c) => c.page)).toEqual([1]);
+    const cursor = (page as { nextCursor: string }).nextCursor;
+    const { service, calls: calls2 } = fakeService(w);
+    const next = await service.getDeck(USER, { ...request, cursor });
+    if (!next.ok) throw new Error("expected ok");
+    expect(calls2.lists.map((c) => c.page)).toEqual([2]);
+    expect(keysOf(cardsOf(next.value))).toEqual(range("movie", 21, 20).map(formatTitleKey));
+    const state = decodeCursor(cursor);
+    if (typeof state === "string") throw new Error(state);
+    expect([...state.positions]).toEqual([["popular:movie", { page: 2, offset: 0 }]]);
+  });
+
+  test("two streams that each end a page every second call never read a used-up page again (issue 36)", async () => {
+    const list = (mediaType: "movie" | "tv") => Array.from({ length: 3 }, (_, i) => range(mediaType, i * 100 + 1, 20));
+    const w = world({ lists: { "popular:movie": list("movie"), "popular:tv": list("tv") } });
+    const { dealt, reads } = await pageThrough(w, { mode: "popular" });
+    // Each stream takes 10 a call, so a page lasts two calls, and each page is read only by the calls that deal from it.
+    expect(reads).toEqual([[1, 1], [1, 1], [2, 2], [2, 2], [3, 3], [3, 3]]);
+    expect(dealt.flat()).toHaveLength(120);
+    expect(new Set(dealt.flat()).size).toBe(120);
+  });
+
+  test("a cursor saved at the end of a page before issue 36's fix still moves on to the next page", async () => {
+    const w = world({ lists: { "popular:movie": [range("movie", 1, 20), range("movie", 21, 20)] } });
+    const request = { mode: "popular" as const, filters: { mediaTypes: ["movie" as const] } };
+    const { page } = await deck(w, request);
+    const state = decodeCursor((page as { nextCursor: string }).nextCursor);
+    if (typeof state === "string") throw new Error(state);
+    state.positions.set("popular:movie", { page: 1, offset: 20 });
+    const { service, calls } = fakeService(w);
+    const next = await service.getDeck(USER, { ...request, cursor: encodeCursor(state) });
+    if (!next.ok) throw new Error("expected ok");
+    expect(calls.lists.map((c) => c.page)).toEqual([1, 2]);
+    expect(keysOf(cardsOf(next.value))).toEqual(range("movie", 21, 20).map(formatTitleKey));
+    expect(next.value.kind === "cards" && next.value.nextCursor).toBeNull();
+  });
+
+  test("a call after one that ended at a page's end does not need that page again, so its failure costs nothing (issue 36)", async () => {
+    const w = world({ lists: { "popular:movie": [range("movie", 1, 20), range("movie", 21, 20), range("movie", 41, 20)] } });
+    const request = { mode: "popular" as const, filters: { mediaTypes: ["movie" as const] } };
+    const { page } = await deck(w, request);
+    w.refusedLists = new Set(["popular:movie#1"]);
+    const { service } = fakeService(w);
+    const next = await service.getDeck(USER, { ...request, cursor: (page as { nextCursor: string }).nextCursor });
+    if (!next.ok) throw new Error(`expected ok, got ${JSON.stringify(next.error)}`);
+    expect(keysOf(cardsOf(next.value))).toEqual(range("movie", 21, 20).map(formatTitleKey));
+  });
+
+  test("a deck whose last page runs out exactly at a call's end ends in that call, with every title once and in order (issue 36)", async () => {
+    const list = [range("movie", 1, 20), range("movie", 21, 20)];
+    const { dealt, reads } = await pageThrough(world({ lists: { "popular:movie": list } }), { mode: "popular", filters: { mediaTypes: ["movie"] } });
+    expect(dealt).toEqual(list.map((p) => p.map(formatTitleKey)));
+    expect(reads).toEqual([[1], [2]]);
+  });
+
+  test("a shuffled deck whose calls end at page ends reads each page once and needs no extra call to end (issue 36)", async () => {
+    const total = SHUFFLE_WINDOW_PAGES + 2;
+    const list = Array.from({ length: total }, (_, i) => range("movie", i * 100 + 1, 20));
+    const order = seededFrontWeightedOrder(SHUFFLE_WINDOW_PAGES, "s1", "pages|popular:movie", SHUFFLE_FRONT_BIAS);
+    const { dealt, reads } = await pageThrough(world({ lists: { "popular:movie": list }, shuffleSeed: "s1" }), {
+      mode: "popular",
+      filters: { mediaTypes: ["movie"] },
+    });
+    const expectedPages = [...order, total - 1, total];
+    expect(reads).toEqual(expectedPages.map((p) => [p]));
+    // Each call deals one page's titles (in the seed's order within the page), none skipped and none repeated.
+    expect(dealt.map((cards) => [...cards].sort())).toEqual(expectedPages.map((p) => list[p - 1].map(formatTitleKey).sort()));
+  });
+
+  test("a shuffled deck over a list shorter than its window still reads each existing page once and ends with its last title (issue 36)", async () => {
+    const list = [range("movie", 1, 20), range("movie", 101, 20), range("movie", 201, 20)];
+    const { dealt, reads } = await pageThrough(world({ lists: { "popular:movie": list }, shuffleSeed: "s1" }), {
+      mode: "popular",
+      filters: { mediaTypes: ["movie"] },
+    });
+    const existing = reads.flat().filter((p) => p <= list.length);
+    expect([...existing].sort()).toEqual([1, 2, 3]);
+    // Only the first call, before it knows where the list ends, may read a page past it.
+    expect(reads.slice(1).flat().every((p) => p <= list.length)).toBe(true);
+    expect(dealt.every((cards) => cards.length > 0)).toBe(true);
+    expect(dealt.flat().sort()).toEqual(list.flat().map(formatTitleKey).sort());
   });
 
   test("garbage, a tampered page, too many streams, a repeated stream, or an old cursor is a typed error", async () => {
@@ -444,7 +551,7 @@ describe("getDeck: on my services during a providers outage (issue 104)", () => 
     expect(keysOf(cards)).not.toContain("movie:10");
     const state = decodeCursor(cursorOf(page)!);
     if (typeof state === "string") throw new Error(state);
-    expect(state.positions.get("popular:movie")).toEqual({ page: 1, offset: 20 });
+    expect(state.positions.get("popular:movie")).toEqual({ page: 2, offset: 0 });
   });
 
   test("unknown titles and failed details count together: neither is most of the page alone, both are", async () => {
@@ -541,7 +648,7 @@ describe("getDeck: failures", () => {
     expect(keysOf(cards)).not.toContain("movie:5");
     const state = decodeCursor((page as { nextCursor: string }).nextCursor);
     if (typeof state === "string") throw new Error(state);
-    expect(state.positions.get("popular:movie")).toEqual({ page: 1, offset: 20 });
+    expect(state.positions.get("popular:movie")).toEqual({ page: 2, offset: 0 });
   });
 
   test("a title whose details always fail never blocks the deck, even as the last title left", async () => {
