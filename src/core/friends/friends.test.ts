@@ -91,6 +91,12 @@ function memoryStore(users: User[], granted: Set<string>) {
       }
       return rows;
     },
+    async findFriend(me, username, released) {
+      calls += 1;
+      const other = [...byId.values()].find((u) => u.username === username && u.id !== me && has(u.id, released));
+      if (!other || pairs.get(key(me, other.id))?.status !== "friends") return null;
+      return { id: other.id, username, key: keyFor(other.id), name: nameOf(other) };
+    },
     async act(me, target, action: PairAction, released) {
       calls += 1;
       const other = [...byId.values()].find(
@@ -440,6 +446,47 @@ describe("your name and findability", () => {
   });
 });
 
+describe("findFriend", () => {
+  const NOBODY = { ok: false, error: { code: "person_not_found" } } as const;
+  test("knows a person only while the two are friends, and says so the same way for everyone else", async () => {
+    const { friends } = setup();
+    expect(await friends.findFriend("a", "potato_lord")).toEqual(NOBODY);
+    await friends.act("a", to("potato_lord"), "send");
+    // A request that is not accepted: not for the sender, not for the one who got it.
+    expect(await friends.findFriend("a", "potato_lord")).toEqual(NOBODY);
+    expect(await friends.findFriend("b", "alex")).toEqual(NOBODY);
+    await friends.act("b", to("alex"), "accept");
+    expect(await friends.findFriend("a", "potato_lord")).toEqual({
+      ok: true,
+      value: { id: "b", person: { username: "potato_lord", key: keyFor("b"), name: "Blake Moss", relation: "friends" } },
+    });
+    const back = await friends.findFriend("b", "alex");
+    expect(back.ok && back.value.id).toBe("a");
+    // A third person is nobody's friend here.
+    expect(await friends.findFriend("c", "alex")).toEqual(NOBODY);
+    await friends.act("b", to("alex"), "unfriend");
+    expect(await friends.findFriend("a", "potato_lord")).toEqual(NOBODY);
+    expect(await friends.findFriend("b", "alex")).toEqual(NOBODY);
+  });
+  test("a declined request, yourself, an unknown name, and input that is no username are all nobody", async () => {
+    const { friends } = setup();
+    await friends.act("a", to("casey"), "send");
+    await friends.act("c", to("alex"), "decline");
+    expect(await friends.findFriend("a", "casey")).toEqual(NOBODY);
+    expect(await friends.findFriend("c", "alex")).toEqual(NOBODY);
+    for (const name of ["alex", "nobody", "Potato_Lord", "", "a b", "%", null, 7, { username: "casey" }]) {
+      expect(await friends.findFriend("a", name)).toEqual(NOBODY);
+    }
+  });
+  test("a friend who loses the feature can't be found", async () => {
+    const { friends, granted } = setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "accept");
+    granted.delete("b");
+    expect(await friends.findFriend("a", "potato_lord")).toEqual(NOBODY);
+  });
+});
+
 describe("with the flag off", () => {
   const OFF = { ok: false, error: { code: "feature_off" } } as const;
   test("every function answers feature_off before reading input or the store", async () => {
@@ -449,6 +496,7 @@ describe("with the flag off", () => {
     expect(await friends.setFindableByName("a", "nope")).toEqual(OFF);
     expect(await friends.getFriends("a")).toEqual(OFF);
     expect(await friends.searchPeople("a", "")).toEqual(OFF);
+    expect(await friends.findFriend("a", "potato_lord")).toEqual(OFF);
     for (const action of ["send", "cancel", "accept", "decline", "unfriend"] as const) {
       expect(await friends.act("a", to("potato_lord"), action)).toEqual(OFF);
     }

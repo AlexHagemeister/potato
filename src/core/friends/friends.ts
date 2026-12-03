@@ -27,6 +27,10 @@
 //   - Cancelling a request that was never answered, and unfriending, are
 //     silent, take effect for both people, and leave nothing behind, so
 //     either can ask again later.
+//   - A friend's lists (friend-lists.ts) are read through findFriend, which
+//     knows a person only while the two of you are friends. To anyone else,
+//     and from the moment either unfriends, they are a person who can't be
+//     found, the same answer as for a username nobody holds.
 //   - An action names the other person by username and by key (Person.key),
 //     and does nothing unless both still belong to the same account. A
 //     username freed by a rename and claimed by someone else is never acted
@@ -138,6 +142,13 @@ export interface FriendStore {
   /** Every friendships row the user is in whose other person has the feature. */
   list(userId: string, released: boolean): Promise<PairRow[]>;
   /**
+   * The account that holds `username`, when it has the feature and its row
+   * with the user is `friends` right now. Null for anyone else: no such
+   * username, the user's own, a request not accepted, a declined or withdrawn
+   * one, or someone without the feature.
+   */
+  findFriend(userId: string, username: string, released: boolean): Promise<{ id: string; username: string; key: string; name: string } | null>;
+  /**
    * Does `action` on the row between the user and the account `target`
    * names, in one statement, and returns the row after it (null: no row), or
    * `not_found` when no account with the feature holds that username with
@@ -184,6 +195,14 @@ export interface Friends {
    * `username_required` (send only).
    */
   act(userId: unknown, target: unknown, action: unknown): Promise<Result<Person["relation"]>>;
+  /**
+   * The friend who holds `username`, with their account id, for core code
+   * that reads something of theirs on the user's behalf (friend-lists.ts).
+   * The id stays on the server: no screen, action, or route returns it.
+   * Errors: `person_not_found` for anyone who is not the user's friend right
+   * now, whatever the reason, so the answer never says whether the person exists.
+   */
+  findFriend(userId: unknown, username: unknown): Promise<Result<{ id: string; person: Person }>>;
 }
 
 /** Where the other person stands, from a row seen from the user's side. */
@@ -195,6 +214,9 @@ export function relationOf(row: { status: PairRow["status"]; requestedByMe: bool
   return row.status === "pending" ? "incoming" : "none";
 }
 
+/** What any username looks like, loosely: enough to refuse input that can't name anyone. */
+const USERNAME_SHAPE = /^[a-z0-9_]{1,40}$/;
+
 const ACTIONS: ReadonlySet<string> = new Set<PairAction>(["send", "cancel", "accept", "decline", "unfriend"]);
 
 /** A FriendTarget from client input, or null when it can't name anyone. */
@@ -202,7 +224,7 @@ function readTarget(input: unknown): FriendTarget | null {
   if (typeof input !== "object" || input === null) return null;
   const { username, key } = input as Record<string, unknown>;
   // A username is all lowercase letters, digits, and underscores, so anything else is nobody.
-  if (typeof username !== "string" || !/^[a-z0-9_]{1,40}$/.test(username)) return null;
+  if (typeof username !== "string" || !USERNAME_SHAPE.test(username)) return null;
   if (typeof key !== "string" || !PERSON_KEY.test(key)) return null;
   return { username, key };
 }
@@ -316,5 +338,15 @@ export function createFriends(deps: {
     return ok(relationOf(outcome.row));
   }
 
-  return { getFriendSettings, setDisplayName, setFindableByName, getFriends, searchPeople, act };
+  async function findFriend(userId: unknown, username: unknown): Promise<Result<{ id: string; person: Person }>> {
+    const u = await gate(userId);
+    if (!u.ok) return u;
+    // A username is all lowercase letters, digits, and underscores, so anything else is nobody.
+    if (typeof username !== "string" || !USERNAME_SHAPE.test(username)) return fail({ code: "person_not_found" });
+    const found = await store.findFriend(u.value, username, await isReleased());
+    if (found === null) return fail({ code: "person_not_found" });
+    return ok({ id: found.id, person: { username: found.username, key: found.key, name: found.name, relation: "friends" } });
+  }
+
+  return { getFriendSettings, setDisplayName, setFindableByName, getFriends, searchPeople, act, findFriend };
 }

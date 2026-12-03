@@ -412,7 +412,7 @@ function FriendRow({ person, busy, onRemove }: { person: Person; busy: boolean; 
     );
   }
   return (
-    <PersonRow person={person}>
+    <PersonRow person={person} href={`/friends/${person.username}`}>
       <SmallButton onClick={() => setConfirming(true)} label={`Remove ${person.name}`}>
         Remove
       </SmallButton>
@@ -423,27 +423,40 @@ function FriendRow({ person, busy, onRemove }: { person: Person; busy: boolean; 
 function PersonRow({
   person,
   note,
+  href,
   as = "div",
   stacked = false,
   children,
 }: {
   person: Person;
   note?: string;
+  /** Where tapping the person goes (a friend's lists). Without it, the person is not a link. */
+  href?: string;
   as?: "div" | "li";
   /** Buttons on their own line under the name, so two buttons never squeeze it. */
   stacked?: boolean;
   children?: ReactNode;
 }) {
   const Tag = as;
-  const who = (
-    <div className="flex min-w-0 flex-1 items-center gap-3">
+  const inner = (
+    <>
       <Avatar name={person.name} username={person.username} />
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">{person.name}</p>
         <p className="truncate text-sm text-muted">@{person.username}</p>
         {note && <p className="truncate text-xs text-muted">{note}</p>}
       </div>
-    </div>
+    </>
+  );
+  const who = href ? (
+    <Link href={href} aria-label={`${person.name}'s lists`} className="flex min-h-11 min-w-0 flex-1 items-center gap-3">
+      {inner}
+      <svg width="8" height="14" viewBox="0 0 8 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-muted">
+        <path d="m1 1 6 6-6 6" />
+      </svg>
+    </Link>
+  ) : (
+    <div className="flex min-w-0 flex-1 items-center gap-3">{inner}</div>
   );
   if (stacked) {
     return (

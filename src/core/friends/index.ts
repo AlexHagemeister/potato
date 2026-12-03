@@ -3,6 +3,8 @@
 //
 // This file reaches the database. Client code imports rule.ts instead.
 import { isFlagOn, requireFlag } from "../flags";
+import { getListRows } from "../lists/lists";
+import { createFriendLists } from "./friend-lists";
 import { createFriends } from "./friends";
 import { postgresFriendStore } from "./postgres";
 
@@ -18,6 +20,7 @@ export {
   type Person,
   type Relation,
 } from "./friends";
+export { createFriendLists, type FriendLists, type FriendListsApi } from "./friend-lists";
 
 const friends = createFriends({
   requireFlag: (userId) => requireFlag(userId, "friends"),
@@ -38,3 +41,15 @@ export const getFriends = friends.getFriends;
 export const searchPeople = friends.searchPeople;
 /** Send, cancel, accept, decline, or unfriend. See Friends.act. */
 export const actOnFriend = friends.act;
+
+const friendLists = createFriendLists({ findFriend: friends.findFriend, getListRows });
+
+/**
+ * The friend who holds a username, with their account id. For core code and the database checks only: the id never
+ * goes to a screen, an action, or a route. See Friends.findFriend.
+ */
+export const findFriend = friends.findFriend;
+/** A friend and the first page of each of their lists. See FriendListsApi.getFriendLists. */
+export const getFriendLists = friendLists.getFriendLists;
+/** One more page of a friend's list. See FriendListsApi.getFriendListRows. */
+export const getFriendListRows = friendLists.getFriendListRows;

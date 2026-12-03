@@ -221,7 +221,10 @@ export async function getList(
     // country to know where each title streams, so settings come first.
     let context: DetailsLookupContext | undefined;
     if (filters.onMyServices) {
-      const settings = await getUserSettings(u.value);
+      // The viewer's services on a friend's list (ListOptions.servicesOf), else the owner's own.
+      const whose = options?.servicesOf === undefined ? u : validateUserId(options.servicesOf);
+      if (!whose.ok) return whose;
+      const settings = await getUserSettings(whose.value);
       if (!settings.ok) return settings;
       providerIds = settings.value.providerIds;
       // No services: nothing can match, so skip the lookup (the deck does the same).

@@ -14,6 +14,11 @@ export interface SortControlProps {
   onChange: (next: ListSort) => void;
   /** Dims the button while the new order loads. */
   busy?: boolean;
+  /**
+   * The words for the rating sort when the list is someone else's ("Their rating"): the order is by the rating the
+   * rows show, which is the list owner's. Left out, it reads "My rating".
+   */
+  ratingLabel?: string;
 }
 
 const LIST_NAMES: Record<ListStatus, string> = { watchlist: "Watchlist", seen: "Seen", passed: "Passed" };
@@ -25,11 +30,13 @@ const LAST_NOTE: Partial<Record<SortBy, string>> = {
   title: "Titles whose details can't be loaded come last.",
 };
 
+const labelFor = (by: SortBy, ratingLabel?: string) => (by === "mine" && ratingLabel ? ratingLabel : SORT_OPTIONS[by].label);
+
 /** The words for a sort: its option and its direction. A sort the Lists tab doesn't offer reads as the default. */
-function wordsFor(sort: ListSort) {
+function wordsFor(sort: ListSort, ratingLabel?: string) {
   const d = describeListSort(sort) ?? describeListSort(DEFAULT_LIST_SORT)!;
   const option = SORT_OPTIONS[d.by];
-  return { by: d.by, reversed: d.reversed, label: option.label, direction: d.reversed ? option.reverseLabel : option.firstLabel };
+  return { by: d.by, reversed: d.reversed, label: labelFor(d.by, ratingLabel), direction: d.reversed ? option.reverseLabel : option.firstLabel };
 }
 
 /**
@@ -37,9 +44,9 @@ function wordsFor(sort: ListSort) {
  * change it, drawn like the filter sheet. The sheet edits a draft and applies it once, on Done, so the list reloads
  * once per change. Core sorts the whole list; this only picks the order.
  */
-export function SortControl({ list, value, onChange, busy = false }: SortControlProps) {
+export function SortControl({ list, value, onChange, busy = false, ratingLabel }: SortControlProps) {
   const [draft, setDraft] = useState<ListSort | null>(null);
-  const applied = wordsFor(value);
+  const applied = wordsFor(value, ratingLabel);
   const changed = value !== DEFAULT_LIST_SORT;
 
   function close(next: ListSort) {
@@ -62,7 +69,7 @@ export function SortControl({ list, value, onChange, busy = false }: SortControl
         <span className="truncate">{applied.label}</span>
       </button>
 
-      {draft && <SortSheet list={list} draft={draft} setDraft={setDraft} onDone={close} />}
+      {draft && <SortSheet list={list} draft={draft} setDraft={setDraft} onDone={close} ratingLabel={ratingLabel} />}
     </div>
   );
 }
@@ -72,11 +79,13 @@ function SortSheet({
   draft,
   setDraft,
   onDone,
+  ratingLabel,
 }: {
   list: ListStatus;
   draft: ListSort;
   setDraft: (s: ListSort) => void;
   onDone: (s: ListSort) => void;
+  ratingLabel?: string;
 }) {
   const current = wordsFor(draft);
   const pick = (by: SortBy) => setDraft(SORT_OPTIONS[by].first);
@@ -116,7 +125,7 @@ function SortSheet({
                   onClick={() => pick(by)}
                   className="flex min-h-13 w-full items-center justify-between gap-3 border-b border-hairline px-4 text-left last:border-b-0"
                 >
-                  <span className="font-medium">{SORT_OPTIONS[by].label}</span>
+                  <span className="font-medium">{labelFor(by, ratingLabel)}</span>
                   {on && <CheckIcon />}
                 </button>
               );
