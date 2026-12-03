@@ -154,3 +154,4 @@ Rewrite `.claude/fix-one/watching.md` in the main checkout (the first path `git 
 
 - Everything a shift writes on GitHub follows CLAUDE.md's environment notes: how agent-written text must open, and that the repo is public.
 - A question that is truly Alex's (product direction, an invariant, something hard to undo) goes in the notification and on the issue it concerns.
+
