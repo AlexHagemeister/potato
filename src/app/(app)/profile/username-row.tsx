@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { setUsernameAction } from "./actions";
 import { UsernameForm } from "./username-form";
 
 /**
@@ -30,7 +31,8 @@ export default function UsernameRow({ initial, suggestion = null }: { initial: s
             // With no username yet, the field starts with one made from the name (issue 224).
             start={saved ?? suggestion ?? ""}
             saved={saved}
-            suggestion={saved === null ? suggestion : null}
+            // No `suggestion`: Profile's rule line stays the rule alone, as it was before the form was shared.
+            save={setUsernameAction}
             saveLabel="Save"
             cancelLabel="Cancel"
             autoFocus

@@ -18,7 +18,8 @@ export default function FriendsRows({ initial }: { initial: FriendSettings & { s
   const [settings, setSettings] = useState<FriendSettings>(initial);
   return (
     <>
-      <UsernameRow initial={initial.username} suggestion={initial.suggestion} />
+      {/* Keyed by the username, so one set elsewhere (the shell's ask, then a refresh from the server) starts the row afresh. */}
+      <UsernameRow key={initial.username ?? ""} initial={initial.username} suggestion={initial.suggestion} />
       <NameRow settings={settings} onSaved={setSettings} />
       <FindableSwitch settings={settings} onSaved={setSettings} />
     </>

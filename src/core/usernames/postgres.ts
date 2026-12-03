@@ -44,4 +44,23 @@ export const postgresUsernameStore: UsernameStore = {
       throw error;
     }
   },
+
+  async claimFirst(userId, username) {
+    try {
+      // One statement. The conflict target is the user's own row: a user who
+      // has one keeps it and nothing is written. A name another user holds
+      // hits the unique index on the name instead, and nothing is written.
+      const written = await getDb()
+        .insert(usernames)
+        .values({ userId, username })
+        .onConflictDoNothing({ target: usernames.userId })
+        .returning({ userId: usernames.userId });
+      return written.length > 0 ? "claimed" : "has_one";
+    } catch (error) {
+      const code = pgErrorCode(error);
+      if (code === UNIQUE_VIOLATION || code === DEADLOCK_DETECTED) return "taken";
+      if (code === FOREIGN_KEY_VIOLATION) return "unknown_user";
+      throw error;
+    }
+  },
 };

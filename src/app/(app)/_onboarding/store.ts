@@ -78,8 +78,8 @@ function apply(event: OnboardingEvent) {
   set({ userId, progress: next });
 }
 
-/** A card was sorted (core's isNewSort). */
-export const noteSort = () => apply({ kind: "tapped" });
+/** A card was sorted (core's isNewSort). `hintOnScreen`: the hint was showing when it was. */
+export const noteSort = (hintOnScreen: boolean) => apply({ kind: "tapped", hintOnScreen });
 /** The hint's "Got it". */
 export const nextHint = () => apply({ kind: "next" });
 /** "Hide tips". */

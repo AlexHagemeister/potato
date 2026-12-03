@@ -32,7 +32,7 @@ const { getDb } = await import("../src/db/client");
 const { users } = await import("../src/db/schema");
 const { FEATURE_FLAGS } = await import("../src/core/flags");
 const admin = await import("../src/core/flags/admin");
-const { getUsername, getUsernameAsk, markUsernameAsked, setUsername } = await import("../src/core/usernames");
+const { getUsername, getUsernameAsk, markUsernameAsked, pickFirstUsername, setUsername } = await import("../src/core/usernames");
 const { postgresUsernameAskStore } = await import("../src/core/usernames/ask-postgres");
 const { postgresUsernameStore } = await import("../src/core/usernames/postgres");
 const { pgErrorCode } = await import("../src/core/pg-error");
@@ -60,6 +60,9 @@ const B = user("b");
 const C = user("c");
 // The asks' user. Its name gives the suggestion "names_d".
 const D = user("d");
+// The first-username saves' users (the asks' forms).
+const E = user("e");
+const F = user("f");
 const GHOST = `itest-names-ghost-${runId}`; // never inserted
 /** A valid username no other run uses: 13 to 16 characters. */
 const name = (key: string) => `it_${runId}_${key}`;
@@ -93,7 +96,7 @@ const grant = async (email: string) => {
 let checks = 0;
 const check = (label: string) => console.log(`  ok ${++checks}: ${label}`);
 
-await db.insert(users).values([A, B, C, D]);
+await db.insert(users).values([A, B, C, D, E, F]);
 try {
   // 1. Flag off: refused, and nothing is written.
   assert.deepEqual(await getUsername(A.id), FEATURE_OFF);
@@ -184,6 +187,32 @@ try {
   assert.deepEqual(await holders(name("ghost")), []);
   check("a claim for an id with no user row is unknown_user and writes nothing");
 
+  // 9b. A first username (the asks' forms) never replaces one, even when two saves race.
+  assert.deepEqual(await pickFirstUsername(E.id, name("e")), FEATURE_OFF);
+  assert.equal(await row(E.id), undefined);
+  await grant(E.email);
+  await grant(F.email);
+  assert.deepEqual(await pickFirstUsername(E.id, name("old")), TAKEN);
+  assert.equal(await row(E.id), undefined);
+  assert.deepEqual(await pickFirstUsername(E.id, name("e")), saved(name("e")));
+  const firstE = await row(E.id);
+  // Set meanwhile (another device), then the ask's form saves its suggestion: the name stays, and the answer is null.
+  assert.deepEqual(await pickFirstUsername(E.id, name("e2")), saved(null));
+  assert.deepEqual(await pickFirstUsername(E.id, name("e")), saved(null));
+  assert.deepEqual(await row(E.id), firstE);
+  assert.deepEqual(await holders(name("e2")), []);
+  // Two first saves at once for one account, with different names: one is saved, the other changes nothing.
+  for (let round = 0; round < 4; round++) {
+    await db.execute(sql`delete from usernames where user_id = ${F.id}`);
+    const [x, y] = await Promise.all([pickFirstUsername(F.id, name(`f${round}x`)), pickFirstUsername(F.id, name(`f${round}y`))]);
+    const won = [x, y].filter((r) => r.ok && r.value !== null);
+    assert.equal(won.length, 1, `round ${round}: exactly one first save stands`);
+    assert.deepEqual([x, y].filter((r) => r.ok && r.value === null).length, 1);
+    assert.equal((await row(F.id))?.username, won[0]?.ok ? won[0].value : undefined);
+  }
+  assert.equal(await postgresUsernameStore.claimFirst(GHOST, name("ghost")), "unknown_user");
+  check("a first username is saved once and never replaces one, even when two saves race (4 rounds); a taken one is refused");
+
   // The asks (issue 236), on D, who has no username.
   const askRow = async () =>
     (await db.execute<{ asked: string }>(sql`select asked_at::text as asked from username_asks where user_id = ${D.id}`)).rows;
@@ -273,6 +302,6 @@ try {
 
   console.log(`All ${checks} username checks passed.`);
 } finally {
-  await db.delete(users).where(inArray(users.id, [A.id, B.id, C.id, D.id]));
+  await db.delete(users).where(inArray(users.id, [A.id, B.id, C.id, D.id, E.id, F.id]));
   console.log("Cleaned up the test users, their grants, their usernames, and their asks.");
 }

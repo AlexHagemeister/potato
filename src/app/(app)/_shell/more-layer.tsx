@@ -2,9 +2,12 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { UsernameAsk } from "@/core/usernames/ask";
+import { askToShow } from "@/core/usernames/ask-show";
 import { useInstallState } from "../_install/store";
 import { useWhatsNew } from "../_whats-new/store";
+import { pickFirstUsernameAction } from "../profile/actions";
 import { UsernameForm } from "../profile/username-form";
 import { finishLayer } from "./layer-gate";
 import { useSheetKeys } from "./sheet-keys";
@@ -12,16 +15,19 @@ import { useSheetKeys } from "./sheet-keys";
 /**
  * The shell's ask for a username (issue 236), loaded through extra-layer.tsx
  * only for an account the server says to ask (core/usernames/ask.ts has the
- * rules: who, when, and how often). Part of Friends (issue 221), so nothing
- * here reaches an account with the `friends` flag off.
+ * rules: who, when, and how often; core/usernames/ask-show.ts has when it is
+ * on screen). Part of Friends (issue 221), so nothing here reaches an account
+ * with the `friends` flag off.
  *
  * Two shapes:
  *   - "setup", for a new account: a bottom sheet with the field, as a step of
  *     first-run setup. It comes after the home-screen prompt and before the
  *     hints on the card buttons.
- *   - "reminder", for someone who had the app before: a small card just above
- *     the four card buttons on Discover. It is not modal, so cards can be
- *     sorted with it up. Its button opens the same sheet.
+ *   - "reminder", for someone who had the app before: a small card over the
+ *     top of the poster on Discover, which scrolls with the card. It covers
+ *     neither the title, nor the IMDb rating (VISION invariant 5), nor the
+ *     four buttons, and it is not modal, so cards can be sorted with it up.
+ *     Its button opens the same sheet.
  *
  * Either closes with one tap, and the deck is loaded underneath throughout
  * (VISION invariant 8). One layer at a time: this waits for the home-screen
@@ -30,6 +36,9 @@ import { useSheetKeys } from "./sheet-keys";
  *
  * The moment it first shows, it tells the server, which starts the week
  * before the next reminder on every device.
+ *
+ * Saving never replaces a username: if the account got one meanwhile (on
+ * another device), core saves nothing and the sheet closes quietly.
  */
 export default function AskLayer({ initial }: { initial: unknown }) {
   const ask = initial as UsernameAsk;
@@ -39,15 +48,19 @@ export default function AskLayer({ initial }: { initial: unknown }) {
   const router = useRouter();
   // The reminder's button was tapped: the sheet is up in place of the card.
   const [picking, setPicking] = useState(false);
+  const frame = useCardFrame(ask.kind === "reminder");
 
-  const clear = install.checked && !install.open && whatsNew.notes.length === 0;
-  const onFriends = pathname === "/friends" || pathname.startsWith("/friends/");
-  const sheet = ask.kind === "setup" || picking;
-  const show = clear && !onFriends && (sheet || pathname === "/");
+  const shape = askToShow(ask.kind, {
+    clear: install.checked && !install.open && whatsNew.notes.length === 0,
+    onFriends: pathname === "/friends" || pathname.startsWith("/friends/"),
+    onDiscover: pathname === "/",
+    cardOnScreen: frame !== null,
+    picking,
+  });
 
   const told = useRef(false);
   useEffect(() => {
-    if (!show || told.current) return;
+    if (shape === null || told.current) return;
     told.current = true;
     // keepalive: the record still goes out if the app is closed right away.
     void fetch("/api/username/asked", {
@@ -56,32 +69,48 @@ export default function AskLayer({ initial }: { initial: unknown }) {
       body: "{}",
       keepalive: true,
     }).catch(() => {});
-  }, [show]);
+  }, [shape]);
 
-  if (!show) return null;
-  if (!sheet) return <ReminderCard onPick={() => setPicking(true)} />;
+  if (shape === null) return null;
+  if (shape === "reminder" && frame) return createPortal(<ReminderCard onPick={() => setPicking(true)} />, frame);
   return (
     <AskSheet
       suggestion={ask.suggestion}
-      onSaved={() => {
+      onDone={() => {
         finishLayer();
-        // The shell and the tab underneath read again: Profile and Friends now show the name.
+        // The shell and the tab underneath read again: Profile and Friends now show the name, the one just saved or
+        // the one the account got elsewhere.
         router.refresh();
       }}
     />
   );
 }
 
-/** The shell's bottom edge on Discover: the tab bar (its hairline included), the bottom safe area, and the four buttons' row. */
-const ABOVE_BUTTONS = "calc(var(--tab-bar-height) + env(safe-area-inset-bottom) + 1px + var(--deck-actions-height) + 0.25rem)";
+/**
+ * The deck's frame around its card (_deck/deck.tsx), while it is on screen. It comes and goes with the card (Discover,
+ * a card dealt), so it is looked up again whenever the page changes. Only for the reminder, which sits in it.
+ */
+function useCardFrame(wanted: boolean): HTMLElement | null {
+  const [frame, setFrame] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    const find = () => setFrame(document.querySelector<HTMLElement>('[data-slot="card-frame"]'));
+    find();
+    const watch = new MutationObserver(find);
+    watch.observe(document.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [wanted]);
+  return wanted ? frame : null;
+}
 
+/**
+ * The reminder, inside the card's frame: over the top of the poster, below the deck's top row, inset from the frame's
+ * sides like the deck's own rows. It scrolls with the card, so the title, the IMDb rating, and the four buttons are
+ * never under it, scrolled or not.
+ */
 function ReminderCard({ onPick }: { onPick: () => void }) {
   return (
-    <div
-      data-slot="username-reminder"
-      className="pointer-events-none fixed inset-x-0 z-20 flex justify-center pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)]"
-      style={{ bottom: ABOVE_BUTTONS }}
-    >
+    <div data-slot="username-reminder" className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-2">
       <div
         role="status"
         className="pointer-events-auto flex w-full max-w-md items-center gap-2 rounded-2xl bg-surface-raised py-2 pr-1 pl-4 shadow-[0_8px_30px_rgba(0,0,0,0.6)] ring-1 ring-hairline"
@@ -105,13 +134,19 @@ function ReminderCard({ onPick }: { onPick: () => void }) {
   );
 }
 
-function AskSheet({ suggestion, onSaved }: { suggestion: string | null; onSaved: () => void }) {
+function AskSheet({ suggestion, onDone }: { suggestion: string | null; onDone: () => void }) {
   const sheetRef = useRef<HTMLDivElement>(null);
-  useSheetKeys(sheetRef, finishLayer);
+  // A save is out: a tap outside or Escape waits for its answer, so a refusal ("taken") is never lost behind a closed
+  // sheet. "Not now" is disabled for the same time (the form).
+  const busy = useRef(false);
+  const close = () => {
+    if (!busy.current) finishLayer();
+  };
+  useSheetKeys(sheetRef, close);
 
   return (
     // The home-screen sheet's shape: a dimmed backdrop that closes on tap, and a sheet from the bottom.
-    <div data-slot="username-ask" className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60" onClick={finishLayer}>
+    <div data-slot="username-ask" className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60" onClick={close}>
       <div
         ref={sheetRef}
         tabIndex={-1}
@@ -131,10 +166,15 @@ function AskSheet({ suggestion, onSaved }: { suggestion: string | null; onSaved:
         <UsernameForm
           start={suggestion ?? ""}
           suggestion={suggestion}
+          // A first username only: if the account got one meanwhile, nothing is saved and the sheet just closes.
+          save={pickFirstUsernameAction}
           saveLabel="Save username"
           cancelLabel="Not now"
           onCancel={finishLayer}
-          onSaved={onSaved}
+          onSaved={onDone}
+          onBusy={(b) => {
+            busy.current = b;
+          }}
         />
       </div>
     </div>

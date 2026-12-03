@@ -106,17 +106,19 @@ export function hintToShow(
 
 export type OnboardingEvent =
   /**
-   * A card was sorted, with any button. A button hint has been used: the person has tried a button, even if they
-   * then undo the sort. The Profile hint is about the tab, not the buttons, so a sort leaves it up.
+   * A card was sorted, with any button. A button hint that was on screen for the sort has been used: the person has
+   * tried a button, even if they then undo the sort. One that was not (another layer of the shell was up and the
+   * hint waited behind it, or the deck had no card) is left for later, so no hint is used up unseen. The Profile hint
+   * is about the tab, not the buttons, so a sort leaves it up.
    */
-  | { kind: "tapped" }
+  | { kind: "tapped"; hintOnScreen: boolean }
   /** The hint's "Got it". */
   | { kind: "next" }
   /** "Hide tips": the rest of the hints go too, and onboarding is finished. */
   | { kind: "hide_hints" };
 
 /**
- * The next progress. A sort or a "Got it" moves on from a button hint; only "Got it" moves on from the Profile hint,
+ * The next progress. A sort made with the hint on screen, or a "Got it", moves on from a button hint; only "Got it" moves on from the Profile hint,
  * which is the last, so it finishes onboarding. Pure, so the same events always give the same progress, and an
  * event that changes nothing returns the same object.
  */
@@ -124,7 +126,7 @@ export function advance(progress: Progress, event: OnboardingEvent): Progress {
   if (isFinished(progress)) return progress;
   switch (event.kind) {
     case "tapped":
-      if (HINTS[progress.hint]?.target === "profile") return progress;
+      if (!event.hintOnScreen || HINTS[progress.hint]?.target === "profile") return progress;
       return { hint: progress.hint + 1 };
     case "next":
       return { hint: progress.hint + 1 };

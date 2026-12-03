@@ -100,7 +100,7 @@ describe("askOnThisStart", () => {
 });
 
 /** A store in memory that counts its calls, with the other reads the rule takes. */
-function setup(options: { flagSince?: Date | null; account?: Partial<AskAccount> | null; noteClosedAt?: Date | null; name?: string | null; now?: Date }) {
+function setup(options: { flagSince?: Date | null; account?: Partial<AskAccount> | null; noteClosedAt?: Date | null; name?: string | null | Error; now?: Date }) {
   const accounts = new Map<string, AskAccount>();
   if (options.account !== null) {
     accounts.set("user-a", { createdAt: at("2026-11-01T00:00:00Z"), hasUsername: false, askedAt: null, ...options.account });
@@ -129,6 +129,7 @@ function setup(options: { flagSince?: Date | null; account?: Partial<AskAccount>
     },
     displayName: async () => {
       calls.displayName += 1;
+      if (options.name instanceof Error) throw options.name;
       return options.name === undefined ? "Bramble Potts" : options.name;
     },
     now: () => now,
@@ -181,10 +182,20 @@ describe("the ask with the flag on", () => {
     }
   });
 
-  test("with nothing due, the name is not read", async () => {
-    const { asks, calls } = setup({ now: at("2026-12-03T00:00:00Z") });
+  test("with nothing due, nothing is asked", async () => {
+    const { asks } = setup({ now: at("2026-12-03T00:00:00Z") });
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: null } });
-    expect(calls.displayName).toBe(0);
+  });
+
+  test("a name that can't be read gives an empty field, never a lost ask", async () => {
+    const { asks } = setup({ name: new Error("the database is down") });
+    const quiet = console.error;
+    console.error = () => {};
+    try {
+      expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: { kind: "reminder", suggestion: null } } });
+    } finally {
+      console.error = quiet;
+    }
   });
 
   test("a note closed within the week holds the reminder back", async () => {

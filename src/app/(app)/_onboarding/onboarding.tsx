@@ -48,15 +48,22 @@ export function Onboarding({ userId, isNew }: { userId: string; isNew: boolean }
   const mine = deck.userId === userId;
   const sorts = mine ? deck.sorts : 0;
   const lastSorts = useRef<number | null>(null);
+  // Whether the hint was on screen as of the last render before this one: a sort is made with what was on screen,
+  // not with what shows once it is done. Set by the effect below this one, which runs after it.
+  const hintWasOnScreen = useRef(false);
   useEffect(() => {
     const was = lastSorts.current;
     lastSorts.current = sorts;
-    if (was !== null && isNewSort(was, sorts)) noteSort();
+    if (was !== null && isNewSort(was, sorts)) noteSort(hintWasOnScreen.current);
   }, [sorts]);
 
   const hint = hintToShow(state.progress, install, { pending: whatsNew.notes.length > 0 }, { pending: layerPending(gate) });
   const view = viewOf(deck);
-  if (!hint || !state.progress || !onDeck || !mine || view.kind !== "card") return null;
+  const onScreen = Boolean(hint && state.progress && onDeck && mine && view.kind === "card");
+  useEffect(() => {
+    hintWasOnScreen.current = onScreen;
+  });
+  if (!hint || !state.progress || !onScreen || view.kind !== "card") return null;
   return <HintLayer hint={hint} index={state.progress.hint} measureKey={`${titleKey(view.card)}:${state.progress.hint}`} />;
 }
 

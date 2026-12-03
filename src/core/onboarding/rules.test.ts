@@ -122,7 +122,7 @@ describe("advance", () => {
     let p = FIRST_PROGRESS;
     for (let i = 0; i < 4; i++) {
       seen.push(currentHint(p)!.target);
-      p = advance(p, { kind: "tapped" });
+      p = advance(p, { kind: "tapped", hintOnScreen: true });
     }
     expect(seen).toEqual(["pass", "skip", "watchlist", "seen"]);
     expect(currentHint(p)?.target).toBe("profile");
@@ -137,7 +137,22 @@ describe("advance", () => {
 
   test("a sort leaves the Profile hint up", () => {
     const at = { hint: 4 };
-    expect(advance(at, { kind: "tapped" })).toBe(at);
+    expect(advance(at, { kind: "tapped", hintOnScreen: true })).toBe(at);
+  });
+
+  test("a sort made while the hint was not on screen (another layer up) uses up no hint", () => {
+    for (let hint = 0; hint < HINTS.length; hint++) {
+      const at = { hint };
+      expect(advance(at, { kind: "tapped", hintOnScreen: false })).toBe(at);
+    }
+    // Three sorts behind the shell's extra layer, then one with the Pass hint showing: only the last one counts.
+    const p = run([
+      { kind: "tapped", hintOnScreen: false },
+      { kind: "tapped", hintOnScreen: false },
+      { kind: "tapped", hintOnScreen: false },
+      { kind: "tapped", hintOnScreen: true },
+    ]);
+    expect(currentHint(p)?.target).toBe("skip");
   });
 
   test("Got it on the Profile hint finishes onboarding", () => {
@@ -154,7 +169,9 @@ describe("advance", () => {
 
   test("once finished, nothing moves", () => {
     const done = { hint: HINTS.length };
-    for (const kind of ["tapped", "next", "hide_hints"] as const) expect(advance(done, { kind })).toBe(done);
+    for (const event of [{ kind: "tapped", hintOnScreen: true }, { kind: "next" }, { kind: "hide_hints" }] as const) {
+      expect(advance(done, event)).toBe(done);
+    }
   });
 });
 

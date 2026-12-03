@@ -7,7 +7,7 @@
 import { changeCountry, getProfileSettings, type ProfileSettings, type StreamingService } from "@/core/settings/profile";
 import { updateUserSettings, type CoreError, type Result } from "@/core/library";
 import { setDisplayName, setFindableByName, type FriendSettings } from "@/core/friends";
-import { setUsername } from "@/core/usernames";
+import { pickFirstUsername, setUsername } from "@/core/usernames";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { displayNameErrorMessage } from "./display-name-copy";
 import { usernameErrorMessage } from "./username-copy";
@@ -104,6 +104,16 @@ export async function saveServicesAction(providerIds: number[]): Promise<ActionR
  */
 export async function setUsernameAction(username: string): Promise<ActionResult<string>> {
   return run((userId) => setUsername(userId, username));
+}
+
+/**
+ * Sets the signed-in user's first username (issue 236), from a form that asks
+ * for one: the shell's ask and the Friends tab's first step. Never replaces a
+ * username: when the account got one meanwhile (another device), it answers
+ * null, saves nothing, and the form closes. Errors as setUsernameAction.
+ */
+export async function pickFirstUsernameAction(username: string): Promise<ActionResult<string | null>> {
+  return run((userId) => pickFirstUsername(userId, username));
 }
 
 /**

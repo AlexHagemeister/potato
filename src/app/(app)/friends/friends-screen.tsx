@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { FriendsOverview, PairAction, Person, Relation } from "@/core/friends/friends";
 import { SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH } from "@/core/friends/rule";
 import { Avatar } from "../_components/avatar";
 import { Screen, ScreenTitle } from "../_shell/screen";
-import { setUsernameAction } from "../profile/actions";
-import { USERNAME_RULE, usernameDraftProblem } from "../profile/username-copy";
+import { pickFirstUsernameAction } from "../profile/actions";
+import { UsernameForm } from "../profile/username-form";
 import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions";
 
 /** What a friend can see, in one line (VISION § Friends, and Alex's ruling of 2026-12-02 that friends see reviews: issue 229). */
@@ -51,93 +51,31 @@ export function FriendsScreen({ initial, suggestion }: { initial: FriendsOvervie
   );
 }
 
-/** The first step: a username, so friends can find you. */
+/** The first step: a username, so friends can find you. The form is the one Profile and the shell's ask use. */
 function PickUsername({ name, suggestion }: { name: string; suggestion: string | null }) {
-  const [draft, setDraft] = useState(suggestion ?? "");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const inFlight = useRef(false);
   const router = useRouter();
-  const fieldId = useId();
-  const ruleId = useId();
-  const errorId = useId();
-
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (inFlight.current) return;
-    const problem = usernameDraftProblem(draft);
-    if (problem !== null) {
-      setError(problem);
-      return;
-    }
-    inFlight.current = true;
-    setSaving(true);
-    setError(null);
-    let result: Awaited<ReturnType<typeof setUsernameAction>>;
-    try {
-      result = await setUsernameAction(draft);
-    } catch {
-      result = { ok: false, error: "Couldn't save. Try again." };
-    }
-    inFlight.current = false;
-    setSaving(false);
-    if (result.ok) router.refresh();
-    else setError(result.error);
-  }
+  const headingId = useId();
 
   return (
-    <section aria-labelledby={`${fieldId}-heading`} className="rounded-2xl bg-surface p-4">
-      <h2 id={`${fieldId}-heading`} className="text-lg font-semibold">
+    <section aria-labelledby={headingId} className="rounded-2xl bg-surface p-4">
+      <h2 id={headingId} className="text-lg font-semibold">
         Pick a username
       </h2>
       <p className="mt-1 text-muted">
         Friends find you by your name, <span className="text-foreground">{name}</span>, or by your username. You can change
         both in Profile.
       </p>
-      <form onSubmit={onSubmit} noValidate className="mt-4">
-        <label htmlFor={fieldId} className="sr-only">
-          Username
-        </label>
-        <div className="flex h-11 items-center rounded-xl bg-surface-raised px-3">
-          <span aria-hidden className="text-muted">
-            @
-          </span>
-          <input
-            id={fieldId}
-            type="text"
-            value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              setError(null);
-            }}
-            autoCapitalize="none"
-            autoCorrect="off"
-            autoComplete="off"
-            spellCheck={false}
-            enterKeyHint="done"
-            readOnly={saving}
-            aria-describedby={error ? `${ruleId} ${errorId}` : ruleId}
-            aria-invalid={error !== null}
-            className="h-full min-w-0 flex-1 bg-transparent pl-0.5 outline-none"
-          />
-        </div>
-        <p id={ruleId} className="mt-2 px-1 text-sm text-muted">
-          {USERNAME_RULE}
-          {suggestion && draft === suggestion ? " We made this one from your name." : ""}
-        </p>
-        {error && (
-          <p id={errorId} role="alert" className="mt-2 px-1 text-sm text-red-400">
-            {error}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={saving}
-          className="mt-3 min-h-11 w-full rounded-xl bg-accent px-4 font-semibold text-black disabled:opacity-50"
-        >
-          {saving ? "Saving…" : "Save username"}
-        </button>
-      </form>
+      <div className="mt-4">
+        <UsernameForm
+          start={suggestion ?? ""}
+          suggestion={suggestion}
+          // A first username only: one set meanwhile on another device is kept, and the refresh shows it.
+          save={pickFirstUsernameAction}
+          saveLabel="Save username"
+          // The page keys this screen by the username, so the refresh starts it afresh on the tab's home.
+          onSaved={() => router.refresh()}
+        />
+      </div>
       <p className="mt-4 text-sm text-muted">{WHAT_FRIENDS_SEE}</p>
     </section>
   );

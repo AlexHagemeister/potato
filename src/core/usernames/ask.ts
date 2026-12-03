@@ -123,7 +123,7 @@ export function createUsernameAsk(deps: {
   store: UsernameAskStore;
   /** When this account last closed What's new, or null. */
   noteClosedAt: (userId: string) => Promise<Date | null>;
-  /** The name others see for this account, to make a suggestion from. Null when it can't be read. */
+  /** The name others see for this account, to make a suggestion from. Null, or a throw, when it can't be read: the ask then shows with an empty field. */
   displayName: (userId: string) => Promise<string | null>;
   now?: () => Date;
 }): UsernameAsks {
@@ -139,9 +139,19 @@ export function createUsernameAsk(deps: {
     if (!account) return fail({ code: "unknown_user" });
     // The common case, an account with a username, ends here with one read.
     if (account.hasUsername) return ok({ hasUsername: true, ask: null });
-    const kind = askDue({ ...account, flagSince, noteClosedAt: await noteClosedAt(u.value), now: now() });
+    // Side by side, so an account without one waits for one more round trip, not two. The name is read even when
+    // no ask turns out to be due: only accounts with no username get here. It is only for the suggestion, so a
+    // failed read gives an empty field, never a lost ask.
+    const [closedAt, name] = await Promise.all([
+      noteClosedAt(u.value),
+      displayName(u.value).catch((error: unknown) => {
+        console.error("usernames: could not read the name for a suggestion:", error);
+        return null;
+      }),
+    ]);
+    const kind = askDue({ ...account, flagSince, noteClosedAt: closedAt, now: now() });
     if (kind === null) return ok({ hasUsername: false, ask: null });
-    return ok({ hasUsername: false, ask: { kind, suggestion: suggestUsername(await displayName(u.value)) } });
+    return ok({ hasUsername: false, ask: { kind, suggestion: suggestUsername(name) } });
   }
 
   async function markUsernameAsked(userId: unknown): Promise<Result<null>> {

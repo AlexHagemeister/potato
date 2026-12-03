@@ -37,6 +37,9 @@ export const getUsername = usernames.getUsername;
 /** Sets or changes the user's username. See Usernames.setUsername. */
 export const setUsername = usernames.setUsername;
 
+/** Sets the user's first username, never replacing one. See Usernames.pickFirstUsername. */
+export const pickFirstUsername = usernames.pickFirstUsername;
+
 // Asking for a username (issue 236). Start at ask.ts for the rules.
 //
 // When the `friends` flag is removed from the registry, the typecheck fails

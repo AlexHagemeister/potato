@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import { finishLayer, layerPending, startLayer, stopLayer, useLayerGate } from "./layer-gate";
+import { orNothing } from "./or-nothing";
 
 // A layer of the shell loaded as a file of its own. The layout hands this a
 // value only for an account that has the feature behind it on and something
@@ -10,7 +11,9 @@ import { finishLayer, layerPending, startLayer, stopLayer, useLayerGate } from "
 // its form, and its route. An account without it downloads this loader and
 // nothing else, which is why the names here say nothing about what it loads
 // (the same pattern as extra-tab.tsx and profile/early-row.tsx).
-const Layer = dynamic(() => import("./more-layer"), { ssr: false });
+// If the browser can't fetch the layer's file, the layer is over for this
+// page load: nothing shows, and whatever waits for it (the hints) goes on.
+const Layer = dynamic(() => import("./more-layer").catch(orNothing(finishLayer)), { ssr: false });
 
 /**
  * `initial` is the server's answer for this render of the shell, or null. The
