@@ -23,6 +23,14 @@ function memoryStore(knownUsers: string[] = ["user-a", "user-b"]) {
       byUser.set(userId, username);
       return "claimed";
     },
+    async claimFirst(userId, username) {
+      calls += 1;
+      if (!knownUsers.includes(userId)) return "unknown_user";
+      if (byUser.has(userId)) return "has_one";
+      for (const name of byUser.values()) if (name === username) return "taken";
+      byUser.set(userId, username);
+      return "claimed";
+    },
   };
   return { store, byUser, calls: () => calls };
 }
@@ -115,6 +123,44 @@ describe("usernames with the flag on", () => {
     const { usernames, grants } = setup();
     grants.add("ghost");
     expect(await usernames.setUsername("ghost", "potato_fan")).toEqual({ ok: false, error: { code: "unknown_user" } });
+  });
+});
+
+describe("picking a first username (the asks for one)", () => {
+  test("a user with none gets the name", async () => {
+    const { usernames } = setup();
+    expect(await usernames.pickFirstUsername("user-a", "potato_fan")).toEqual({ ok: true, value: "potato_fan" });
+    expect(await usernames.getUsername("user-a")).toEqual({ ok: true, value: "potato_fan" });
+  });
+
+  test("a user who got a username meanwhile keeps it, and the answer is null, not an error", async () => {
+    const { usernames, byUser } = setup();
+    await usernames.setUsername("user-a", "set_elsewhere");
+    expect(await usernames.pickFirstUsername("user-a", "the_suggestion")).toEqual({ ok: true, value: null });
+    expect(byUser.get("user-a")).toBe("set_elsewhere");
+    // The same name as the one held is not a change either.
+    expect(await usernames.pickFirstUsername("user-a", "set_elsewhere")).toEqual({ ok: true, value: null });
+  });
+
+  test("a name another user holds is refused as taken, and a bad one by the rule", async () => {
+    const { usernames, byUser } = setup();
+    await usernames.setUsername("user-b", "potato_fan");
+    expect(await usernames.pickFirstUsername("user-a", "potato_fan")).toEqual({ ok: false, error: { code: "username_taken" } });
+    expect(await usernames.pickFirstUsername("user-a", "Spud!")).toMatchObject({ ok: false, error: { code: "invalid_username" } });
+    expect(byUser.has("user-a")).toBe(false);
+  });
+
+  test("an id with no user row is unknown_user", async () => {
+    const { usernames, grants } = setup();
+    grants.add("ghost");
+    expect(await usernames.pickFirstUsername("ghost", "potato_fan")).toEqual({ ok: false, error: { code: "unknown_user" } });
+  });
+
+  test("with the flag off it is refused before the rule, and the store is never touched", async () => {
+    const { usernames, calls } = setup([]);
+    expect(await usernames.pickFirstUsername("user-a", "NOT valid!")).toEqual(FEATURE_OFF);
+    expect(await usernames.pickFirstUsername("user-a", "potato_fan")).toEqual(FEATURE_OFF);
+    expect(calls()).toBe(0);
   });
 });
 

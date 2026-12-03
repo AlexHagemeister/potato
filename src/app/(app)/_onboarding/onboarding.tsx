@@ -15,6 +15,7 @@ import {
 import { HINTS, hintToShow, isNewSort, type Hint } from "@/core/onboarding/rules";
 import { titleKey, useDeck, viewOf } from "../_deck/store";
 import { useInstallState } from "../_install/store";
+import { layerPending, useLayerGate } from "../_shell/layer-gate";
 import { useWhatsNew } from "../_whats-new/store";
 import { hideHints, nextHint, noteSort, startOnboarding, stopOnboarding, useOnboarding } from "./store";
 
@@ -22,7 +23,8 @@ import { hideHints, nextHint, noteSort, startOnboarding, stopOnboarding, useOnbo
  * First-run onboarding (issue 139), a layer in the app shell, in Alex's order: the home-screen steps first (the
  * install prompt, which opens by itself over the deck as it always has), then a hint on each of the four card
  * buttons, then one on the Profile tab. The hints wait until the install prompt has had its chance and is closed,
- * and until What's new (issue 231), which comes after the prompt, is closed too.
+ * and until What's new (issue 231), which comes after the prompt, is closed too, and then any extra layer of the
+ * shell (extra-layer.tsx).
  * The deck is underneath throughout (VISION invariant 8), and nothing here is modal. Only a new account sees the
  * hints (core's rules), and only once per device.
  */
@@ -30,6 +32,7 @@ export function Onboarding({ userId, isNew }: { userId: string; isNew: boolean }
   const state = useOnboarding();
   const install = useInstallState();
   const whatsNew = useWhatsNew();
+  const gate = useLayerGate();
   const deck = useDeck();
   const pathname = usePathname();
   const onDeck = pathname === "/";
@@ -45,15 +48,22 @@ export function Onboarding({ userId, isNew }: { userId: string; isNew: boolean }
   const mine = deck.userId === userId;
   const sorts = mine ? deck.sorts : 0;
   const lastSorts = useRef<number | null>(null);
+  // Whether the hint was on screen as of the last render before this one: a sort is made with what was on screen,
+  // not with what shows once it is done. Set by the effect below this one, which runs after it.
+  const hintWasOnScreen = useRef(false);
   useEffect(() => {
     const was = lastSorts.current;
     lastSorts.current = sorts;
-    if (was !== null && isNewSort(was, sorts)) noteSort();
+    if (was !== null && isNewSort(was, sorts)) noteSort(hintWasOnScreen.current);
   }, [sorts]);
 
-  const hint = hintToShow(state.progress, install, { pending: whatsNew.notes.length > 0 });
+  const hint = hintToShow(state.progress, install, { pending: whatsNew.notes.length > 0 }, { pending: layerPending(gate) });
   const view = viewOf(deck);
-  if (!hint || !state.progress || !onDeck || !mine || view.kind !== "card") return null;
+  const onScreen = Boolean(hint && state.progress && onDeck && mine && view.kind === "card");
+  useEffect(() => {
+    hintWasOnScreen.current = onScreen;
+  });
+  if (!hint || !state.progress || !onScreen || view.kind !== "card") return null;
   return <HintLayer hint={hint} index={state.progress.hint} measureKey={`${titleKey(view.card)}:${state.progress.hint}`} />;
 }
 

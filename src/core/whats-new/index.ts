@@ -12,6 +12,7 @@ import { createWhatsNew } from "./whats-new";
 
 export { createWhatsNew, MAX_NOTE_IDS, type ShownNote, type WhatsNew, type WhatsNewStore } from "./whats-new";
 export { type NoteButton, type ReleaseNote } from "./notes";
+export { lastNoteClosedAt } from "./postgres";
 
 // The development-only seam (dev-notes.ts): notes for a walk, in place of the real list.
 const dev = devWhatsNewNotes(

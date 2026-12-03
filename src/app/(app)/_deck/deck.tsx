@@ -262,7 +262,14 @@ export function Deck({
 
       {card ? (
         <>
-          <CardView key={titleKey(card)} card={card} />
+          {/*
+            A frame around the card, not keyed by it, so it stays from card to card. A layer of the shell can sit in
+            it over the top of the poster and scroll with the card, clear of the title, the IMDb rating, and the four
+            buttons (_shell/extra-layer.tsx). It adds nothing to the layout.
+          */}
+          <div data-slot="card-frame" className="relative">
+            <CardView key={titleKey(card)} card={card} />
+          </div>
           {/*
             Below everything else on the card, like a title screen's Reviews (Alex's ruling on PR 233). It loads after
             the card and sits under it, so the card and the four buttons never wait for it or move (VISION invariant

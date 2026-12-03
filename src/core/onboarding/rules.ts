@@ -81,31 +81,44 @@ export interface WhatsNewFacts {
   pending: boolean;
 }
 
+/** Another layer of the shell that takes its turn before the hints (the shell's extra layer), as far as onboarding needs to know it. */
+export interface OtherLayerFacts {
+  /** The layer is still to come or on screen. False once it is closed, or when this load has none. */
+  pending: boolean;
+}
+
 /**
  * The hint to show now. The home-screen instructions come first: no hint shows until the prompt has had its chance
  * to open, and none while it is up. The prompt skips opening by itself only when the app is already running from the
  * home screen or the prompt was already seen on this device. Then it never opens and the hints start at once.
  * What's new comes second: it waits for the prompt the same way, and no hint shows until it is closed, so a person
- * never has two layers up at once.
+ * never has two layers up at once. The same goes for any other layer of the shell that is waiting or up.
  */
-export function hintToShow(progress: Progress | null, install: InstallFacts, whatsNew: WhatsNewFacts): Hint | null {
-  if (!progress || !install.checked || install.open || whatsNew.pending) return null;
+export function hintToShow(
+  progress: Progress | null,
+  install: InstallFacts,
+  whatsNew: WhatsNewFacts,
+  other: OtherLayerFacts = { pending: false },
+): Hint | null {
+  if (!progress || !install.checked || install.open || whatsNew.pending || other.pending) return null;
   return currentHint(progress);
 }
 
 export type OnboardingEvent =
   /**
-   * A card was sorted, with any button. A button hint has been used: the person has tried a button, even if they
-   * then undo the sort. The Profile hint is about the tab, not the buttons, so a sort leaves it up.
+   * A card was sorted, with any button. A button hint that was on screen for the sort has been used: the person has
+   * tried a button, even if they then undo the sort. One that was not (another layer of the shell was up and the
+   * hint waited behind it, or the deck had no card) is left for later, so no hint is used up unseen. The Profile hint
+   * is about the tab, not the buttons, so a sort leaves it up.
    */
-  | { kind: "tapped" }
+  | { kind: "tapped"; hintOnScreen: boolean }
   /** The hint's "Got it". */
   | { kind: "next" }
   /** "Hide tips": the rest of the hints go too, and onboarding is finished. */
   | { kind: "hide_hints" };
 
 /**
- * The next progress. A sort or a "Got it" moves on from a button hint; only "Got it" moves on from the Profile hint,
+ * The next progress. A sort made with the hint on screen, or a "Got it", moves on from a button hint; only "Got it" moves on from the Profile hint,
  * which is the last, so it finishes onboarding. Pure, so the same events always give the same progress, and an
  * event that changes nothing returns the same object.
  */
@@ -113,7 +126,7 @@ export function advance(progress: Progress, event: OnboardingEvent): Progress {
   if (isFinished(progress)) return progress;
   switch (event.kind) {
     case "tapped":
-      if (HINTS[progress.hint]?.target === "profile") return progress;
+      if (!event.hintOnScreen || HINTS[progress.hint]?.target === "profile") return progress;
       return { hint: progress.hint + 1 };
     case "next":
       return { hint: progress.hint + 1 };

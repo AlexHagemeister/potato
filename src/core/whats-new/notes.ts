@@ -46,8 +46,27 @@ export interface ReleaseNote<Flag extends string = FlagName> {
   flag?: Flag;
 }
 
-/** Every note, in any order. Empty until the first release with notes. */
-export const RELEASE_NOTES: readonly ReleaseNote[] = [];
+/** Every note, in any order. */
+export const RELEASE_NOTES: readonly ReleaseNote[] = [
+  // Friends (issue 221). Text approved by Alex on 2026-12-02 ("yesh that looks good").
+  //
+  // The date is the day the note merged, before any release of the flag. For a
+  // flagged note the moment that counts is when the flag reached the account,
+  // if that is later (whats-new.ts): an account with early access sees the
+  // note once (at its grant, or at this deploy if it was granted before), and
+  // everyone else once at the release. The date only has to be no later than
+  // the release, and it is.
+  //
+  // The button opens the Friends tab, which asks for a username first when
+  // the account has none (issue 236), with the field already open.
+  {
+    id: "friends",
+    date: "2026-12-02T00:00:00Z",
+    text: "Friends has sprouted. Pick a username, then dig up your people by name or username and add each other. Friends see your Watchlist, your Seen list with your ratings and reviews, and your Passed list.",
+    button: { label: "Set your username", path: "/friends" },
+    flag: "friends",
+  },
+];
 
 /** What an id may look like: lowercase letters, digits, and inner dashes, 1 to 60 characters. */
 export const NOTE_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;
