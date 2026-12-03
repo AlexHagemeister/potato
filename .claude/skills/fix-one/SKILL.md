@@ -39,7 +39,7 @@ You are the orchestrator. You get your bearings, pick the issue, write the brief
 
 ## 2. Pick one
 
-List the open issues (`gh issue list --state open --limit 100 --json number,title,labels,createdAt`). Order them: `sev:high`, `sev:medium`, `sev:low`, then `tech-debt` and `chore`, oldest first inside each group.
+List the open issues (`gh issue list --state open --limit 100 --json number,title,labels,createdAt`). Order them: `sev:high`, `sev:medium`, `tech-debt`, `sev:low`, then `chore`, oldest first inside each group. A checklist of old review leftovers whose worst unticked item is low comes after all of these. (Why: structural debt is what keeps producing bugs, and on 2026-12-03 two runs in a row worked down one old checklist while a `tech-debt` guard waited behind it.)
 
 Leave out, without reading:
 
@@ -54,6 +54,12 @@ Read the rest from the top, each in full with its comments, and the code it name
 3. **Nobody else is in that code.** No open PR touches the files the fix will change.
 4. **It fits one run.** One builder can reproduce it, fix it, test it, and walk it in about an hour.
 5. **It is not the same bug again.** Look at the routine's merges of the last seven days (`gh pr list --state merged --search "head:fix-one/" --limit 10`). If this issue is in the same code as one of them and is the same kind of failure, another patch is the wrong fix: the shared cause is still there, and each patch adds rules around it. Skip it, and make sure one `tech-debt` issue names the shared cause, the fixes made so far, and the issues that come from it (file it if none does; it counts toward the run's two). That issue is a later run's pick when it fits one run, and otherwise waits for a session that can take it whole. (Why: on 2026-12-03 two runs patched the same rule twice, about 200 lines, and each review found the next bug of the family.)
+6. **It is worth fixing.** This test is only for a low-severity bug, a chore, or a checklist leftover. Weigh what the problem costs someone using the app against what the fix adds: new code, new rules, and risk in code that works. When the fix costs more than the problem, the right move is to not fix it. Then:
+   - on a checklist, tick the item and add "(won't do <date>: <reason>)" to its line
+   - on an issue of its own, comment the reason and close it as not planned
+   - never do this to a `sev:high` or `sev:medium` bug, to `tech-debt`, or to anything a person would see go wrong in the app. Those are skipped the usual way when they fail a test.
+
+   A won't-do is housekeeping on the way, not the day's fix: keep picking. (Why: a run on 2026-12-03 added 135 lines to the deck's paging to save one repeated page read.)
 
 An old "Follow-ups from #N" issue is a checklist. Its unit of work is one unticked item, or a few that live in the same code. Apply the tests to the item, not the whole issue. Rank a checklist by its worst unticked item, judged by CLAUDE.md's severity definitions, not by the label the issue carries: a checklist of small leftovers waits behind a real `sev:medium` bug.
 
