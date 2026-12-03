@@ -54,7 +54,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           first-run onboarding's hints (issue 139) wait for all three. What's new and the extra layer come first here
           so their state is in their stores before onboarding looks. */}
       <WhatsNew userId={user.id} notes={notes} />
-      <ExtraLayer key={user.id} userId={user.id} initial={ask} over={asking.settled} />
+      <ExtraLayer userId={user.id} initial={ask} over={asking.settled} />
       <Onboarding key={user.id} userId={user.id} isNew={isNew} />
       <InstallPrompt />
     </div>

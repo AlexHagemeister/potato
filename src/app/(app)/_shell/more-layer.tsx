@@ -86,11 +86,9 @@ function ReminderCard({ onPick }: { onPick: () => void }) {
         role="status"
         className="pointer-events-auto flex w-full max-w-md items-center gap-2 rounded-2xl bg-surface-raised py-2 pr-1 pl-4 shadow-[0_8px_30px_rgba(0,0,0,0.6)] ring-1 ring-hairline"
       >
-        <p className="min-w-0 flex-1 text-sm leading-snug">
-          <span className="font-semibold">Still a nameless spud?</span> Pick a username so friends can find you.
-        </p>
+        <p className="min-w-0 flex-1 text-sm leading-snug">Friends can&rsquo;t find a nameless spud.</p>
         <button type="button" onClick={onPick} className="h-9 shrink-0 rounded-full bg-accent/15 px-3.5 text-sm font-semibold text-accent">
-          Pick one
+          Pick a username
         </button>
         <button
           type="button"
