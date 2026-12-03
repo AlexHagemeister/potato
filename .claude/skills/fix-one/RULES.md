@@ -63,3 +63,4 @@ A shift may change `SKILL.md`, so the routine can learn from its own mornings. I
 - **It never loosens.** It may not widen what a shift may touch, remove a check, or contradict this file or CLAUDE.md.
 - **How it is made.** A builder makes the change on a `fix-one/<number>-skill-<name>` branch, with "skill" in the PR title. A fresh reviewer gets the diff, the issue, and one question: does this loosen a rule, widen what a shift may touch, or remove a check? If yes, or if the reviewer is unsure, the PR stays open with a comment saying "waiting on Alex". Otherwise merge as usual.
 - **Tell Alex what changed.** The notification gives the PR number and the change in one sentence, so he can ask for a revert from his phone.
+
