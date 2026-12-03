@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import { clientServerBoundary } from "./lint/client-server-boundary.mjs";
 
 const FRAMEWORK_MESSAGE =
   "src/core and src/db must not import framework or UI code (CLAUDE.md architecture rule 3).";
@@ -29,6 +30,14 @@ const eslintConfig = defineConfig([
     // Agent worktrees live under .claude/ and carry their own copies and builds.
     ".claude/**",
   ]),
+  // Browser code must never reach the database packages, directly or through
+  // what it imports (#250). The rule walks the import graph from each
+  // "use client" file; see lint/client-server-boundary.mjs.
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    plugins: { potato: clientServerBoundary },
+    rules: { "potato/no-database-in-client": "error" },
+  },
   // The core layer holds all app logic and stays framework-free, so the UI,
   // the API, and the future MCP can all call it (CLAUDE.md architecture rule 3).
   // src/db gets the same framework bans, since core imports it.
