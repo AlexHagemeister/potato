@@ -203,6 +203,21 @@ export const postgresFriendStore: FriendStore = {
     }));
   },
 
+  async findFriend(userId, username, released) {
+    const result = await getDb().execute(sql`
+      select un.user_id as id, un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name
+      from usernames un
+      join users u on u.id = un.user_id
+      left join friend_profiles p on p.user_id = un.user_id
+      join friendships f on ${pairIs(userId, sql`un.user_id`)}
+      where un.username = ${username}
+        and un.user_id <> ${userId}
+        and f.status = 'friends'
+        and ${hasFeature(sql`un.user_id`, released)}`);
+    const row = result.rows[0] as unknown as { id: string; username: string; key: string; name: string } | undefined;
+    return row ?? null;
+  },
+
   async act(userId, target, action, released) {
     // The username and the key must name the same account, so a username
     // freed by a rename and claimed by someone else is never acted on.

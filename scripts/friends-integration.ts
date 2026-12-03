@@ -28,7 +28,8 @@ if (decodeURIComponent(new URL(url).pathname.replace(/^\//, "")) !== REQUIRED_DA
 process.env.DATABASE_URL = url;
 
 const { getDb } = await import("../src/db/client");
-const { users, usernames } = await import("../src/db/schema");
+const { titleStatus, userSettings, users, usernames } = await import("../src/db/schema");
+const { getListRows } = await import("../src/core/lists/lists");
 const { FEATURE_FLAGS } = await import("../src/core/flags");
 const admin = await import("../src/core/flags/admin");
 const friends = await import("../src/core/friends");
@@ -261,6 +262,88 @@ try {
   );
   assert.equal(await sqlState(() => db.execute(sql`insert into friend_profiles (user_id, display_name) values (${D.id}, ' x')`)), "23514");
   check("self, no feature, and nobody are not found; the database refuses unordered pairs, strangers, and untrimmed names");
+
+  // 10b. A friend's lists (issue 225). A and B are friends. A and C are not (a declined request). The reads are
+  // the app's own, with the TMDB lookup swapped for one that knows no title, so no network is needed.
+  const lookups: (string | undefined)[] = [];
+  const friendLists = friends.createFriendLists({
+    findFriend: friends.findFriend,
+    getListRows: (id, status, options) =>
+      getListRows(id, status, {
+        ...options,
+        lookup: async (_refs, context) => {
+          lookups.push(context?.country);
+          return new Map();
+        },
+      }),
+  });
+  const NOBODY = { ok: false, error: { code: "person_not_found" } };
+  await db.insert(titleStatus).values([
+    { userId: B.id, mediaType: "movie", tmdbId: 603, status: "watchlist" },
+    { userId: B.id, mediaType: "movie", tmdbId: 604, status: "seen", rating: 9, review: `${tag} private words` },
+    { userId: B.id, mediaType: "tv", tmdbId: 1396, status: "seen", rating: 6.5 },
+    { userId: B.id, mediaType: "movie", tmdbId: 605, status: "passed" },
+    { userId: B.id, mediaType: "movie", tmdbId: 606, status: "skipped", skipUntil: new Date(Date.now() + 86_400_000) },
+    // C's rows, which nobody here may read.
+    { userId: C.id, mediaType: "movie", tmdbId: 700, status: "seen", rating: 2, review: `${tag} C's words` },
+  ]);
+  const seen = await friendLists.getFriendLists(A.id, handle("b"), { sorts: { seen: "rating_asc" } });
+  assert.ok(seen.ok, "a friend reads the lists");
+  assert.deepEqual(seen.value.friend, { username: handle("b"), key: keyOf(B.id), name: B.name, relation: "friends" });
+  const ids = (status: "watchlist" | "seen" | "passed") => seen.value.lists[status].rows.map((r) => r.tmdbId);
+  assert.deepEqual([ids("watchlist"), ids("seen"), ids("passed")], [[603], [1396, 604], [605]]);
+  assert.deepEqual(seen.value.lists.seen.rows.map((r) => r.rating), [6.5, 9], "their ratings, in their rating's order");
+  const sent = JSON.stringify(seen.value);
+  assert.ok(!sent.includes("private words"), "no review leaves core");
+  assert.ok(!sent.includes(B.id) && !sent.includes("606"), "no account id and no skipped title leave core");
+  check("a friend reads the Watchlist, Seen with ratings, and Passed: no reviews, no Skipped titles, no account id");
+
+  // Everyone who is not a friend right now gets the same answer, on a first page and on a later one.
+  const refused: [string, string][] = [
+    [A.id, handle("c")], // a declined request
+    [C.id, handle("a")],
+    [C.id, handle("b")], // strangers
+    [E.id, handle("b")], // E has no flag: feature_off, checked below
+    [A.id, handle("a")], // yourself
+    [A.id, handle("e")], // no feature
+    [A.id, "nobody_here_" + runId.slice(0, 4)],
+  ];
+  for (const [who, name] of refused) {
+    const want = who === E.id ? OFF : NOBODY;
+    assert.deepEqual(await friendLists.getFriendLists(who, name), want, `${who} reading ${name}`);
+    assert.deepEqual(await friendLists.getFriendListRows(who, name, "seen", {}), want, `${who} paging ${name}`);
+  }
+  // A request sent but not accepted shows nothing to either side.
+  await db.insert(usernames).values({ userId: D.id, username: handle("d") });
+  assert.deepEqual(await friends.actOnFriend(D.id, target("a"), "send"), { ok: true, value: "requested" });
+  assert.deepEqual(await friendLists.getFriendLists(D.id, handle("a")), NOBODY);
+  assert.deepEqual(await friendLists.getFriendLists(A.id, handle("d")), NOBODY);
+  check("a declined request, a pending one, a stranger, yourself, no feature, and nobody read nothing");
+
+  // "On my services" is the reader's: A has none, so nothing matches and nothing is looked up, whatever B has.
+  await db.insert(userSettings).values({ userId: B.id, country: "DE", providerIds: [8] });
+  lookups.length = 0;
+  const mine = await friendLists.getFriendLists(A.id, handle("b"), { filters: { onMyServices: true } });
+  assert.deepEqual(mine.ok && Object.values(mine.value.lists).map((l) => l.rows.length), [0, 0, 0]);
+  assert.deepEqual(lookups, [], "the friend's services and country are never used");
+  // The read above made A's settings row, with the defaults.
+  await db.execute(sql`update user_settings set country = 'FR', provider_ids = '{337}' where user_id = ${A.id}`);
+  await friendLists.getFriendLists(A.id, handle("b"), { filters: { onMyServices: true } });
+  assert.deepEqual([...new Set(lookups)], ["FR"], "the lookup is asked about the reader's country");
+  check("'on my services' on a friend's list uses the reader's services and country, never the friend's");
+
+  // Unfriending, by either one, and losing the feature, end it at once.
+  await friends.actOnFriend(B.id, target("a"), "unfriend");
+  assert.deepEqual(await friendLists.getFriendLists(A.id, handle("b")), NOBODY);
+  assert.deepEqual(await friendLists.getFriendListRows(A.id, handle("b"), "seen", {}), NOBODY);
+  await friends.actOnFriend(A.id, target("b"), "send");
+  await friends.actOnFriend(B.id, target("a"), "accept");
+  assert.ok((await friendLists.getFriendLists(A.id, handle("b"))).ok, "friends again read again");
+  await admin.revokeFlag(FEATURE_FLAGS, "friends", B.email);
+  assert.deepEqual(await friendLists.getFriendLists(A.id, handle("b")), NOBODY);
+  const regrant = await admin.grantFlag(FEATURE_FLAGS, "friends", B.email);
+  if (!regrant.ok) throw new Error(`grant failed: ${regrant.reason}`);
+  check("unfriending and a revoked grant stop the reads at once, a first page and Show more alike");
 
   // 11. A deleted account takes its rows with it.
   await db.delete(users).where(inArray(users.id, [B.id]));

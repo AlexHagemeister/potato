@@ -152,6 +152,8 @@ export interface ListRowsOptions {
   cursor?: string | null;
   /** Where metadata comes from. Defaults to the TMDB module (cached). Tests pass a stand-in. */
   lookup?: TitleInfoLookup;
+  /** Whose services "on my services" means (the library's ListOptions.servicesOf). Defaults to the list's owner. */
+  servicesOf?: string;
 }
 
 /**
@@ -182,6 +184,7 @@ export async function getListRows(
     cursor: options.cursor,
     limit: LISTS_PAGE_SIZE,
     lookupDetails,
+    servicesOf: options.servicesOf,
   });
   if (!page.ok) return page;
   return ok({
@@ -199,7 +202,7 @@ export async function getListRows(
  */
 export async function getAllLists(
   userId: string,
-  options: Pick<ListRowsOptions, "lookup" | "filters"> & { sorts?: Partial<ListSorts> } = {},
+  options: Pick<ListRowsOptions, "lookup" | "filters" | "servicesOf"> & { sorts?: Partial<ListSorts> } = {},
 ): Promise<Result<Record<ListStatus, ListRowsPage>>> {
   const { sorts, ...rest } = options;
   const pages = await Promise.all(

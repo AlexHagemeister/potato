@@ -23,9 +23,8 @@ import { FilterControl } from "../_components/filter-control";
 import { rememberSeenSort } from "../_shell/seen-sort-memory";
 import { SortControl } from "../_components/sort-control";
 import { startTitleChange } from "../library-changes";
-import { Poster } from "../_components/poster";
+import { displayTitle, ListRowView, subtitleOf } from "../_components/list-row";
 import { RatingSheet } from "../_components/rating-sheet";
-import { Stars } from "../_components/stars";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import {
   finishSave,
@@ -88,8 +87,6 @@ const EMPTY: Record<ListStatus, { title: string; note: string }> = {
 const TOAST_MS = 5000;
 
 const keyOf = formatTitleKey;
-const displayTitle = (row: ListRow) => row.title ?? "Title unavailable";
-const subtitleOf = (row: ListRow) => [row.year, row.mediaType === "movie" ? "Movie" : "Series"].filter(Boolean).join(" · ");
 
 const SAVE_FAILED = "Couldn't save. Try again.";
 const LOAD_FAILED = "Couldn't load more. Try again.";
@@ -974,32 +971,7 @@ function Row({
 }) {
   const title = displayTitle(row);
   return (
-    <li className="flex items-center gap-3 border-b border-hairline py-3 last:border-b-0" data-title-key={keyOf(row)}>
-      {/* The hook for the full card: /title/[mediaType]/[tmdbId]. The card screen builder owns that route. */}
-      <Link href={`/title/${row.mediaType}/${row.tmdbId}`} prefetch={false} className="flex min-w-0 flex-1 items-center gap-3">
-        <Poster url={row.posterUrl} title={title} width={56} />
-        <div className="min-w-0 flex-1">
-          <p className="line-clamp-2 leading-snug font-semibold">{title}</p>
-          <p className="text-sm text-muted">{subtitleOf(row)}</p>
-          {showImdb && (
-            <p className="text-sm text-muted" data-slot="row-imdb">
-              {typeof row.imdbRating === "number" ? (
-                <>
-                  IMDb <span className="font-semibold text-foreground">{row.imdbRating.toFixed(1)}</span>
-                </>
-              ) : (
-                "No IMDb rating"
-              )}
-            </p>
-          )}
-          {row.status === "seen" && row.rating !== null && (
-            <p className="mt-1 flex items-center gap-1.5">
-              <Stars rating={row.rating} size={14} />
-            </p>
-          )}
-          {row.status === "seen" && row.review && <p className="mt-1 line-clamp-2 text-sm text-muted">{row.review}</p>}
-        </div>
-      </Link>
+    <ListRowView row={row} showImdb={showImdb}>
       {row.status === "watchlist" && (
         <RowButton label="Seen it" aria={`Mark ${title} as seen`} onClick={onMarkSeen} disabled={busy} />
       )}
@@ -1007,7 +979,7 @@ function Row({
         <RowButton label="+ Watchlist" aria={`Move ${title} to Watchlist`} onClick={onAddToWatchlist} disabled={busy} />
       )}
       {row.status === "seen" && <RowButton label="Edit" aria={`Edit rating for ${title}`} onClick={onEdit} disabled={busy} />}
-    </li>
+    </ListRowView>
   );
 }
 

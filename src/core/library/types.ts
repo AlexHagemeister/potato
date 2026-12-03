@@ -174,6 +174,11 @@ export interface ListOptions {
    * year, title). When given, each entry carries its details.
    */
   lookupDetails?: TitleDetailsLookup;
+  /**
+   * Whose streaming services and country "on my services" means. Defaults to the list's owner. A friend's list is
+   * read with the viewer's id here, so the filter means the viewer's services, and nothing of the owner's settings is used.
+   */
+  servicesOf?: string;
 }
 
 export interface ListEntry extends TitleRecord {
