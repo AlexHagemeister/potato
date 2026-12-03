@@ -119,6 +119,7 @@ A scheduled task on Alex's Mac runs a morning shift every day: one session looks
 - **One exception to the review rule.** When a change it merged fails to deploy, the routine merges a PR that only reverts that merge, without a review: the revert restores code that was already reviewed.
 - **Its branches are named `fix-one/<number>-<name>`.** Leave an open PR on such a branch to the next morning's shift.
 - **The `fix-one-skip` label** marks an issue a shift read and judged not to be the routine's to take, with the reason in a comment. It is the routine's own note, not a ruling: any session may still fix that issue.
+- **It may close issues, within bounds.** Only ones labeled `bug`, `chore`, or `tech-debt`, at most ten a shift, each with its evidence or reason in a comment, and every number named in that morning's notification. It never closes an `enhancement`, a `needs-alex` issue, an unlabeled issue, or one Alex has commented on.
 - **An issue titled "fix-one routine: ..."** is a shift reporting that the skill got in its way. A shift never edits its own skill. A session working with Alex turns those issues into changes to it.
 - **Each shift leaves a short note for the next** at `.claude/fix-one/watching.md` in the main checkout (git-ignored): hunches and where its attention would go next, never a record of work. That record is in GitHub.
 

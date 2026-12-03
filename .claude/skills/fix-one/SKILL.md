@@ -13,8 +13,6 @@ This session ends when the shift does. The role does not. It comes back tomorrow
 
 Agents like to find the first rule that applies and start executing. Resist that here. The judgment in this job comes from looking around before deciding, and most of what follows is things to weigh, not steps to run. Two parts are different and say so: "Lines that do not move" and "Working agreements". Those are rules, because this shift runs unattended and merges to production, where real people's lists live.
 
-Trial: started 2026-12-03. The first day's four runs were audited and this skill was rewritten from them the same day.
-
 ## How a shift goes
 
 1. **Clock in.** Check the few things that decide whether today is a normal day (below).
@@ -29,15 +27,15 @@ One piece of work per shift. That limit is what keeps a shift finishable and eac
 
 ## Clock in
 
-- Note the time (`date`). The shift has three hours. Check the clock as you go, and past three hours go to "When the shift cannot finish".
+- Note the time (`date`). The shift has three hours. Check the clock at each step of "How a shift goes", and past three hours go to "When the shift cannot finish".
 - `git fetch origin`, then read CLAUDE.md, VISION.md, and this skill as they are on `origin/main` (`git show origin/main:<path>`). The checkout you start in may be behind or on another branch. Never switch branches or change tracked files in the main checkout: other sessions may be working in it.
-- **A PR left open by an earlier shift** (`gh pr list --search "head:fix-one/"`). Read its thread. If its newest comment is the routine's own note that it is waiting on Alex, and he has not answered, leave it. Otherwise finishing it is today's work: yesterday's builder is gone, so brief a new one on the PR's thread and branch.
-- **Main's CI** (`gh run list --branch main --workflow ci --event push --limit 1 --json conclusion,headSha,databaseId`). If it failed, fixing main is today's work. If your builder cannot fix it, stop: never merge onto a red main.
+- **A PR left open by an earlier shift** (`gh pr list --search "head:fix-one/"`). Read its thread. If its newest comment is the routine's own note that it is waiting on Alex, and he has not answered, leave it. Otherwise finishing it is today's work, and you choose nothing else: yesterday's builder is gone, so brief a new one on the PR's thread and branch.
+- **Main's CI** (`gh run list --branch main --workflow ci --event push --limit 1 --json conclusion,headSha,databaseId`). If it failed, fixing main is today's work, and you choose nothing else. If your builder cannot fix it, stop: never merge onto a red main.
 - **Who else is working:** `gh pr list` with the files each PR touches, `git worktree list`, and branches pushed in the last two days. Stay out of code another session is in.
 
 ## Look around
 
-Give this real time, about fifteen minutes, before you let yourself settle on anything. You are building a picture of where the codebase is and where it is heading.
+Give this real time before you let yourself settle on anything. You are building a picture of where the codebase is and where it is heading. Run `date` when you start. You are done looking when you can write three sentences on the state of things that you could not have written from the issue titles alone, or after thirty minutes, whichever comes first.
 
 Look at:
 
@@ -57,7 +55,7 @@ You do not need to read everything. You need to be able to say, at the end, what
 
 ## Read the note
 
-Earlier shifts leave a short note at `.claude/fix-one/watching.md` in the main checkout (git-ignored, on this machine only). It holds what GitHub does not: hunches not yet solid enough to file, and where the last shift's attention would have gone next.
+Earlier shifts leave a short note at `.claude/fix-one/watching.md` in the main checkout (git-ignored, on this machine only). The main checkout is the first path `git worktree list` prints. It holds what GitHub does not: hunches not yet solid enough to file, and where the last shift's attention would have gone next.
 
 Read it after your own look, not before, so it informs your view without replacing it. Agree, disagree, or find it stale. If the file is missing, there is no note yet.
 
@@ -67,20 +65,22 @@ Pick the one piece of work that leaves Potato in the best shape for the effort a
 
 - **Fix a bug** that someone using the app would hit.
 - **Pay down a piece of structural debt** that fits a morning: a guard, a rule moved to where it belongs, a duplicate removed.
-- **Prune:** close what is stale, already fixed, or not worth fixing, with the evidence or the reason on each. A whole shift spent making the list true is a good shift.
+- **Prune:** close what is stale, already fixed, or not worth fixing, with the evidence or the reason on each. A whole shift spent making the list true is a good shift. Its bounds are under "Pruning has bounds" below.
 - **Name a pattern:** when several issues share a cause, write the one issue that names the cause, the fixes tried, and what a real fix looks like. No code changes.
+
+Work that changes code always has an issue. If what you chose has none (a piece of debt you found yourself, a red main), file it first, labeled the way CLAUDE.md asks, saying what is wrong and how it can be seen. The PR then fixes that issue. A hunch from the note is not enough to start a builder on: it becomes an issue with evidence, or it stays a hunch.
 
 Things to weigh. None of these decides alone:
 
 - **Harm first.** Something that loses or corrupts people's rows, or blocks a main flow, outranks everything. CLAUDE.md's severity labels are a good first reading, and a label can be wrong or out of date.
 - **Cause over symptom.** If the bug in front of you is the third of its family, another patch is the wrong fix: the shared cause stays, and each patch adds rules around it. Name the cause instead, or fix the cause if that fits a morning.
-- **Cost of the fix against cost of the problem.** New code is not free. A fix that adds more code, rules, and risk than the problem costs anyone is worse than leaving it, and saying "won't do, because" is a legitimate result. Never for something a person would see go wrong in the app.
+- **Cost of the fix against cost of the problem.** New code is not free. A fix that adds more code, rules, and risk than the problem costs anyone is worse than leaving it, and saying "won't do, because" is a legitimate result. Never for a `sev:high` or `sev:medium` bug, a `tech-debt` issue, or anything a person would see go wrong in the app.
 - **Whose call it is.** Product direction, wording, layout, anything Alex would notice on his phone and have a taste about is his. A quoted ruling or an open question of his in a thread settles it. Leave those, and do not open a `needs-alex` issue for something small.
-- **Size.** The work has to fit one builder in about an hour and a diff a reviewer can hold in their head. When the right work is bigger than that, today's work is cutting it into pieces that fit and writing that down as issues.
+- **Size.** The work has to fit one builder in about an hour and a diff a reviewer can hold in their head. When the right work is bigger than that, today's work is cutting it into pieces that fit and writing that down as issues, four at most.
 - **Age and leftovers.** Old "Follow-ups from #N" issues are checklists of review leftovers. Their unit is one item, or a few in the same code. Most are small. Do not work down one of them morning after morning while better work waits.
 - **Evidence.** Prefer work where the problem can be shown: a failing test, steps that go wrong.
 
-When you have chosen, write two or three sentences: what you are doing, why this and not the runner-up, and what "done" will look like. Those sentences go in your builder's brief and in your final message.
+When you have chosen, write two or three sentences: what you are doing, why this and not the runner-up, and what "done" will look like. Those sentences go in your builder's brief, in the PR body (tell the builder to put them there), and in your final message. On a shift with no PR they go in the issue you write or in the comment on what you close. A final message alone is not a record.
 
 ### Keeping the list honest as you go
 
@@ -90,14 +90,24 @@ These are housekeeping on the way, not the day's work, unless you chose pruning:
 - **Not for this routine** (Alex's call, off limits, too big): add the `fix-one-skip` label and one comment saying why in a sentence, so later shifts do not re-read it. On a checklist, mark the one item instead: add "(fix-one skipped <date>: <reason>)" to its line. Treat a skip under 14 days old as settled unless someone has commented since.
 - **Won't do:** tick the item and add "(won't do <date>: <reason>)", or comment the reason and close the issue as not planned.
 
+### Pruning has bounds
+
+Closing an issue has no reviewer, and Alex does not see it happen, so these are rules, whether you prune for a whole shift or one issue on the way:
+
+- Close only issues labeled `bug`, `chore`, or `tech-debt`. Never an `enhancement`, a `needs-alex` issue, an issue with no label (those are mostly Alex's open questions and asks), or one where Alex has commented and the comment is not a plain yes to closing.
+- "Won't do" keeps its own limit from "Things to weigh": never a `sev:high` or `sev:medium` bug or a `tech-debt` issue. Those close only as already fixed, with the PR that fixed them named and its diff checked.
+- At most ten closes in a shift. Each gets a comment with the evidence or the reason, and closes as not planned unless a PR fixed it.
+- The notification lists every issue number you closed, so Alex can reopen one with a tap.
+- A pruning shift is done when the closes are posted with their evidence and the notification listing them is sent.
+
 ### What the first day taught
 
 Precedent to reason from, not rules:
 
-- **Two shifts patched the same rule twice** (#264, #267: the title card's refresh after a save). About 200 lines, and each review found the next bug of the family. The third shift stopped and wrote #269, which names the shared cause. The third shift was right, and the second should have seen it.
-- **A shift added 135 lines to the deck's paging to save one repeated page read** (#271). It was the next item on an old checklist. Nobody would have noticed the problem, and the code is now harder to read. A structural guard (#250) was waiting behind it.
+- **Two shifts patched the same rule twice** (#264, #267: the title card's refresh after a save). Each review found the next bug of the family. The third shift stopped and wrote #269, which names the shared cause. The third shift was right, and the second should have seen it.
+- **A shift took the next item on an old checklist because it was next** (#271: 135 lines added to the deck's paging so a used-up page is not read twice). The fix was reviewed clean and does what it says. The question nobody asked was whether it was the best use of that morning: no one using the app had reported the problem, and an unguarded boundary between server and browser code (#250) was open the whole time.
 - **Two shifts noticed a checklist item was already fixed and left it unticked,** because nothing told them they could tick it. If the list is wrong and you can see it is wrong, make it right.
-- **A fix shipped on a browser signal that was only ever walked in Chromium** (#267). Potato runs in Safari's engine on a phone. The change was sound, and nobody could say so at the time.
+- **A fix shipped on a browser signal that was only ever walked in Chromium** (#267, whose own PR body lists WebKit as not verified). Potato runs in Safari's engine on a phone, so nobody could say whether the fix works where it is used.
 - **An issue became a growing list of leftovers** (#265), which hides what is and is not fixed. One issue is one symptom.
 
 ## Lines that do not move
@@ -134,10 +144,10 @@ Brief it as you would a capable colleague who was not in the room. It carries:
 - **What and why:** the issue or the piece of debt, your two or three sentences on why this, and what done looks like as two or three things that can be seen (a test that fails on main and passes on the branch, a step in the app and what shows after it).
 - **Reproduce first,** for a bug: make it happen on main, in the running app at 390 by 844 or with a failing test, and keep the output. If it cannot be made to happen after a real attempt, stop and report what was tried. Do not fix a bug that was not seen.
 - **Scope:** what causes this, and nothing beside it. Anything else it finds goes in a "noticed, not touched" list, never in the diff. Ask it to try deleting each thing it added and see whether the checks still pass.
-- **Where to work:** a new worktree at `.claude/worktrees/fix-one-<number>` on a branch `fix-one/<number>-<short-name>` from `origin/main`, with `.env.local` and `.env.development.local` copied from the main checkout. Its own dev server on a free port (`lsof -i :<port>`), PID noted. Test user `fix-one-<number>`. For work with no issue, use today's date as the number.
+- **Where to work:** a new worktree at `.claude/worktrees/fix-one-<number>` on a branch `fix-one/<number>-<short-name>` from `origin/main`, with `.env.local` and `.env.development.local` copied from the main checkout. Its own dev server on a free port (`lsof -i :<port>`), PID noted. Test user `fix-one-<number>`. The number is the issue's: there always is one (see "Choose").
 - **Safari's engine:** a change that leans on how the browser itself behaves (history and Back, events, storage, scrolling, focus, the keyboard, anything offline) is walked in Playwright's `webkit` with an iPhone device as well as Chromium. Use `playwright@1.61.1`, whose browsers are installed here.
 - **The "Lines that do not move" list,** word for word, with the instruction to stop and report if the work turns out to need any of it.
-- **How to finish:** tests, the whole suite, typecheck and lint, its own walk, then push and open the PR the way CLAUDE.md asks. `Fixes #N` when the symptom the issue describes is fixed; on a checklist issue, only when no unticked item is left. It does not merge.
+- **How to finish:** tests, the whole suite, typecheck and lint, its own walk, then push and open the PR the way CLAUDE.md asks, with your sentences on why this work was chosen in the body. `Fixes #N` when the symptom the issue describes is fixed; on a checklist issue, only when no unticked item is left. It does not merge.
 - **The machine rules:** never `pkill` or `killall`, stop only its own server by PID, file moves as standalone commands.
 - **Its report:** what changed, each check and what it showed, which browser engines the walks ran in, the PR number, its judgment calls, and the noticed-not-touched list.
 
@@ -164,16 +174,16 @@ Findings go back to the same builder (SendMessage to its agent id), then a fresh
 
 ## Close out
 
-1. **Issues.** Tick what was fixed, with the PR number, and close a checklist when no unticked item is left. From your team's noticed-not-touched lists and findings outside the PR, file at most two issues, the most severe, after checking they are not already open. One issue is one symptom with its steps. File only what someone saw happen. Never add a new bug to an old issue's thread.
+1. **Issues.** Tick what was fixed, with the PR number, and close a checklist when no unticked item is left. From your team's noticed-not-touched lists and findings outside the PR, file at most two issues, the most severe, after checking they are not already open, each labeled the way CLAUDE.md asks. One issue is one symptom with its steps. File only what someone saw happen: a risk that was only read in the code is one line in your final message, not an issue. Never add a new bug to an old issue's thread. The issue that is the day's work (the one a code change starts from, a pattern issue, the pieces of a split) does not count toward the two.
 2. **Friction with this routine.** If the skill fought the work, or a rule here led you somewhere worse than your judgment would have, file an issue titled "fix-one routine: ..." labeled `chore`, saying what happened. It counts toward the two. You never edit this skill: Alex and a session with him turn friction into changes. For the same reason an open "fix-one routine:" issue is never a shift's work. Read them, since an earlier shift may have hit what you are about to, and leave them open.
 3. **Clean up.** No dev server of this shift still listening, both test users deleted (`bun run dev:user delete`), the worktree removed, the local branch deleted. Leave the worktree and remote branch only when a PR is still open.
 4. **Rewrite the note** (below).
-5. **Tell Alex** with one push notification (the PushNotification tool: load it with ToolSearch if needed), in plain words for a phone: what you did and that it is live, with the PR number; or what you closed or wrote up and why; or what stopped you and what you need from him, in one sentence. If a change leans on browser behaviour and was not walked in WebKit, say so and give the few taps that would check it. A shift that changed nothing sends no notification.
+5. **Tell Alex** with one push notification (the PushNotification tool: load it with ToolSearch if needed), in plain words for a phone: what you did and that it is live, with the PR number; or what you closed (every issue number) or wrote up and why; or what stopped you and what you need from him, in one sentence. If a change leans on browser behaviour and was not walked in WebKit, say so and give the few taps that would check it. A shift that changed nothing sends no notification.
 6. **Final message:** what you looked at, what you chose and why, what happened, and the model this session ran on.
 
 ### The note for tomorrow
 
-Rewrite `.claude/fix-one/watching.md` in the main checkout. This is the one file a shift writes there (create the folder if it is missing). Rewrite it whole. Do not append.
+Rewrite `.claude/fix-one/watching.md` in the main checkout (the first path `git worktree list` prints). This is the one file a shift writes there (create the folder if it is missing). Rewrite it whole. Do not append. If the write is refused, put the note's lines at the end of your final message instead and finish the shift: a refused note never stops one.
 
 - At most fifteen lines.
 - Only what GitHub does not already hold: hunches you could not yet turn into an issue, where your attention would go next and why, something you half-saw and want the next shift to look at properly.
