@@ -594,9 +594,12 @@ function deckUserState(s: UserTitleState | undefined): CardUserState | null {
 /**
  * One TMDB list, read forward from a position. It reads at most
  * MAX_PAGES_PER_STREAM pages per call. A failed read leaves the position
- * where it was, so the next call retries it, unless TMDB refused the request
- * in a way a retry will not change (isPermanentTmdbFailure): then the stream
- * ends, as on a 404, so a list that always fails cannot block the deck.
+ * where it was, so the next call retries it. That holds for a 4xx TMDB will
+ * not change on a retry (isPermanentTmdbFailure) too: it is a bug in our
+ * request or a TMDB incident, and ending the stream on it would read as the
+ * end of the deck (issue 36). A list that has truly run out ends the stream
+ * on its own: TMDB answers a page past the end or a deleted seed title with
+ * a 404, which the client reads as an empty page.
  *
  * The stream walks the list in steps. Step n reads page `order[n - 1]` while
  * the order lasts (the deck's shuffled window of first pages), and page n
@@ -653,14 +656,9 @@ class Stream {
       this.lastPage = Math.min(page.totalPages, TMDB_MAX_PAGE);
       return true;
     } catch (err) {
-      if (isPermanentTmdbFailure(err)) {
-        this.exhausted = true;
-        this.progressed = true;
-        console.warn(`deck: TMDB refused ${streamId(this.spec)} page ${pageNumber} for good, ending that stream:`, err);
-        return false;
-      }
       this.failed = true;
-      console.warn(`deck: TMDB list lookup failed for ${streamId(this.spec)} page ${pageNumber}:`, err);
+      const what = isPermanentTmdbFailure(err) ? "TMDB refused the list lookup" : "TMDB list lookup failed";
+      console.warn(`deck: ${what} for ${streamId(this.spec)} page ${pageNumber}, keeping its place:`, err);
       return false;
     }
   }
