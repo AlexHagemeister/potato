@@ -15,9 +15,10 @@ The rules for building, reviewing, and merging are in CLAUDE.md. They bind this 
 
 You are the orchestrator. You get your bearings, pick the issue, write the briefs, check the results yourself, and merge. You never write the fix.
 
-- You start one builder and, after it, one reviewer per review round. Name `model: "opus"` on every launch (CLAUDE.md, "Builder subagents run on Opus"). Never start an agent on a stronger model in this routine.
+- You start one builder and, after it, one reviewer per review round, on the model CLAUDE.md names for builders and reviewers. Set it on every launch. Never start an agent on a stronger model in this routine.
 - Wait for each agent in the foreground. Nobody is in the conversation, so a turn that ends while an agent is still working stalls the run. When an agent reports back, act on it at once.
-- One agent alive at a time. An agent that has been quiet for 40 minutes, or that returns an error, has failed: go to "When the run cannot finish".
+- One agent alive at a time. An agent that returns an error has failed: go to "When the run cannot finish".
+- The whole run has three hours. Note the time when you start (`date`), and check it at each numbered step. Past three hours, go to "When the run cannot finish".
 - Check by evidence, not by report: read the diff and the CI result yourself before you merge.
 
 ## Outcomes, best first
@@ -29,10 +30,12 @@ You are the orchestrator. You get your bearings, pick the issue, write the brief
 
 ## 1. Before picking
 
-1. Read CLAUDE.md and VISION.md if they are not already in your context.
-2. `gh pr list --search "head:fix-one/"`. If an earlier run left a PR open, finishing it is today's one thing: read its thread, then carry on from step 5 or 6 below. Do not pick a new issue.
-3. Check the latest CI run on main (`gh run list --branch main --limit 1`). If it failed, fixing main is today's one thing: brief the builder on that failure in place of an issue.
-4. `gh pr list`. Note the files each open PR touches. Issues in that code are off the table today.
+1. `git fetch origin`, then read CLAUDE.md, VISION.md, and this skill as they are on `origin/main` (`git show origin/main:<path>`). The checkout you start in may be on another branch or behind. Never switch branches or change files in the main checkout: other sessions may be working in it.
+2. `gh pr list --search "head:fix-one/"`. If an earlier run left a PR open, read its thread.
+   - If its newest comment is the routine's own note saying it waits on Alex, and he has not answered since, leave it and go on to pick a new issue.
+   - Otherwise finishing it is today's one thing. Yesterday's builder is gone, so start one new builder, briefed as in step 3 plus the PR's thread and its branch, then carry on from step 5. Do not pick a new issue.
+3. Check CI on main: `gh run list --branch main --workflow ci --event push --limit 1 --json conclusion,headSha,databaseId`. If it failed, fixing main is today's one thing: brief the builder on that failure in place of an issue. If that builder cannot fix it, report outcome 3 and stop: do not merge anything onto a red main.
+4. See who else is working. `gh pr list` and the files each open PR touches, `git worktree list`, and branches pushed in the last two days (`git for-each-ref --sort=-committerdate refs/remotes/origin --format='%(committerdate:short) %(refname:short)'`). Issues in code that another session's PR or fresh branch touches are off the table today.
 
 ## 2. Pick one
 
@@ -42,7 +45,7 @@ Leave out, without reading:
 
 - issues labeled `enhancement` or `needs-alex`
 - issues with no `bug`, `chore`, or `tech-debt` label (these are product questions)
-- issues labeled `fix-one-skip` whose newest comment is under 14 days old
+- issues labeled `fix-one-skip` whose newest comment is the routine's own skip note and is under 14 days old (a later comment from anyone means read it again)
 
 Read the rest from the top, each in full with its comments, and the code it names. Take the first one that passes every test:
 
@@ -51,9 +54,11 @@ Read the rest from the top, each in full with its comments, and the code it name
 3. **Nobody else is in that code.** No open PR touches the files the fix will change.
 4. **It fits one run.** One builder can reproduce it, fix it, test it, and walk it in about an hour.
 
-An old "Follow-ups from #N" issue is a checklist. Its unit of work is one unticked item, or a few that live in the same code. Apply the tests to the item, not the whole issue.
+An old "Follow-ups from #N" issue is a checklist. Its unit of work is one unticked item, or a few that live in the same code. Apply the tests to the item, not the whole issue. Rank a checklist by its worst unticked item, judged by CLAUDE.md's severity definitions, not by the label the issue carries: a checklist of small leftovers waits behind a real `sev:medium` bug.
 
-When an issue fails a test, add the `fix-one-skip` label and one comment that opens with "Agent:" and says in a sentence which test failed and why. If it already carries the label, add the comment only when your reason is new. This is what keeps tomorrow's run from re-reading it. Do not open a `needs-alex` issue for a skipped issue.
+When an issue fails a test, add the `fix-one-skip` label and one comment, written the way CLAUDE.md asks of every agent comment, that says in a sentence which test failed and why. If it already carries the label, add the comment only when your reason is new. This is what keeps tomorrow's run from re-reading it. Do not open a `needs-alex` issue for a skipped issue.
+
+When one item of a checklist fails a test, do not label the issue. Edit the issue body and add to the end of that item's line "(fix-one skipped <date>: <reason>)", leaving it unticked. Later runs pass over an item marked that way for 14 days. Label the whole issue only when every unticked item is marked.
 
 Stop reading after eight issues. If none passed, it is an idle day.
 
@@ -71,11 +76,11 @@ Code that writes or deletes users' rows is in scope (Alex, 2026-12-03), with the
 
 ## 3. Brief the builder
 
-Start one builder (Agent tool, `model: "opus"`, foreground). The brief carries:
+Start one builder (Agent tool, foreground). The brief carries:
 
 - **The issue**, by number, and for a checklist issue the exact items. Tell it to read the issue and its comments in full.
 - **What fixed means:** two or three checks you wrote before the build, each one something that can be seen: a test that fails on main and passes on the branch, a step in the app and what shows after it.
-- **Where to work:** a new worktree at `.claude/worktrees/fix-one-<issue number>` on a branch named `fix-one/<issue number>-<short-name>`, cut from `origin/main`. Copy `.env.local` and `.env.development.local` from the main checkout into it (CLAUDE.md note, 2026-11-07). Run the dev server on a port of its own and note the server's PID. Walk as the test user `fix-one-<issue number>`.
+- **Where to work:** a new worktree at `.claude/worktrees/fix-one-<issue number>` on a branch named `fix-one/<issue number>-<short-name>`, cut from `origin/main`. Copy `.env.local` and `.env.development.local` from the main checkout into it (CLAUDE.md note, 2026-11-07). Run the dev server on a port nothing else is using (check with `lsof -i :<port>`) and note the server's PID. Walk as the test user `fix-one-<issue number>`.
 - **Reproduce first.** Before changing anything, make the bug happen on main, in the running app at 390 by 844 or with a failing test, and keep the output. If it cannot be made to happen after a real attempt, stop and report what was tried. Do not fix a bug that was not seen.
 - **Scope.** Fix what causes this issue and nothing beside it. Anything else broken goes into a "noticed, not touched" list in the report, never into the diff.
 - **The "Never" list above**, word for word, with the instruction to stop and report if the fix turns out to need any of it.
@@ -85,28 +90,33 @@ Start one builder (Agent tool, `model: "opus"`, foreground). The brief carries:
 
 ## 4. If the bug would not reproduce
 
-Read the builder's evidence. If it holds, comment it on the issue (opening with "Agent:") and close the issue as not planned, or tick the item on a checklist issue. If the attempt was thin, add `fix-one-skip` with the reason and leave it open. Either way the run ends here: go to step 7.
+Read the builder's evidence. If it holds, comment it on the issue and close the issue as not planned, or tick the item on a checklist issue. If the attempt was thin, add `fix-one-skip` with the reason and leave it open. Either way the run ends here: go to step 7.
 
 ## 5. Review
 
-Pick the tier from CLAUDE.md by what the diff touches: the full review for code that writes or deletes users' rows, the lighter one for a small fix, the targeted one otherwise. Start a fresh reviewer (`model: "opus"`, foreground). Give it the PR number, the issue, and your checks from step 3. Never give it the builder's report or reasoning. Tell it to go looking for where the fix fails, and to post its findings on the PR.
+Pick the tier from CLAUDE.md by what the diff touches: the full review for code that writes or deletes users' rows, the lighter one for a small fix, the targeted one otherwise. Start a fresh reviewer (foreground). Give it the PR number, the issue, and your checks from step 3. Never give it the builder's report or reasoning. Tell it to go looking for where the fix fails, and to post its findings on the PR.
+
+The reviewer's brief also carries its setup, because it walks the app too: it works in the builder's worktree without changing files, runs its own dev server on a free port (the builder's server is stopped by then: confirm it), walks as the test user `fix-one-<issue number>-review`, stops its server by PID when done, and never runs `pkill` or `killall`.
 
 Findings go back to the same builder (SendMessage to its agent id), then a fresh reviewer re-checks only the fixes. After three rounds without a clean review: small nits get fixed and merged, a real disagreement ends the run at outcome 3.
 
 ## 6. Merge and prove it
 
 1. Read the diff yourself (`gh pr diff`). Confirm nothing in it is on the "Never" list or off the issue's path.
-2. Wait for CI to pass (`gh pr checks <n> --watch`). A red check goes back to the builder once. If it is red again, outcome 3.
+2. Wait for CI to pass. Just after a push `gh pr checks <n>` can say no checks are reported: wait until they appear, then run `gh pr checks <n> --watch --fail-fast` with a 20-minute timeout on the command. A red check goes back to the builder once. If it is red again, or CI never finishes, outcome 3.
 3. Squash merge and delete the branch. Note the merge commit's SHA.
 4. Prove it is live. Ask production which commit it runs: `curl -s https://potato-lac.vercel.app/api/version`. Check every minute, for up to ten minutes, until `sha` equals the merge commit. Never report a fix as live on anything less.
-5. If production never reports the commit, or the Vercel deployment failed (`vercel ls`), open a PR that reverts the merge, merge it once CI passes, confirm production reports the revert, and reopen the issue with what happened. That is outcome 3.
+5. If production never reports the commit, look at the deployment (`vercel ls`, run from the main checkout, which is the one linked to Vercel).
+   - The deployment failed: open a PR that only reverts the merge (`gh pr revert <n>`), merge it once CI passes, and check production the same way, for up to ten minutes. A pure revert of the run's own merge needs no review: it restores code that was already reviewed. Reopen the issue with what happened.
+   - There is no failed deployment (Vercel is slow or down), or the revert does not show up either: change nothing more.
+   - Either way this is outcome 3, and the notification says exactly which state production is in.
 
 ## 7. Close out
 
 1. On a checklist issue, tick the items that were fixed, each with the PR number. Close the issue when no unticked item is left.
 2. From the builder's noticed-not-touched list, file at most two issues, the most severe, after checking they are not already open. Label each the way CLAUDE.md says (`bug` with one severity, or `tech-debt`, or `chore`). The cap keeps the routine from filling the heap faster than it empties it.
-3. Clean up: stop the dev server by its PID, run `bun run dev:user delete fix-one-<issue number>`, remove the worktree, and delete the local branch. Leave the worktree and the remote branch in place only when a PR is still open.
-4. Tell Alex, with one push notification, in plain words for a phone:
+3. Clean up: confirm no dev server of this run is still listening (stop any by its PID), run `bun run dev:user delete` for `fix-one-<issue number>` and `fix-one-<issue number>-review`, remove the worktree, and delete the local branch. Leave the worktree and the remote branch in place only when a PR is still open.
+4. Tell Alex, with one push notification (the PushNotification tool: load it with ToolSearch if it is not loaded), in plain words for a phone:
    - outcome 1: what was broken and that the fix is live, with the PR number
    - outcome 2: which issue was closed and why
    - outcome 3: what stopped the merge and what he is being asked, in one sentence
@@ -115,10 +125,10 @@ Findings go back to the same builder (SendMessage to its agent id), then a fresh
 
 ## When the run cannot finish
 
-A builder that fails, a command the permission classifier denies twice, or anything else that stops the run: do not start a second builder and do not repair the fix by hand. If a PR exists, comment where things stand (opening with "Agent:") and leave it open for tomorrow's run to pick up. If none exists, clean up as in step 7. Then report outcome 3.
+A builder that fails, a command the permission classifier denies twice, or anything else that stops the run: do not start a second builder and do not repair the fix by hand. If a PR exists, comment where things stand and leave it open for tomorrow's run to pick up. When what it waits on is Alex, say so in that comment in the words "waiting on Alex", so tomorrow's run leaves it alone. If none exists, clean up as in step 7. Then report outcome 3.
 
 ## Hard rules
 
 - One issue per run. A second problem found on the way is a line in a list, never part of the diff.
-- Every comment, issue, and PR body opens with "Agent:". The repo is public: nothing personal goes into any of them.
+- Everything the run writes on GitHub follows CLAUDE.md's environment notes: how agent-written text must open, and that the repo is public.
 - The routine never opens a `needs-alex` issue for something small. If a run meets a question that is truly Alex's (product direction, an invariant, something hard to undo), it says so in the notification and on the issue it concerns.
