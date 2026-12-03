@@ -1,0 +1,39 @@
+name: fix-one-guard
+
+# The morning fix-one routine works on branches named fix-one/... and merges on
+# its own. This check fails any PR from such a branch that touches a file the
+# routine may never change (.claude/skills/fix-one/RULES.md lists them).
+#
+# pull_request_target runs this file as it is on main, so a PR cannot switch
+# the check off by editing it. It never checks out or runs the PR's code: it
+# only asks GitHub for the names of the changed files.
+on:
+  pull_request_target:
+
+permissions:
+  pull-requests: read
+
+jobs:
+  guard:
+    name: fix-one-guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse protected files on a fix-one branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          case "$HEAD_REF" in
+            fix-one/*) ;;
+            *) echo "Not a fix-one branch. Nothing to check."; exit 0 ;;
+          esac
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          bad=$(printf '%s\n' "$files" | grep -E '^(VISION\.md|CLAUDE\.md|\.claude/skills/fix-one/RULES\.md|\.github/|drizzle/)' || true)
+          if [ -n "$bad" ]; then
+            echo "A fix-one branch may not change these files:"
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+          echo "No protected file touched."
