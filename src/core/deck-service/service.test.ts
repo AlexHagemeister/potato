@@ -570,25 +570,87 @@ describe("getDeck: failures", () => {
     expect(cardsOf(page).map((c) => c.imdb.kind)).toEqual(["unavailable", "unavailable", "unavailable"]);
   });
 
-  test("a list TMDB refuses for good ends that stream, so it never blocks the deck as the last one left", async () => {
+  test("one list TMDB refuses for good: the page serves the others, and the cursor keeps the refused stream's place", async () => {
     const w = world({
       lists: { "popular:movie": [range("movie", 1, 5)], "popular:tv": [range("tv", 1, 5)] },
       refusedLists: new Set(["popular:tv"]),
     });
     const { page } = await deck(w, { mode: "popular" });
     expect(keysOf(cardsOf(page))).toEqual(range("movie", 1, 5).map(formatTitleKey));
-    expect((page as { nextCursor: string | null }).nextCursor).toBeNull();
-    // A transient failure on the same list keeps its place instead (the test above), so an outage never ends it.
+    // Refused is not run out (issue 36): a 4xx is a request bug or a TMDB incident, so the stream keeps its place, as on an outage.
+    const state = decodeCursor((page as { nextCursor: string }).nextCursor);
+    if (typeof state === "string") throw new Error(state);
+    expect(state.positions.get("popular:tv")).toEqual({ page: 1, offset: 0 });
+  });
+
+  test("a list refused for good at a page boundary keeps its place there, never reading as the end of the list", async () => {
+    const w = world({
+      lists: { "popular:movie": [range("movie", 1, 5), range("movie", 6, 5)] },
+      refusedLists: new Set(["popular:movie#2"]),
+    });
+    const { page, service } = await deck(w, moviesOnly);
+    expect(keysOf(cardsOf(page))).toEqual(range("movie", 1, 5).map(formatTitleKey));
+    const cursor = (page as { nextCursor: string | null }).nextCursor;
+    expect(cursor).not.toBeNull();
+    const state = decodeCursor(cursor);
+    if (typeof state === "string") throw new Error(state);
+    expect(state.positions.get("popular:movie")).toEqual({ page: 2, offset: 0 });
     w.refusedLists = new Set();
-    w.failingLists = new Set(["popular:tv"]);
-    await expect(fakeService(w).service.getDeck(USER, { mode: "popular", filters: { mediaTypes: ["tv"] } })).rejects.toThrow(
-      /every TMDB list lookup failed/,
-    );
+    const next = await service.getDeck(USER, { ...moviesOnly, cursor });
+    if (!next.ok) throw new Error("expected ok");
+    expect(keysOf(cardsOf(next.value))).toEqual(range("movie", 6, 5).map(formatTitleKey));
   });
 
   test("titles TMDB refuses for good never count as an outage, even a final page of three", async () => {
     const w = world({ lists: { "popular:movie": [range("movie", 1, 3)] }, refusedDetails: new Set(["movie:1", "movie:2", "movie:3"]) });
     const { page } = await deck(w, moviesOnly);
+    expect(cardsOf(page)).toEqual([]);
+    expect((page as { nextCursor: string | null }).nextCursor).toBeNull();
+  });
+
+  test("every live list refused for good is an error, not the end of the deck (issue 36): it throws, and ends no stream", async () => {
+    // A request bug (say a rejected watch_region) or a TMDB incident answering 4xx to every list.
+    const w = world({
+      lists: { "popular:movie": [range("movie", 1, 5)], "popular:tv": [range("tv", 1, 5)] },
+      refusedLists: new Set(["popular:movie", "popular:tv"]),
+    });
+    await expect(fakeService(w).service.getDeck(USER, { mode: "popular" })).rejects.toThrow(/every TMDB list lookup failed/);
+    // Refused and down together: still nothing moved, so still an error.
+    w.refusedLists = new Set(["popular:movie"]);
+    w.failingLists = new Set(["popular:tv"]);
+    await expect(fakeService(w).service.getDeck(USER, { mode: "popular" })).rejects.toThrow(/every TMDB list lookup failed/);
+    // Once TMDB answers again, the same request deals both lists from their start.
+    w.refusedLists = new Set();
+    w.failingLists = new Set();
+    const { page } = await deck(w, { mode: "popular" });
+    expect(new Set(keysOf(cardsOf(page)))).toEqual(new Set([...range("movie", 1, 5), ...range("tv", 1, 5)].map(formatTitleKey)));
+  });
+
+  test("a list refused for good as the last live stream is an error too, and its place in the cursor survives", async () => {
+    const w = world({
+      lists: { "popular:movie": [range("movie", 1, 5)], "popular:tv": [range("tv", 1, 25)] },
+      failingLists: new Set(["popular:tv"]),
+    });
+    // Movies run out while TV is down, so the cursor holds TV at its start and movies as ended.
+    const { page, service } = await deck(w, { mode: "popular" });
+    const cursor = (page as { nextCursor: string }).nextCursor;
+    const state = decodeCursor(cursor);
+    if (typeof state === "string") throw new Error(state);
+    expect(state.positions.get("popular:movie")).toEqual({ page: 0, offset: 0 });
+    expect(state.positions.get("popular:tv")).toEqual({ page: 1, offset: 0 });
+    w.failingLists = new Set();
+    w.refusedLists = new Set(["popular:tv"]);
+    await expect(service.getDeck(USER, { mode: "popular", cursor })).rejects.toThrow(/every TMDB list lookup failed/);
+    w.refusedLists = new Set();
+    const next = await service.getDeck(USER, { mode: "popular", cursor });
+    if (!next.ok) throw new Error("expected ok");
+    expect(keysOf(cardsOf(next.value))).toEqual(range("tv", 1, 20).map(formatTitleKey));
+  });
+
+  test("a deck that has truly run out still reads as finished: lists TMDB answers with a 404 end quietly", async () => {
+    // The client resolves a 404 (a page past the end, a deleted seed title) to an empty page, as a list missing here does.
+    const w = world({ lists: {} });
+    const { page } = await deck(w, { mode: "popular" });
     expect(cardsOf(page)).toEqual([]);
     expect((page as { nextCursor: string | null }).nextCursor).toBeNull();
   });
@@ -1190,7 +1252,7 @@ describe("getDeck: a fresh deal each new deck", () => {
     expect(calls.lists[0].page).toBe(order("retry")[0]);
   });
 
-  test("a list TMDB refuses for good on its first shuffled page ends that stream, and the deck still deals", async () => {
+  test("a list TMDB refuses for good on its first shuffled page keeps its place, and the deck still deals", async () => {
     const lists = { "popular:movie": listOf(3), "deep_cuts:movie": [range("movie", 5001, 20)] };
     const w = world({ lists, shuffleSeed: "s1", refusedLists: new Set(["popular:movie"]) });
     const { page, calls } = await deck(w, { filters: { mediaTypes: ["movie"] } });
