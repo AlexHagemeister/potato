@@ -88,6 +88,12 @@ describe("a friend's lists", () => {
     if (!page.ok) throw new Error("expected a page");
     expect(page.value.rows.every((r) => r.review === null && r.rating === 8)).toBe(true);
     expect(reads).toEqual([{ userId: "blake-id", status: "seen", options: { filters: undefined, sort: "rating_asc", cursor: "next", servicesOf: "me" } }]);
+    // The key the first page gave still names the account: the page comes. Any other key: nobody.
+    expect((await lists.getFriendListRows("me", "blake", "seen", { key: BLAKE.key })).ok).toBe(true);
+    for (const key of ["x".repeat(32), "", null, 5]) {
+      expect(await lists.getFriendListRows("me", "blake", "seen", { key })).toEqual(NOBODY);
+    }
+    reads.length = 1;
     for (const status of ["skipped", "", null, 3]) {
       const refused = await lists.getFriendListRows("me", "blake", status, {});
       expect(refused.ok === false && refused.error.code).toBe("invalid_list_query");

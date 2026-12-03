@@ -39,14 +39,17 @@ export interface FriendListsApi {
   getFriendLists(userId: unknown, username: unknown, options?: { filters?: DeckFilters; sorts?: unknown }): Promise<Result<FriendLists>>;
   /**
    * One more page of one of the friend's lists, under the same filters and
-   * sort as the page before. Errors: `person_not_found`, and the list reads'
+   * sort as the page before. With `key` (the friend's Person.key, as the first
+   * page gave it), the username must still belong to that account: after a
+   * rename, a name another friend took is `person_not_found`, so their rows
+   * never continue the first friend's list. Errors: `person_not_found`, and the list reads'
    * own (a cursor from another sort is `invalid_list_query`).
    */
   getFriendListRows(
     userId: unknown,
     username: unknown,
     status: unknown,
-    options?: { filters?: DeckFilters; sort?: unknown; cursor?: string | null },
+    options?: { filters?: DeckFilters; sort?: unknown; cursor?: string | null; key?: unknown },
   ): Promise<Result<ListRowsPage>>;
 }
 
@@ -100,10 +103,11 @@ export function createFriendLists(deps: {
     userId: unknown,
     username: unknown,
     status: unknown,
-    options: { filters?: DeckFilters; sort?: unknown; cursor?: string | null } = {},
+    options: { filters?: DeckFilters; sort?: unknown; cursor?: string | null; key?: unknown } = {},
   ): Promise<Result<ListRowsPage>> {
     const found = await findFriend(userId, username);
     if (!found.ok) return found;
+    if (options.key !== undefined && options.key !== found.value.person.key) return fail({ code: "person_not_found" });
     if (!(LIST_STATUSES as readonly unknown[]).includes(status)) {
       return fail({ code: "invalid_list_query", message: `status must be one of ${LIST_STATUSES.join(", ")}` });
     }

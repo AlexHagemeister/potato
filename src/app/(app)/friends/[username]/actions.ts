@@ -15,10 +15,10 @@ const FAILED = "Couldn't load more. Try again.";
 
 /**
  * The next page of one of a friend's lists, under the same filters and sort as the page before. `gone` when the
- * person is no longer a friend the reader can see (unfriended, or renamed): the screen sends the reader back.
+ * person is no longer a friend the reader can see (unfriended, or the username now belongs to another account): the screen sends the reader back.
  */
 export async function loadMoreFriendListAction(
-  username: string,
+  friend: { username: string; key: string },
   status: ListStatus,
   cursor: string,
   choice: FilterChoice,
@@ -27,7 +27,8 @@ export async function loadMoreFriendListAction(
   try {
     const user = await getCurrentUserForRequest();
     if (!user) return { ok: false, error: "You're signed out. Sign in again." };
-    const result = await getFriendListRows(user.id, username, status, {
+    const result = await getFriendListRows(user.id, friend?.username, status, {
+      key: friend?.key ?? null,
       cursor,
       filters: toDeckFilters(normalizeFilterChoice(choice), new Date()),
       sort,

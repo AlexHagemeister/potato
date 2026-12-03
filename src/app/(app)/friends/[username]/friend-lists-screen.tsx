@@ -117,7 +117,7 @@ export function FriendListsScreen({
     setError(null);
     let result: Awaited<ReturnType<typeof loadMoreFriendListAction>>;
     try {
-      result = await loadMoreFriendListAction(friend.username, status, nextCursor, loadedFilters, first.sort);
+      result = await loadMoreFriendListAction({ username: friend.username, key: friend.key }, status, nextCursor, loadedFilters, first.sort);
     } catch {
       result = { ok: false, error: "Couldn't load more. Try again." };
     }
