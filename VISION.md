@@ -111,6 +111,8 @@ The test case: you talk about a movie you just watched with your AI, then say "t
 
 Potato runs as a web app saved to the iPhone home screen. It feels like a native app: fast, one-handed, no visible page loads, nothing that looks like a website.
 
+Potato sounds fun. Its words are lighthearted and a little silly, and potato puns are welcome where they fit. When something matters, such as what other people can see or what went wrong, it says so plainly.
+
 ## Invariants
 
 Each invariant carries its reason. Work items cite them by number.
