@@ -13,7 +13,7 @@ import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions
 
 /** What a friend can see, in one line (VISION § Friends, and Alex's ruling of 2026-12-02 that friends see reviews: issue 229). */
 const WHAT_FRIENDS_SEE =
-  "Friends see your Watchlist, your Seen list with your ratings and reviews, and your Passed list. Never your skipped titles or your settings.";
+  "Friends see your Watchlist, your Seen list with your ratings, your Passed list, and your reviews. Never your skipped titles or your settings.";
 
 /** How long typing must pause before a search goes out. */
 const SEARCH_PAUSE_MS = 250;
