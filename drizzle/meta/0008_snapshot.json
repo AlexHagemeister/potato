@@ -1,5 +1,5 @@
 {
-  "id": "560fb85f-4198-47ee-9ade-ba3f0f4f1033",
+  "id": "fada7419-a9d0-4545-b4e5-c471e564762d",
   "prevId": "c4972fd8-2f59-40d8-9793-e83e57f6c495",
   "version": "7",
   "dialect": "postgresql",
@@ -673,7 +673,7 @@
         },
         "title_status_review_visibility_check": {
           "name": "title_status_review_visibility_check",
-          "value": "\"title_status\".\"review_visibility\" in ('private')"
+          "value": "\"title_status\".\"review_visibility\" in ('private', 'friends')"
         },
         "title_status_skip_until_iff_skipped_check": {
           "name": "title_status_skip_until_iff_skipped_check",
@@ -799,45 +799,6 @@
           "value": "\"user_settings\".\"country\" ~ '^[A-Z]{2}$'"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.username_asks": {
-      "name": "username_asks",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "asked_at": {
-          "name": "asked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "username_asks_user_id_users_id_fk": {
-          "name": "username_asks_user_id_users_id_fk",
-          "tableFrom": "username_asks",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.usernames": {

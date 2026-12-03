@@ -45,15 +45,16 @@ import {
   type CardIntent,
   type StatusColumns,
 } from "./transitions";
-import type {
-  ActionOptions,
-  ActionOutcome,
-  MoveRequest,
-  RatingReviewPatch,
-  ShownRatingReview,
-  SortOptions,
-  TitleRecord,
-  UndoInput,
+import {
+  NEW_REVIEW_VISIBILITY,
+  type ActionOptions,
+  type ActionOutcome,
+  type MoveRequest,
+  type RatingReviewPatch,
+  type ShownRatingReview,
+  type SortOptions,
+  type TitleRecord,
+  type UndoInput,
 } from "./types";
 import { parseTitleRecord, validateTitleRef } from "./validate";
 
@@ -167,6 +168,8 @@ function guardSql(guard: CardGuard, now: Date): SQL {
  * One upsert under the composite primary key. A title has one row per user,
  * so writing a status moves the title off whatever list it was on (VISION
  * invariant 3). created_at keeps the first time the user acted on the title.
+ * A write to Seen sets the review's visibility (StatusColumns.reviewVisibility).
+ * Any other write leaves it: a new row takes the column's default.
  *
  * It changes an existing row only while the card guard allows that row.
  * Otherwise it writes nothing and returns no row. The condition sits in ON
@@ -177,14 +180,16 @@ function upsertWrite(userId: string, ref: TitleId, c: StatusColumns, now: Date, 
   const guard = sql`where ${guardSql(cardGuard, now)}`;
   return sql`
     insert into title_status as t
-      (user_id, media_type, tmdb_id, status, rating, review, skip_until, created_at, updated_at)
+      (user_id, media_type, tmdb_id, status, rating, review, review_visibility, skip_until, created_at, updated_at)
     values
       (${userId}, ${ref.mediaType}, ${ref.tmdbId}, ${c.status}, ${c.rating}, ${c.review},
+       ${c.reviewVisibility === null ? sql`default` : sql`${c.reviewVisibility}`},
        ${iso(c.skipUntil)}, ${now.toISOString()}, ${now.toISOString()})
     on conflict (user_id, media_type, tmdb_id) do update set
       status = excluded.status,
       rating = excluded.rating,
       review = excluded.review,
+      review_visibility = coalesce(${c.reviewVisibility}::text, t.review_visibility),
       skip_until = excluded.skip_until,
       updated_at = excluded.updated_at
     ${guard}
@@ -321,6 +326,11 @@ async function shownRefused(userId: string, ref: TitleId, before: TitleRecord | 
  * Seen, the result is wrong_state, or not_found when it is on no list. So an
  * edit never overwrites a rating or review the user did not see. The check is
  * the same one removeRatingReview makes.
+ *
+ * The review's visibility stays as it is, with one exception: a review
+ * written on a row that had none is a new review, so it takes
+ * NEW_REVIEW_VISIBILITY. Changing the words of a review, changing the rating,
+ * or clearing the review never changes who may read it (issue 229).
  */
 export async function updateRatingReview(
   userId: string,
@@ -339,6 +349,10 @@ export async function updateRatingReview(
   const sets: SQL[] = [];
   if (planned.value.rating !== undefined) sets.push(sql`rating = ${planned.value.rating}`);
   if ("review" in planned.value) sets.push(sql`review = ${planned.value.review ?? null}`);
+  // In SET, `review` on the right is the row's review before this write.
+  if (typeof planned.value.review === "string") {
+    sets.push(sql`review_visibility = case when review is null then ${NEW_REVIEW_VISIBILITY} else review_visibility end`);
+  }
   sets.push(sql`updated_at = ${now.toISOString()}`);
   const { userId: u, ref: r } = ids.value;
   const { before, written } = await withPrevious(
@@ -367,6 +381,7 @@ export async function moveTitle(
   const now = options.now ?? new Date();
   const c = planned.value.columns;
   const set = sql`status = ${c.status}, rating = ${c.rating}, review = ${c.review},
+    review_visibility = coalesce(${c.reviewVisibility}::text, review_visibility),
     skip_until = ${iso(c.skipUntil)}, updated_at = ${now.toISOString()}`;
   return guardedUpdate(ids.value.userId, ids.value.ref, planned.value.from, set);
 }

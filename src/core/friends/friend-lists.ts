@@ -11,8 +11,9 @@
 //     holds. Nothing a client sends (a cursor, a key) stands in for that check.
 //   - The lists are the three VISION names. Skipped titles are no list, so
 //     they are never read, and neither are the friend's settings.
-//   - Their reviews are left out of every row (they reach friends through
-//     the card, issue 229). The rating stays: it is what the Seen list shows.
+//   - Their reviews are left out of every row: they reach friends through
+//     the card (on-title.ts, issue 229), under that file's visibility rule.
+//     The rating stays: it is what the Seen list shows.
 //   - The filters and sorts are the ones your own lists take. "My rating" on
 //     their Seen list sorts by their rating, the one the row shows. "On my
 //     services" means the reader's services, not the friend's.

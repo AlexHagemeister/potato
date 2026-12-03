@@ -17,9 +17,12 @@ import type { MoveRequest } from "./types";
 const now = new Date("2026-11-06T12:00:00.000Z");
 
 describe("columnsFor: every card action sets all four status columns", () => {
-  test("watchlist and passed clear rating, review, and skipUntil", () => {
+  test("watchlist and passed clear rating, review, and skipUntil, and leave the review's visibility alone", () => {
     for (const status of ["watchlist", "passed"] as const) {
-      expect(columnsFor({ status }, now)).toEqual({ ok: true, value: { status, rating: null, review: null, skipUntil: null } });
+      expect(columnsFor({ status }, now)).toEqual({
+        ok: true,
+        value: { status, rating: null, review: null, skipUntil: null, reviewVisibility: null },
+      });
     }
   });
 
@@ -29,13 +32,14 @@ describe("columnsFor: every card action sets all four status columns", () => {
     if (!result.ok) return;
     expect(result.value.rating).toBeNull();
     expect(result.value.review).toBeNull();
+    expect(result.value.reviewVisibility).toBeNull();
     expect(result.value.skipUntil!.getTime() - now.getTime()).toBe(SKIP_DAYS * 24 * 60 * 60 * 1000);
   });
 
-  test("seen carries the rating and review and clears skipUntil", () => {
+  test("seen carries the rating and review, clears skipUntil, and makes the review one friends may read (issue 229)", () => {
     expect(columnsFor({ status: "seen", rating: 4, review: "Good." }, now)).toEqual({
       ok: true,
-      value: { status: "seen", rating: 4, review: "Good.", skipUntil: null },
+      value: { status: "seen", rating: 4, review: "Good.", skipUntil: null, reviewVisibility: "friends" },
     });
   });
 
@@ -43,7 +47,7 @@ describe("columnsFor: every card action sets all four status columns", () => {
     for (const review of [undefined, null, "", "  "]) {
       expect(columnsFor({ status: "seen", rating: 0.5, review }, now)).toEqual({
         ok: true,
-        value: { status: "seen", rating: 0.5, review: null, skipUntil: null },
+        value: { status: "seen", rating: 0.5, review: null, skipUntil: null, reviewVisibility: "friends" },
       });
     }
   });
@@ -146,7 +150,10 @@ describe("list moves", () => {
   test("Watchlist to Seen needs a rating and keeps the review", () => {
     expect(planMove({ from: "watchlist", to: "seen", rating: 5, review: "Loved it." })).toEqual({
       ok: true,
-      value: { from: "watchlist", columns: { status: "seen", rating: 5, review: "Loved it.", skipUntil: null } },
+      value: {
+        from: "watchlist",
+        columns: { status: "seen", rating: 5, review: "Loved it.", skipUntil: null, reviewVisibility: "friends" },
+      },
     });
     expect(planMove({ from: "watchlist", to: "seen" } as unknown as MoveRequest)).toMatchObject({
       ok: false,
@@ -157,7 +164,7 @@ describe("list moves", () => {
   test("Passed to Watchlist clears everything else", () => {
     expect(planMove({ from: "passed", to: "watchlist" })).toEqual({
       ok: true,
-      value: { from: "passed", columns: { status: "watchlist", rating: null, review: null, skipUntil: null } },
+      value: { from: "passed", columns: { status: "watchlist", rating: null, review: null, skipUntil: null, reviewVisibility: null } },
     });
   });
 

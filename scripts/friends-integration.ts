@@ -1,4 +1,4 @@
-// Integration checks for Friends against the real tables (issue 224).
+// Integration checks for Friends against the real tables (issues 224, 225, and 229).
 //
 // Runs only against potato_dev, never production:
 //   bun run test:db:friends
@@ -295,7 +295,11 @@ try {
   assert.deepEqual(seen.value.lists.seen.rows.map((r) => r.rating), [6.5, 9], "their ratings, in their rating's order");
   const sent = JSON.stringify(seen.value);
   assert.ok(!sent.includes("private words"), "no review leaves core");
-  assert.ok(!sent.includes(B.id) && !sent.includes("606"), "no account id and no skipped title leave core");
+  assert.ok(!sent.includes(B.id), "no account id leaves core");
+  // By the rows themselves, not a search of the text: the digits 606 can turn up in a key or a time.
+  const everyRow = Object.values(seen.value.lists).flatMap((list) => list.rows);
+  assert.deepEqual(everyRow.map((r) => r.tmdbId).sort((a, b) => a - b), [603, 604, 605, 1396], "no skipped title leaves core");
+  assert.ok(everyRow.every((r) => r.status !== ("skipped" as string)));
   check("a friend reads the Watchlist, Seen with ratings, and Passed: no reviews, no Skipped titles, no account id");
 
   // Everyone who is not a friend right now gets the same answer, on a first page and on a later one.
@@ -320,6 +324,52 @@ try {
   assert.deepEqual(await friendLists.getFriendLists(A.id, handle("d")), NOBODY);
   check("a declined request, a pending one, a stranger, yourself, no feature, and nobody read nothing");
 
+  // 10c. Friends' ratings and reviews on a card (issue 229). A and B are friends. B's rows above were written
+  // around core, so they hold the column's default visibility, 'private', as every row from before issue 229 does.
+  const MATRIX = { mediaType: "movie", tmdbId: 604 } as const;
+  const ASKED = [
+    { mediaType: "movie", tmdbId: 603 }, // B: Watchlist
+    MATRIX, // B: Seen, 9, a private review
+    { mediaType: "tv", tmdbId: 1396 }, // B: Seen, 6.5, no review
+    { mediaType: "movie", tmdbId: 1396 }, // nobody: the same TMDB ID as a series is another title
+    { mediaType: "movie", tmdbId: 605 }, // B: Passed
+    { mediaType: "movie", tmdbId: 606 }, // B: Skipped
+    { mediaType: "movie", tmdbId: 700 }, // C: Seen. C is not A's friend.
+  ];
+  const onTitles = async (who: string, refs: unknown = ASKED) => friends.getFriendsOnTitles(who, refs);
+  const bRated = (review: string | null) => ({ username: handle("b"), name: B.name, rating: 9, review });
+  assert.deepEqual(await onTitles(A.id), {
+    ok: true,
+    value: [
+      { ...MATRIX, friends: [bRated(null)] },
+      { mediaType: "tv", tmdbId: 1396, friends: [{ username: handle("b"), name: B.name, rating: 6.5, review: null }] },
+    ],
+  });
+  check("a friend's Seen titles come back with their rating; a 'private' review's text does not; Watchlist, Passed, Skipped, and a non-friend's rows say nothing");
+
+  // A review friends may read: the one core writes for a row that becomes Seen.
+  await db.execute(sql`update title_status set review_visibility = 'friends' where user_id = ${B.id} and tmdb_id = 604`);
+  const read = await onTitles(A.id);
+  assert.deepEqual(read.ok && read.value[0], { ...MATRIX, friends: [bRated(`${tag} private words`)] });
+  const answer = JSON.stringify(read);
+  assert.ok(!answer.includes(B.id) && !answer.includes(B.email) && !answer.includes(`${tag} C's words`), "no account id, no email, no stranger's review");
+  // Friendship is mutual: B reads A's rating the same way, and A's own row is never in A's own answer.
+  await db.insert(titleStatus).values({ userId: A.id, mediaType: "movie", tmdbId: 604, status: "seen", rating: 3.5, review: `${tag} A's words`, reviewVisibility: "friends" });
+  const mutual = await onTitles(B.id, [MATRIX]);
+  assert.deepEqual(mutual.ok && mutual.value, [{ ...MATRIX, friends: [{ username: handle("a"), name: `${tag} Ace`, rating: 3.5, review: `${tag} A's words` }] }]);
+  const own = await onTitles(A.id, [MATRIX]);
+  assert.deepEqual(own.ok && own.value, [{ ...MATRIX, friends: [bRated(`${tag} private words`)] }], "your own row is not among your friends'");
+  check("a 'friends' review comes back with its text, both ways, with no account id or email in the answer");
+
+  // Everyone who is not a friend right now reads nothing of anyone's, though the titles are rated.
+  assert.deepEqual(await onTitles(C.id), { ok: true, value: [] }); // declined by A, a stranger to B
+  assert.deepEqual(await onTitles(D.id), { ok: true, value: [] }); // a request to A that A has not answered
+  assert.deepEqual(await onTitles(E.id), OFF); // no feature
+  assert.deepEqual(await onTitles(E.id, "not a list"), OFF);
+  assert.deepEqual(await onTitles(A.id, [{ mediaType: "movie", tmdbId: 700 }]), { ok: true, value: [] });
+  assert.equal((await onTitles(A.id, "not a list")).ok, false);
+  check("a declined request, a pending one, and a stranger read nothing; with the flag off the read is refused before its input is looked at");
+
   // "On my services" is the reader's: A has none, so nothing matches and nothing is looked up, whatever B has.
   await db.insert(userSettings).values({ userId: B.id, country: "DE", providerIds: [8] });
   lookups.length = 0;
@@ -336,14 +386,24 @@ try {
   await friends.actOnFriend(B.id, target("a"), "unfriend");
   assert.deepEqual(await friendLists.getFriendLists(A.id, handle("b")), NOBODY);
   assert.deepEqual(await friendLists.getFriendListRows(A.id, handle("b"), "seen", {}), NOBODY);
+  assert.deepEqual(await onTitles(A.id), { ok: true, value: [] }, "an unfriended person's ratings are gone from the next read");
+  assert.deepEqual(await onTitles(B.id, [MATRIX]), { ok: true, value: [] }, "for both");
   await friends.actOnFriend(A.id, target("b"), "send");
+  assert.deepEqual(await onTitles(B.id, [MATRIX]), { ok: true, value: [] }, "a request not yet accepted reads nothing");
   await friends.actOnFriend(B.id, target("a"), "accept");
   assert.ok((await friendLists.getFriendLists(A.id, handle("b"))).ok, "friends again read again");
+  assert.equal(((await onTitles(A.id)) as { value: unknown[] }).value.length, 2, "friends again read ratings again");
   await admin.revokeFlag(FEATURE_FLAGS, "friends", B.email);
   assert.deepEqual(await friendLists.getFriendLists(A.id, handle("b")), NOBODY);
+  assert.deepEqual(await onTitles(A.id), { ok: true, value: [] }, "a friend who lost the feature is not read");
+  assert.deepEqual(await onTitles(B.id, [MATRIX]), OFF);
   const regrant = await admin.grantFlag(FEATURE_FLAGS, "friends", B.email);
   if (!regrant.ok) throw new Error(`grant failed: ${regrant.reason}`);
-  check("unfriending and a revoked grant stop the reads at once, a first page and Show more alike");
+  // A friend who gave up their username is still a friend by the row, but nothing names them: not read.
+  await db.execute(sql`delete from usernames where user_id = ${B.id}`);
+  assert.deepEqual(await onTitles(A.id), { ok: true, value: [] });
+  await db.insert(usernames).values({ userId: B.id, username: handle("b") });
+  check("unfriending and a revoked grant stop the reads at once: lists, Show more, and ratings on a card alike");
 
   // 11. A deleted account takes its rows with it.
   await db.delete(users).where(inArray(users.id, [B.id]));

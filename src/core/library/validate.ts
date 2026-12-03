@@ -2,11 +2,11 @@
 // constraints. Checking here too turns bad input into a typed error the
 // caller can show, instead of a constraint violation.
 
-import { TITLE_STATUSES } from "@/db/constants";
+import { REVIEW_VISIBILITIES, TITLE_STATUSES } from "@/db/constants";
 import { fail, ok, type Result } from "../result";
 import { titleIdError, type TitleId } from "../title-id";
 import type { TitleStatus } from "../types";
-import { RATING_MAX, RATING_MIN, REVIEW_MAX_LENGTH, type TitleRecord } from "./types";
+import { RATING_MAX, RATING_MIN, REVIEW_MAX_LENGTH, type ReviewVisibility, type TitleRecord } from "./types";
 
 /** True for 0.5 to 10 in half steps, the scale title_status_rating_scale_check enforces. */
 export function isValidRating(rating: unknown): rating is number {
@@ -175,7 +175,11 @@ export function parseTitleRecord(input: unknown, ref: TitleId, now: Date): Resul
     review = r.review; // Exactly as stored: undo restores, it does not normalize.
   }
 
-  if (r.reviewVisibility !== "private") return bad(`invalid review visibility ${JSON.stringify(r.reviewVisibility)}`);
+  // Any value the column allows, kept as given: undo puts the row back as it was, visibility included.
+  if (!(REVIEW_VISIBILITIES as readonly unknown[]).includes(r.reviewVisibility)) {
+    return bad(`invalid review visibility ${JSON.stringify(r.reviewVisibility)}`);
+  }
+  const reviewVisibility = r.reviewVisibility as ReviewVisibility;
 
   let skipUntil: Date | null = null;
   if (status === "skipped") {
@@ -201,7 +205,7 @@ export function parseTitleRecord(input: unknown, ref: TitleId, now: Date): Resul
     status,
     rating,
     review,
-    reviewVisibility: "private",
+    reviewVisibility,
     skipUntil,
     createdAt,
     updatedAt,

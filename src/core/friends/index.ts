@@ -6,7 +6,8 @@ import { isFlagOn, requireFlag } from "../flags";
 import { getListRows } from "../lists/lists";
 import { createFriendLists } from "./friend-lists";
 import { createFriends } from "./friends";
-import { postgresFriendStore } from "./postgres";
+import { createFriendsOnTitles } from "./on-title";
+import { postgresFriendRatingStore, postgresFriendStore } from "./postgres";
 
 export {
   createFriends,
@@ -21,13 +22,19 @@ export {
   type Relation,
 } from "./friends";
 export { createFriendLists, type FriendLists, type FriendListsApi } from "./friend-lists";
+export {
+  createFriendsOnTitles,
+  MAX_TITLES_PER_READ,
+  type FriendOnTitle,
+  type FriendsOnTitlesApi,
+  type TitleFriends,
+} from "./on-title";
 
-const friends = createFriends({
-  requireFlag: (userId) => requireFlag(userId, "friends"),
-  // A signed-out caller gets a flag only once it is released (core/flags).
-  isReleased: () => isFlagOn(null, "friends"),
-  store: postgresFriendStore,
-});
+const requireFriendsFlag = (userId: unknown) => requireFlag(userId, "friends");
+// A signed-out caller gets a flag only once it is released (core/flags).
+const isReleased = () => isFlagOn(null, "friends");
+
+const friends = createFriends({ requireFlag: requireFriendsFlag, isReleased, store: postgresFriendStore });
 
 /** Your username, display name, and "find me by name" setting. See Friends.getFriendSettings. */
 export const getFriendSettings = friends.getFriendSettings;
@@ -53,3 +60,8 @@ export const findFriend = friends.findFriend;
 export const getFriendLists = friendLists.getFriendLists;
 /** One more page of a friend's list. See FriendListsApi.getFriendListRows. */
 export const getFriendListRows = friendLists.getFriendListRows;
+
+const friendsOnTitles = createFriendsOnTitles({ requireFlag: requireFriendsFlag, isReleased, store: postgresFriendRatingStore });
+
+/** Your friends' ratings and reviews of up to MAX_TITLES_PER_READ titles. See FriendsOnTitlesApi.getFriendsOnTitles. */
+export const getFriendsOnTitles = friendsOnTitles.getFriendsOnTitles;

@@ -11,9 +11,9 @@ import { setUsernameAction } from "../profile/actions";
 import { USERNAME_RULE, usernameDraftProblem } from "../profile/username-copy";
 import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions";
 
-/** What a friend can see, in one line (VISION § Friends). */
+/** What a friend can see, in one line (VISION § Friends, and Alex's ruling of 2026-12-02 that friends see reviews: issue 229). */
 const WHAT_FRIENDS_SEE =
-  "Friends see your Watchlist, your Seen list with your ratings, and your Passed list. Never your skipped titles or your settings.";
+  "Friends see your Watchlist, your Seen list with your ratings, your Passed list, and your reviews. Never your skipped titles or your settings.";
 
 /** How long typing must pause before a search goes out. */
 const SEARCH_PAUSE_MS = 250;
@@ -398,7 +398,7 @@ function FriendRow({ person, busy, onRemove }: { person: Person; busy: boolean; 
       <div className="px-4 py-3">
         <p className="text-sm">
           Remove <span className="font-semibold">{person.name}</span> as a friend? You&apos;ll stop seeing each other&apos;s
-          lists. They won&apos;t be told.
+          lists and reviews. They won&apos;t be told.
         </p>
         <div className="mt-2 flex justify-end gap-2">
           <SmallButton onClick={() => setConfirming(false)} disabled={busy}>

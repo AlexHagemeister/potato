@@ -146,7 +146,7 @@ export const titleStatus = pgTable(
       sql`(${t.status} = 'seen') = (${t.rating} is not null)`,
     ),
     check("title_status_review_only_seen_check", sql`${t.review} is null or ${t.status} = 'seen'`),
-    check("title_status_review_visibility_check", sql`${t.reviewVisibility} in ('private')`),
+    check("title_status_review_visibility_check", sql`${t.reviewVisibility} in ('private', 'friends')`),
     check(
       "title_status_skip_until_iff_skipped_check",
       sql`(${t.status} = 'skipped') = (${t.skipUntil} is not null)`,

@@ -6,7 +6,7 @@ import { skipUntilFrom } from "../deck/constants";
 import type { TitleStatus } from "../types";
 import { fail, ok, type CoreError, type Result } from "../result";
 import { validateRating, validateReview } from "./validate";
-import type { MoveRequest } from "./types";
+import { NEW_REVIEW_VISIBILITY, type MoveRequest, type ReviewVisibility } from "./types";
 
 /** The columns a status write sets. */
 export interface StatusColumns {
@@ -14,6 +14,12 @@ export interface StatusColumns {
   rating: number | null;
   review: string | null;
   skipUntil: Date | null;
+  /**
+   * The review visibility the write gives the row: NEW_REVIEW_VISIBILITY when the row becomes Seen. Null for every
+   * other status: the write leaves the column as it is (a new row takes the column's default), since only a Seen
+   * row has a review to show.
+   */
+  reviewVisibility: ReviewVisibility | null;
 }
 
 /** Every status, in a fixed order. The Record type makes the compiler flag a status added to the schema. */
@@ -131,15 +137,15 @@ export function columnsFor(intent: CardIntent, now: Date): Result<StatusColumns>
   switch (intent.status) {
     case "watchlist":
     case "passed":
-      return ok({ status: intent.status, rating: null, review: null, skipUntil: null });
+      return ok({ status: intent.status, rating: null, review: null, skipUntil: null, reviewVisibility: null });
     case "skipped":
-      return ok({ status: "skipped", rating: null, review: null, skipUntil: skipUntilFrom(now) });
+      return ok({ status: "skipped", rating: null, review: null, skipUntil: skipUntilFrom(now), reviewVisibility: null });
     case "seen": {
       const rating = validateRating(intent.rating);
       if (!rating.ok) return rating;
       const review = validateReview(intent.review);
       if (!review.ok) return review;
-      return ok({ status: "seen", rating: rating.value, review: review.value, skipUntil: null });
+      return ok({ status: "seen", rating: rating.value, review: review.value, skipUntil: null, reviewVisibility: NEW_REVIEW_VISIBILITY });
     }
   }
 }
@@ -172,9 +178,12 @@ export function planMove(move: MoveRequest): Result<{ from: TitleStatus; columns
     if (!rating.ok) return rating;
     const review = validateReview(move.review);
     if (!review.ok) return review;
-    return ok({ from: move.from, columns: { status: "seen", rating: rating.value, review: review.value, skipUntil: null } });
+    return ok({
+      from: move.from,
+      columns: { status: "seen", rating: rating.value, review: review.value, skipUntil: null, reviewVisibility: NEW_REVIEW_VISIBILITY },
+    });
   }
-  return ok({ from: move.from, columns: { status: "watchlist", rating: null, review: null, skipUntil: null } });
+  return ok({ from: move.from, columns: { status: "watchlist", rating: null, review: null, skipUntil: null, reviewVisibility: null } });
 }
 
 /** The fields a rating and review edit sets. Absent fields stay as they are. */

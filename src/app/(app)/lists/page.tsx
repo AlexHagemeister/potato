@@ -1,4 +1,5 @@
 import { filterChoiceFromParams, toDeckFilters } from "@/core/filters";
+import { isFlagOn } from "@/core/flags";
 import { getAllLists, listSortsFromParams } from "@/core/lists";
 import { getUserSettings } from "@/core/settings/user-settings";
 import { getCurrentUserForRequest } from "@/lib/current-user";
@@ -17,9 +18,14 @@ export default async function ListsPage({ searchParams }: PageProps<"/lists">) {
   const filters = filterChoiceFromParams(params);
   const sorts = listSortsFromParams(params);
 
-  const [result, settings] = await Promise.all([
+  // Beside them: whether the rating sheet has a line for this account (issue 229, the `friends` flag). A failed read leaves it out.
+  const [result, settings, extra] = await Promise.all([
     getAllLists(user.id, { filters: toDeckFilters(filters, new Date()), sorts }),
     getUserSettings(user.id),
+    isFlagOn(user.id, "friends").catch((error: unknown) => {
+      console.error("lists: the friends flag could not be read:", error);
+      return false;
+    }),
   ]);
   // unknown_user: the session outlived the user row, as on Discover.
   if (!settings.ok && settings.error.code === "unknown_user") return <SignedOutScreen />;
@@ -36,6 +42,7 @@ export default async function ListsPage({ searchParams }: PageProps<"/lists">) {
       lists={result.value}
       filters={filters}
       hasServices={settings.value.providerIds.length > 0}
+      extra={extra}
     />
   );
 }

@@ -124,6 +124,16 @@ describe("parseTitleRecord (undo input)", () => {
     expect(parseTitleRecord(seen, ref, now)).toEqual({ ok: true, value: seen });
   });
 
+  test("keeps the review's visibility as given, 'private' or 'friends', so undo puts back the one the row had (issue 229)", () => {
+    for (const reviewVisibility of ["private", "friends"] as const) {
+      const parsed = parseTitleRecord(JSON.parse(JSON.stringify({ ...seen, reviewVisibility })), ref, now);
+      expect(parsed).toEqual({ ok: true, value: { ...seen, reviewVisibility } });
+    }
+    // A state that is not Seen keeps it too: the column is restored as it was.
+    const parsed = parseTitleRecord({ ...seen, status: "watchlist", rating: null, review: null, reviewVisibility: "friends" }, ref, now);
+    expect(parsed.ok && parsed.value.reviewVisibility).toBe("friends");
+  });
+
   test("accepts a skipped state with an ISO skipUntil", () => {
     const parsed = parseTitleRecord({ ...skipped, skipUntil: "2026-01-15T00:00:00.000Z" }, ref, now);
     expect(parsed.ok && parsed.value.skipUntil?.toISOString()).toBe("2026-01-15T00:00:00.000Z");
@@ -147,6 +157,7 @@ describe("parseTitleRecord (undo input)", () => {
     ["skipUntil on a seen state", { skipUntil: "2026-01-15T00:00:00.000Z" }],
     ["a bad date", { createdAt: "not a date" }],
     ["a public visibility", { reviewVisibility: "public" }],
+    ["no visibility", { reviewVisibility: undefined }],
     // Issue 27: a string with no offset parses in the host's time zone, so it names no one moment.
     ["a createdAt with no offset", { createdAt: "2026-01-01T00:00:00.123" }],
     ["an updatedAt with no offset", { updatedAt: "2026-01-02T00:00:00.456" }],

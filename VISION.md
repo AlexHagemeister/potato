@@ -99,7 +99,7 @@ You pick a username, your public and unique handle, and can change it later. You
 
 You can turn off being found by name in Profile. Then only someone who types your exact username finds you.
 
-A friend sees your Watchlist, your Seen list with your ratings, and your Passed list. A friend does not see your skipped titles or your settings.
+A friend sees your Watchlist, your Seen list with your ratings, your Passed list, and your reviews. A friend does not see your skipped titles or your settings.
 
 ## Your data and your AI
 

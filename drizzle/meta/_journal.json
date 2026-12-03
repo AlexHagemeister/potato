@@ -61,8 +61,15 @@
     {
       "idx": 8,
       "version": "7",
+      "when": 1796266101192,
+      "tag": "0008_review_visibility_friends",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
       "when": 1796271569399,
-      "tag": "0008_username_asks",
+      "tag": "0009_username_asks",
       "breakpoints": true
     }
   ]

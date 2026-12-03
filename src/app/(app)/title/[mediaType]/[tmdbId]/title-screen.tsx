@@ -32,13 +32,16 @@ import {
 import { readTitleRow } from "./actions";
 import { undoAfterFailedTap, undoAfterFailedUndo } from "./kept-undo";
 import { SimilarRow } from "./similar-row";
-import { Reviews } from "./your-review";
+import { ExtraNote, ExtraReviews } from "../../../_components/extra-reviews";
+import { Reviews } from "../../../_components/reviews";
 
 // The full card for one title, opened from Search, Lists, or another title's "You might also like" row. The same card and
 // the same four buttons as the deck, except on a Seen title, which shows only
 // Edit rating (issue 43), and shows the user's own rating (the status line) and the whole of their review (at the very
 // bottom of the screen), readable without opening the editor (issue 228). The other difference: the card stays on screen
 // after a tap, showing where the title now is, since there is no next card.
+// Any title's screen ends with the ratings and reviews of friends who have seen it, in the same Reviews section as the
+// user's own review and below it, for an account with the `friends` flag (issue 229). The deck's cards end the same way.
 // Each button sends its save to a JSON route the moment it is tapped, in the
 // title's own order (title-saves.ts, issue 113), and core decides
 // what it does to the title's row. Pass, Skip, and Watchlist show at once and
@@ -204,7 +207,11 @@ function markListsStaleUnlessShowing() {
   if (window.location.pathname !== "/lists") markListsStale();
 }
 
-export function TitleScreen({ card }: { card: Card }) {
+/**
+ * `extra`: the account has more for the Reviews section than its own review (the server decides, per request). The
+ * name says nothing about what, because prop names survive the build (extra-reviews.tsx).
+ */
+export function TitleScreen({ card, extra = false }: { card: Card; extra?: boolean }) {
   const router = useRouter();
   const ref = toTitleId(card);
   // getCard has already applied core's rules (an expired skip is null).
@@ -680,10 +687,13 @@ export function TitleScreen({ card }: { card: Card }) {
       <CardView card={card} />
       <SimilarRow mediaType={card.mediaType} tmdbId={card.tmdbId} />
       {/*
-        Reviews go last, below everything else (Alex's ruling on PR 233), so other people's reviews can later join the
-        user's own here. From `state`, not the card as loaded: a saved edit, an Undo, or Remove rating shows at once.
+        Reviews go last, below everything else (Alex's ruling on PR 233), so other people's reviews join the user's
+        own here (issue 229). From `state`, not the card as loaded: a saved edit, an Undo, or Remove rating shows at once.
       */}
-      <Reviews yours={state?.status === "seen" ? state.review : null} />
+      <Reviews
+        yours={state?.status === "seen" ? state.review : null}
+        more={extra ? <ExtraReviews title={{ mediaType: card.mediaType, tmdbId: card.tmdbId }} /> : undefined}
+      />
 
       {sheet && (
         <RatingSheet
@@ -696,6 +706,7 @@ export function TitleScreen({ card }: { card: Card }) {
           onCancel={() => setSheet(null)}
           onSave={saveSeen}
           onEdit={() => sheetEdits.current++}
+          note={extra ? <ExtraNote /> : undefined}
           // Only while the card shows the title Seen with the rating and review this sheet opened with. After an edit
           // refused because the title changed elsewhere, there is either nothing left to remove (it left Seen) or a
           // rating and review this sheet never showed (Seen again elsewhere), so Remove goes.
