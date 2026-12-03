@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 # A new push to a PR cancels that PR's stale run. Each push to main gets its
 # own group (by commit SHA), so no main run is ever cancelled, running or
@@ -22,6 +23,31 @@ jobs:
     name: ci
     runs-on: ubuntu-latest
     steps:
+      # The morning fix-one routine works on branches named fix-one/... and
+      # merges on its own. This step fails any PR from such a branch that
+      # touches a file the routine may never change
+      # (.claude/skills/fix-one/RULES.md lists them). It reads only the names
+      # of the changed files. It is a step of this job because the main
+      # ruleset requires this job's check, so a red guard blocks the merge.
+      # Its limit: a PR runs its own copy of this file, so one that edited the
+      # step out would pass. Such a PR's diff shows it, and the routine's
+      # reviewer and merge step both read the diff.
+      - name: Guard files the fix-one routine may not change
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'fix-one/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          bad=$(printf '%s\n' "$files" | grep -E '^(VISION\.md|CLAUDE\.md|\.claude/skills/fix-one/RULES\.md|\.github/|drizzle/)' || true)
+          if [ -n "$bad" ]; then
+            echo "A fix-one branch may not change these files:"
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+          echo "No protected file touched."
+
       - uses: actions/checkout@v7
 
       # Node runs next build. Same major as production, from engines.node.
