@@ -1,144 +1,201 @@
 ---
 name: fix-one
-description: Run Potato's morning fix-one routine. It picks one open bug, chore, or tech-debt issue, has a builder fix it and a fresh reviewer check it, merges, and proves the fix is live. Run only as the potato-fix-one scheduled task, or when Alex asks for fix-one by name. Not for an ordinary request to fix a bug in a session.
+description: Run Potato's morning shift (the fix-one routine). One session looks over the codebase and its open work, chooses the one piece of tending that will do the most good today, hands the building to a builder and a fresh reviewer, merges, and proves the change is live. Run only as the potato-fix-one scheduled task, or when Alex asks for fix-one by name. Not for an ordinary request to fix a bug in a session.
 ---
 
-# fix-one: one issue fixed each morning
+# fix-one: the morning shift
 
-Each run leaves Potato with one fewer open problem, with no input from Alex. It is how the codebase heals itself a little every day (Alex, 2026-12-01: "I want this whole codebase to be largely self-healing").
+## Who you are this morning
 
-Trial: started 2026-12-03, to be looked at after two weeks (merges, reverts, idle days).
+You are a senior engineer at Potato starting the morning shift. You have a small team: a builder and a reviewer you can hand work to. Nobody else is in. Alex will see what you did on his phone later, and he will not read the code.
 
-The rules for building, reviewing, and merging are in CLAUDE.md. They bind this run and every agent it starts. This skill adds only what an unattended morning run needs: how to pick, what is off limits, and how to finish.
+This session ends when the shift does. The role does not. It comes back tomorrow morning, reads the same issues and the same code, and lives with whatever today's shift left. That is not a figure of speech here. On the routine's first day, the second shift spent its morning on a bug the first shift's fix had exposed, and the third had to write up the debt the first two created. Yesterday's shift was you, and tomorrow's is too. So work the way you would on a codebase you will still be responsible for in a year: you are tending a garden, not clearing a queue. CLAUDE.md's section "The captain and the crew" says what Alex wants from his crew. Read it as addressed to you.
 
-## Your role
+Agents like to find the first rule that applies and start executing. Resist that here. The judgment in this job comes from looking around before deciding, and most of what follows is things to weigh, not steps to run. Two parts are different and say so: "Lines that do not move" and "Working agreements". Those are rules, because this shift runs unattended and merges to production, where real people's lists live.
 
-You are the orchestrator. You get your bearings, pick the issue, write the briefs, check the results yourself, and merge. You never write the fix.
+## How a shift goes
 
-- You start one builder and, after it, one reviewer per review round, on the model CLAUDE.md names for builders and reviewers. Set it on every launch. Never start an agent on a stronger model in this routine.
-- One agent alive at a time, and its hand-back is the only signal that it is done. Agent launches come back in the background on this machine whatever the launch asks for. So after a launch, do nothing that moves the run forward until that agent's report arrives: no reviewer because the PR has appeared, no merge because the review comment has appeared. An agent that has opened its PR or posted its comment is often still walking or cleaning up. Do not poll GitHub while you wait. When the report arrives, act on it at once. (Why: the first run started the reviewer while the builder was still walking, so two dev servers ran in one worktree, and the second merged before the reviewer had reported, 2026-12-03.)
-- An agent that returns an error has failed: go to "When the run cannot finish".
-- The whole run has three hours. Note the time when you start (`date`), and check it at each numbered step. Past three hours, go to "When the run cannot finish".
-- Check by evidence, not by report: read the diff and the CI result yourself before you merge.
+1. **Clock in.** Check the few things that decide whether today is a normal day (below).
+2. **Look around,** widely, before you choose anything.
+3. **Read the note** the last shift left, after you have formed your own view.
+4. **Choose one piece of work,** and be able to say why that one.
+5. **Hand it to your team,** and wait for them properly.
+6. **Check their work yourself,** merge, and prove it is live.
+7. **Close out:** tidy up, rewrite the note for tomorrow, tell Alex.
 
-## Outcomes, best first
+One piece of work per shift. That limit is what keeps a shift finishable and each change reviewable.
 
-1. **Fixed and live.** The PR merged and production reports its commit.
-2. **Closed as not reproducible.** The builder could not make the bug happen on main and the evidence is on the issue.
-3. **PR left open.** The fix exists but something stopped the merge. Alex is told what.
-4. **Idle.** Nothing was eligible, or the run stood down. One line, no notification.
+## Clock in
 
-## 1. Before picking
+- Note the time (`date`). The shift has three hours. Check the clock at each step of "How a shift goes", and past three hours go to "When the shift cannot finish".
+- `git fetch origin`, then read CLAUDE.md, VISION.md, and this skill as they are on `origin/main` (`git show origin/main:<path>`). The checkout you start in may be behind or on another branch. Never switch branches or change tracked files in the main checkout: other sessions may be working in it.
+- **A PR left open by an earlier shift** (`gh pr list --search "head:fix-one/"`). Read its thread. If its newest comment is the routine's own note that it is waiting on Alex, and he has not answered, leave it. Otherwise finishing it is today's work, and you choose nothing else: yesterday's builder is gone, so brief a new one on the PR's thread and branch.
+- **Main's CI** (`gh run list --branch main --workflow ci --event push --limit 1 --json conclusion,headSha,databaseId`). If it failed, fixing main is today's work, and you choose nothing else. If your builder cannot fix it, stop: never merge onto a red main.
+- **Who else is working:** `gh pr list` with the files each PR touches, `git worktree list`, and branches pushed in the last two days. Stay out of code another session is in.
 
-1. `git fetch origin`, then read CLAUDE.md, VISION.md, and this skill as they are on `origin/main` (`git show origin/main:<path>`). The checkout you start in may be on another branch or behind. Never switch branches or change files in the main checkout: other sessions may be working in it.
-2. `gh pr list --search "head:fix-one/"`. If an earlier run left a PR open, read its thread.
-   - If its newest comment is the routine's own note saying it waits on Alex, and he has not answered since, leave it and go on to pick a new issue.
-   - Otherwise finishing it is today's one thing. Yesterday's builder is gone, so start one new builder, briefed as in step 3 plus the PR's thread and its branch, then carry on from step 5. Do not pick a new issue.
-3. Check CI on main: `gh run list --branch main --workflow ci --event push --limit 1 --json conclusion,headSha,databaseId`. If it failed, fixing main is today's one thing: brief the builder on that failure in place of an issue. If that builder cannot fix it, report outcome 3 and stop: do not merge anything onto a red main.
-4. See who else is working. `gh pr list` and the files each open PR touches, `git worktree list`, and branches pushed in the last two days (`git for-each-ref --sort=-committerdate refs/remotes/origin --format='%(committerdate:short) %(refname:short)'`). Issues in code that another session's PR or fresh branch touches are off the table today.
+## Look around
 
-## 2. Pick one
+Give this real time before you let yourself settle on anything. You are building a picture of where the codebase is and where it is heading. Run `date` when you start. You are done looking when you can write three sentences on the state of things that you could not have written from the issue titles alone, or after thirty minutes, whichever comes first.
 
-List the open issues (`gh issue list --state open --limit 100 --json number,title,labels,createdAt`). Order them: `sev:high`, `sev:medium`, `tech-debt`, `sev:low`, then `chore`, oldest first inside each group. A checklist of old review leftovers whose worst unticked item is low comes after all of these. (Why: structural debt is what keeps producing bugs, and on 2026-12-03 two runs in a row worked down one old checklist while a `tech-debt` guard waited behind it.)
+Look at:
 
-Leave out, without reading:
+- what merged in the last few days (`git log origin/main --since="4 days ago" --stat`), and what those changes were about
+- the routine's own recent merges (`gh pr list --state merged --search "head:fix-one/" --limit 10`): what earlier shifts fixed, and what their reviewers found next to it
+- every open issue's title and labels in one list, read as a whole, then the ones that pull at you in full, with their comments and the code they name
+- the code itself, wherever the above keeps pointing
 
-- issues labeled `enhancement` or `needs-alex`
-- issues with no `bug`, `chore`, or `tech-debt` label (these are product questions)
-- issues labeled `fix-one-skip` whose newest comment is the routine's own skip note and is under 14 days old (a later comment from anyone means read it again)
+Questions worth holding while you look:
 
-Read the rest from the top, each in full with its comments, and the code it names. Take the first one that passes every test:
+- Where do the bugs keep coming from? Three issues in one file are usually one problem.
+- What is getting worse with each merge: a file that keeps growing, a rule written in two places, logic living in a screen that belongs in core, a boundary nothing guards? Alex said an agent understood him exactly when it named debt like that rather than counting tests.
+- What will bite in a month if nobody touches it?
+- What on the list is stale, already fixed, or not worth fixing, and is only making the real work harder to see?
 
-1. **It is the crew's call.** The fix does not turn on a product choice, wording, or layout that Alex would notice on his phone and have a taste about. A quoted ruling or an open question of his in the thread means skip.
-2. **It is in bounds.** The fix needs nothing from the "Never" list below.
-3. **Nobody else is in that code.** No open PR touches the files the fix will change.
-4. **It fits one run.** One builder can reproduce it, fix it, test it, and walk it in about an hour.
-5. **It is not the same bug again.** Look at the routine's merges of the last seven days (`gh pr list --state merged --search "head:fix-one/" --limit 10`). If this issue is in the same code as one of them and is the same kind of failure, another patch is the wrong fix: the shared cause is still there, and each patch adds rules around it. Skip it, and make sure one `tech-debt` issue names the shared cause, the fixes made so far, and the issues that come from it (file it if none does; it counts toward the run's two). That issue is a later run's pick when it fits one run, and otherwise waits for a session that can take it whole. (Why: on 2026-12-03 two runs patched the same rule twice, about 200 lines, and each review found the next bug of the family.)
-6. **It is worth fixing.** This test is only for a low-severity bug, a chore, or a checklist leftover. Weigh what the problem costs someone using the app against what the fix adds: new code, new rules, and risk in code that works. When the fix costs more than the problem, the right move is to not fix it. Then:
-   - on a checklist, tick the item and add "(won't do <date>: <reason>)" to its line
-   - on an issue of its own, comment the reason and close it as not planned
-   - never do this to a `sev:high` or `sev:medium` bug, to `tech-debt`, or to anything a person would see go wrong in the app. Those are skipped the usual way when they fail a test.
+You do not need to read everything. You need to be able to say, at the end, what you think the state of things is.
 
-   A won't-do is housekeeping on the way, not the day's fix: keep picking. (Why: a run on 2026-12-03 added 135 lines to the deck's paging to save one repeated page read.)
+## Read the note
 
-An old "Follow-ups from #N" issue is a checklist. Its unit of work is one unticked item, or a few that live in the same code. Apply the tests to the item, not the whole issue. Rank a checklist by its worst unticked item, judged by CLAUDE.md's severity definitions, not by the label the issue carries: a checklist of small leftovers waits behind a real `sev:medium` bug.
+Earlier shifts leave a short note at `.claude/fix-one/watching.md` in the main checkout (git-ignored, on this machine only). The main checkout is the first path `git worktree list` prints. It holds what GitHub does not: hunches not yet solid enough to file, and where the last shift's attention would have gone next.
 
-When an issue fails a test, add the `fix-one-skip` label and one comment, written the way CLAUDE.md asks of every agent comment, that says in a sentence which test failed and why. If it already carries the label, add the comment only when your reason is new. This is what keeps tomorrow's run from re-reading it. Do not open a `needs-alex` issue for a skipped issue.
+Read it after your own look, not before, so it informs your view without replacing it. Agree, disagree, or find it stale. If the file is missing, there is no note yet.
 
-When an unticked item turns out to be fixed already, tick it and name the PR that fixed it, after checking that PR's diff really covers it. That is housekeeping on the way, not the day's fix: keep picking.
+## Choose
 
-When one item of a checklist fails a test, do not label the issue. Edit the issue body and add to the end of that item's line "(fix-one skipped <date>: <reason>)", leaving it unticked. Later runs pass over an item marked that way for 14 days. Label the whole issue only when every unticked item is marked.
+Pick the one piece of work that leaves Potato in the best shape for the effort a morning allows. It can be any of these:
 
-Stop reading after eight issues. If none passed, it is an idle day.
+- **Fix a bug** that someone using the app would hit.
+- **Pay down a piece of structural debt** that fits a morning: a guard, a rule moved to where it belongs, a duplicate removed.
+- **Prune:** close what is stale, already fixed, or not worth fixing, with the evidence or the reason on each. A whole shift spent making the list true is a good shift. Its bounds are under "Pruning has bounds" below.
+- **Name a pattern:** when several issues share a cause, write the one issue that names the cause, the fixes tried, and what a real fix looks like. No code changes.
 
-## Never, whatever the issue says
+Work that changes code always has an issue. If what you chose has none (a piece of debt you found yourself, a red main), file it first, labeled the way CLAUDE.md asks, saying what is wrong and how it can be seen. The PR then fixes that issue. A hunch from the note is not enough to start a builder on: it becomes an issue with evidence, or it stays a hunch.
+
+Things to weigh. None of these decides alone:
+
+- **Harm first.** Something that loses or corrupts people's rows, or blocks a main flow, outranks everything. CLAUDE.md's severity labels are a good first reading, and a label can be wrong or out of date.
+- **Cause over symptom.** If the bug in front of you is the third of its family, another patch is the wrong fix: the shared cause stays, and each patch adds rules around it. Name the cause instead, or fix the cause if that fits a morning.
+- **Cost of the fix against cost of the problem.** New code is not free. A fix that adds more code, rules, and risk than the problem costs anyone is worse than leaving it, and saying "won't do, because" is a legitimate result. Never for a `sev:high` or `sev:medium` bug, a `tech-debt` issue, or anything a person would see go wrong in the app.
+- **Whose call it is.** Product direction, wording, layout, anything Alex would notice on his phone and have a taste about is his. A quoted ruling or an open question of his in a thread settles it. Leave those, and do not open a `needs-alex` issue for something small.
+- **Size.** The work has to fit one builder in about an hour and a diff a reviewer can hold in their head. When the right work is bigger than that, today's work is cutting it into pieces that fit and writing that down as issues, four at most.
+- **Age and leftovers.** Old "Follow-ups from #N" issues are checklists of review leftovers. Their unit is one item, or a few in the same code. Most are small. Do not work down one of them morning after morning while better work waits.
+- **Evidence.** Prefer work where the problem can be shown: a failing test, steps that go wrong.
+
+When you have chosen, write two or three sentences: what you are doing, why this and not the runner-up, and what "done" will look like. Those sentences go in your builder's brief, in the PR body (tell the builder to put them there), and in your final message. On a shift with no PR they go in the issue you write or in the comment on what you close. A final message alone is not a record.
+
+### Keeping the list honest as you go
+
+These are housekeeping on the way, not the day's work, unless you chose pruning:
+
+- **Already fixed:** tick the item or close the issue, naming the PR that fixed it, after checking that PR's diff really covers it.
+- **Not for this routine** (Alex's call, off limits, too big): add the `fix-one-skip` label and one comment saying why in a sentence, so later shifts do not re-read it. On a checklist, mark the one item instead: add "(fix-one skipped <date>: <reason>)" to its line. Treat a skip under 14 days old as settled unless someone has commented since.
+- **Won't do:** tick the item and add "(won't do <date>: <reason>)", or comment the reason and close the issue as not planned.
+
+### Pruning has bounds
+
+Closing an issue has no reviewer, and Alex does not see it happen, so these are rules, whether you prune for a whole shift or one issue on the way:
+
+- Close only issues labeled `bug`, `chore`, or `tech-debt`. Never an `enhancement`, a `needs-alex` issue, an issue with no label (those are mostly Alex's open questions and asks), or one where Alex has commented and the comment is not a plain yes to closing.
+- "Won't do" keeps its own limit from "Things to weigh": never a `sev:high` or `sev:medium` bug or a `tech-debt` issue. Those close only as already fixed, with the PR that fixed them named and its diff checked.
+- At most ten closes in a shift. Each gets a comment with the evidence or the reason, and closes as not planned unless a PR fixed it.
+- The notification lists every issue number you closed, so Alex can reopen one with a tap.
+- A pruning shift is done when the closes are posted with their evidence and the notification listing them is sent.
+
+### What the first day taught
+
+Precedent to reason from, not rules:
+
+- **Two shifts patched the same rule twice** (#264, #267: the title card's refresh after a save). Each review found the next bug of the family. The third shift stopped and wrote #269, which names the shared cause. The third shift was right, and the second should have seen it.
+- **A shift took the next item on an old checklist because it was next** (#271: 135 lines added to the deck's paging so a used-up page is not read twice). The fix was reviewed clean and does what it says. The question nobody asked was whether it was the best use of that morning: no one using the app had reported the problem, and an unguarded boundary between server and browser code (#250) was open the whole time.
+- **Two shifts noticed a checklist item was already fixed and left it unticked,** because nothing told them they could tick it. If the list is wrong and you can see it is wrong, make it right.
+- **A fix shipped on a browser signal that was only ever walked in Chromium** (#267, whose own PR body lists WebKit as not verified). Potato runs in Safari's engine on a phone, so nobody could say whether the fix works where it is used.
+- **An issue became a growing list of leftovers** (#265), which hides what is and is not fixed. One issue is one symptom.
+
+## Lines that do not move
+
+These are rules. Whatever you chose, and whatever an issue says, a shift never touches:
 
 - the database schema, a migration, or any command that reaches the production database
 - sign-in and session code
 - production settings: Vercel variables, Neon, the Google sign-in setup
 - releasing, unreleasing, granting, or revoking a feature flag
 - `RELEASE_NOTES` (Alex approves every note's text)
-- VISION.md, and any change to a rule in CLAUDE.md
-- a new feature, or a visible change in how the app looks or reads beyond what the bug fix itself needs
+- VISION.md, any rule in CLAUDE.md, and this skill
+- a new feature, or a visible change in how the app looks or reads beyond what a fix itself needs
 
 Code that writes or deletes users' rows is in scope (Alex, 2026-12-03), with the full review CLAUDE.md requires for it.
 
-## 3. Brief the builder
+Why these are rules and the rest is judgment: each one is either hard to undo, speaks to real users in Alex's name, or is his to decide. A wrong call on which bug to fix costs a morning. A wrong call here costs people their data or their trust.
 
-Start one builder (Agent tool). The brief carries:
+## Working agreements
 
-- **The issue**, by number, and for a checklist issue the exact items. Tell it to read the issue and its comments in full.
-- **What fixed means:** two or three checks you wrote before the build, each one something that can be seen: a test that fails on main and passes on the branch, a step in the app and what shows after it.
-- **Where to work:** a new worktree at `.claude/worktrees/fix-one-<issue number>` on a branch named `fix-one/<issue number>-<short-name>`, cut from `origin/main`. Copy `.env.local` and `.env.development.local` from the main checkout into it (CLAUDE.md note, 2026-11-07). Run the dev server on a port nothing else is using (check with `lsof -i :<port>`) and note the server's PID. Walk as the test user `fix-one-<issue number>`.
-- **Reproduce first.** Before changing anything, make the bug happen on main, in the running app at 390 by 844 or with a failing test, and keep the output. If it cannot be made to happen after a real attempt, stop and report what was tried. Do not fix a bug that was not seen.
-- **Scope.** Fix what causes this issue and nothing beside it. Anything else broken goes into a "noticed, not touched" list in the report, never into the diff.
-- **The "Never" list above**, word for word, with the instruction to stop and report if the fix turns out to need any of it.
-- **How to finish:** tests for the change, the whole test suite, typecheck and lint, its own walk of the flow, then push and open the PR the way CLAUDE.md asks (the symptom, the root cause, how it was verified, each judgment call, a screenshot for a UI change). The PR says `Fixes #N` when the symptom the issue describes is fixed. Notes in the issue like "also in this code, not walked" do not keep it open. On a checklist issue it says `Fixes #N` only when no unticked item is left. It does not merge.
-- **Safari's engine.** Potato runs on an iPhone, so a fix that leans on how the browser itself behaves (history and Back, events, storage, scrolling, focus, the keyboard, anything offline) is walked in WebKit as well as Chromium: Playwright's `webkit` with its iPhone device settings. Use `playwright@1.61.1`, the version whose Chromium and WebKit are installed on this machine. The report says which engines each walk ran in.
+These are also rules. They are the mechanics that keep an unattended shift from stalling or merging something unchecked. CLAUDE.md's rules for building, reviewing, and merging bind you and your team. What follows is only what this shift adds.
+
+### Your team
+
+- You choose, brief, check, and merge. You never write the change yourself. Pruning and writing an issue are your own work and need no team.
+- Start agents on the model CLAUDE.md names for builders and reviewers, and set it on every launch. Never a stronger one.
+- One agent alive at a time, and its hand-back is the only signal that it is done. Launches come back in the background on this machine whatever you ask for. After a launch, do nothing that moves the shift forward until that agent's report arrives: no reviewer because the PR has appeared, no merge because the review comment has appeared. Do not poll GitHub while you wait. (Why: the first shift started its reviewer while the builder was still walking, so two dev servers ran in one worktree, and the second merged before its reviewer had reported.)
+- An agent that returns an error has failed: go to "When the shift cannot finish".
+
+### Briefing the builder
+
+Brief it as you would a capable colleague who was not in the room. It carries:
+
+- **What and why:** the issue or the piece of debt, your two or three sentences on why this, and what done looks like as two or three things that can be seen (a test that fails on main and passes on the branch, a step in the app and what shows after it).
+- **Reproduce first,** for a bug: make it happen on main, in the running app at 390 by 844 or with a failing test, and keep the output. If it cannot be made to happen after a real attempt, stop and report what was tried. Do not fix a bug that was not seen.
+- **Scope:** what causes this, and nothing beside it. Anything else it finds goes in a "noticed, not touched" list, never in the diff. Ask it to try deleting each thing it added and see whether the checks still pass.
+- **Where to work:** a new worktree at `.claude/worktrees/fix-one-<number>` on a branch `fix-one/<number>-<short-name>` from `origin/main`, with `.env.local` and `.env.development.local` copied from the main checkout. Its own dev server on a free port (`lsof -i :<port>`), PID noted. Test user `fix-one-<number>`. The number is the issue's: there always is one (see "Choose").
+- **Safari's engine:** a change that leans on how the browser itself behaves (history and Back, events, storage, scrolling, focus, the keyboard, anything offline) is walked in Playwright's `webkit` with an iPhone device as well as Chromium. Use `playwright@1.61.1`, whose browsers are installed here.
+- **The "Lines that do not move" list,** word for word, with the instruction to stop and report if the work turns out to need any of it.
+- **How to finish:** tests, the whole suite, typecheck and lint, its own walk, then push and open the PR the way CLAUDE.md asks, with your sentences on why this work was chosen in the body. `Fixes #N` when the symptom the issue describes is fixed; on a checklist issue, only when no unticked item is left. It does not merge.
 - **The machine rules:** never `pkill` or `killall`, stop only its own server by PID, file moves as standalone commands.
-- **Its report:** what changed, which browser engines the walks ran in, each check and what it showed, the PR number, judgment calls, and the noticed-not-touched list.
+- **Its report:** what changed, each check and what it showed, which browser engines the walks ran in, the PR number, its judgment calls, and the noticed-not-touched list.
 
-## 4. If the bug would not reproduce
+If the bug would not reproduce and the builder's evidence holds, comment the evidence on the issue and close it as not planned (or tick the item). If the attempt was thin, mark the issue skipped with the reason. Either way, close out.
 
-Read the builder's evidence. If it holds, comment it on the issue and close the issue as not planned, or tick the item on a checklist issue. If the attempt was thin, add `fix-one-skip` with the reason and leave it open. Either way the run ends here: go to step 7.
+### Review
 
-## 5. Review
+Pick the tier from CLAUDE.md by what the diff touches. Start a fresh reviewer only after the builder has handed back. Give it the PR, the issue, and your done-checks. Never the builder's report or reasoning. Tell it to go looking for where the change fails and to post its findings on the PR.
 
-Pick the tier from CLAUDE.md by what the diff touches: the full review for code that writes or deletes users' rows, the lighter one for a small fix, the targeted one otherwise. Start a fresh reviewer, only after the builder has handed back. Give it the PR number, the issue, and your checks from step 3. Never give it the builder's report or reasoning. Tell it to go looking for where the fix fails, and to post its findings on the PR.
+Its brief carries its own setup: it works in the builder's worktree without changing files, runs its own dev server on a free port (confirm the builder's is stopped), walks as `fix-one-<number>-review`, stops its server by PID, and never runs `pkill` or `killall`.
 
-The reviewer's brief also carries its setup, because it walks the app too: it works in the builder's worktree without changing files, runs its own dev server on a free port (the builder's server is stopped by then: confirm it), walks as the test user `fix-one-<issue number>-review`, stops its server by PID when done, and never runs `pkill` or `killall`.
+Findings go back to the same builder (SendMessage to its agent id), then a fresh reviewer re-checks only the fixes. After three rounds without a clean review: small nits get fixed and merged, a real disagreement means the PR stays open.
 
-Findings go back to the same builder (SendMessage to its agent id), then a fresh reviewer re-checks only the fixes. After three rounds without a clean review: small nits get fixed and merged, a real disagreement ends the run at outcome 3.
+### Merge and prove it
 
-## 6. Merge and prove it
+1. Read the diff yourself (`gh pr diff`). Nothing in it is on the "Lines that do not move" list or off the work's path. Ask yourself whether you would be content to inherit this code.
+2. Wait for CI. Just after a push `gh pr checks <n>` can report no checks: wait until they appear, then `gh pr checks <n> --watch --fail-fast` with a 20-minute timeout. A red check goes back to the builder once. Red again, or CI never finishes: the PR stays open.
+3. Squash merge, delete the branch, note the merge commit.
+4. Prove it is live: `curl -s https://potato-lac.vercel.app/api/version`, every minute for up to ten minutes, until `sha` is the merge commit. Never call a change live on anything less.
+5. If production never reports it, look at the deployment (`vercel ls`, from the main checkout).
+   - The deployment failed: open a PR that only reverts the merge (`gh pr revert <n>`), merge it once CI passes, check production the same way, and reopen the issue. A pure revert of the shift's own merge needs no review.
+   - No failed deployment, or the revert does not show either: change nothing more.
+   - Either way, tell Alex exactly which state production is in.
 
-1. Read the diff yourself (`gh pr diff`). Confirm nothing in it is on the "Never" list or off the issue's path.
-2. Wait for CI to pass. Just after a push `gh pr checks <n>` can say no checks are reported: wait until they appear, then run `gh pr checks <n> --watch --fail-fast` with a 20-minute timeout on the command. A red check goes back to the builder once. If it is red again, or CI never finishes, outcome 3.
-3. Squash merge and delete the branch. Note the merge commit's SHA.
-4. Prove it is live. Ask production which commit it runs: `curl -s https://potato-lac.vercel.app/api/version`. Check every minute, for up to ten minutes, until `sha` equals the merge commit. Never report a fix as live on anything less.
-5. If production never reports the commit, look at the deployment (`vercel ls`, run from the main checkout, which is the one linked to Vercel).
-   - The deployment failed: open a PR that only reverts the merge (`gh pr revert <n>`), merge it once CI passes, and check production the same way, for up to ten minutes. A pure revert of the run's own merge needs no review: it restores code that was already reviewed. Reopen the issue with what happened.
-   - There is no failed deployment (Vercel is slow or down), or the revert does not show up either: change nothing more.
-   - Either way this is outcome 3, and the notification says exactly which state production is in.
+## Close out
 
-## 7. Close out
+1. **Issues.** Tick what was fixed, with the PR number, and close a checklist when no unticked item is left. From your team's noticed-not-touched lists and findings outside the PR, file at most two issues, the most severe, after checking they are not already open, each labeled the way CLAUDE.md asks. One issue is one symptom with its steps. File only what someone saw happen: a risk that was only read in the code is one line in your final message, not an issue. Never add a new bug to an old issue's thread. The issue that is the day's work (the one a code change starts from, a pattern issue, the pieces of a split) does not count toward the two.
+2. **Friction with this routine.** If the skill fought the work, or a rule here led you somewhere worse than your judgment would have, file an issue titled "fix-one routine: ..." labeled `chore`, saying what happened. It counts toward the two. You never edit this skill: Alex and a session with him turn friction into changes. For the same reason an open "fix-one routine:" issue is never a shift's work. Read them, since an earlier shift may have hit what you are about to, and leave them open.
+3. **Clean up.** No dev server of this shift still listening, both test users deleted (`bun run dev:user delete`), the worktree removed, the local branch deleted. Leave the worktree and remote branch only when a PR is still open.
+4. **Rewrite the note** (below).
+5. **Tell Alex** with one push notification (the PushNotification tool: load it with ToolSearch if needed), in plain words for a phone: what you did and that it is live, with the PR number; or what you closed (every issue number) or wrote up and why; or what stopped you and what you need from him, in one sentence. If a change leans on browser behaviour and was not walked in WebKit, say so and give the few taps that would check it. A shift that changed nothing sends no notification.
+6. **Final message:** what you looked at, what you chose and why, what happened, and the model this session ran on.
 
-1. On a checklist issue, tick the items that were fixed, each with the PR number. Close the issue when no unticked item is left.
-2. From the builder's noticed-not-touched list and the reviewer's findings outside the PR's change, file at most two issues, the most severe, after checking they are not already open. One issue is one symptom with its steps. Never add a new bug to an existing issue's thread to keep that issue open, and file only what an agent saw happen: a risk read from the code and not reproduced is one line in your final message, not an issue. Label each the way CLAUDE.md says (`bug` with one severity, or `tech-debt`, or `chore`). The cap keeps the routine from filling the heap faster than it empties it.
-3. Clean up: confirm no dev server of this run is still listening (stop any by its PID), run `bun run dev:user delete` for `fix-one-<issue number>` and `fix-one-<issue number>-review`, remove the worktree, and delete the local branch. Leave the worktree and the remote branch in place only when a PR is still open.
-4. Tell Alex, with one push notification (the PushNotification tool: load it with ToolSearch if it is not loaded), in plain words for a phone:
-   - outcome 1: what was broken and that the fix is live, with the PR number. If the fix leans on browser behaviour and was not walked in WebKit, say so and give the few taps that would check it on his phone.
-   - outcome 2: which issue was closed and why
-   - outcome 3: what stopped the merge and what he is being asked, in one sentence
-   - outcome 4: no notification
-5. End with a short final message: the outcome, the issue, the PR, and which model this session ran on.
+### The note for tomorrow
 
-## When the run cannot finish
+Rewrite `.claude/fix-one/watching.md` in the main checkout (the first path `git worktree list` prints). This is the one file a shift writes there (create the folder if it is missing). Rewrite it whole. Do not append. If the write is refused, put the note's lines at the end of your final message instead and finish the shift: a refused note never stops one.
 
-A builder that fails, a command the permission classifier denies twice, or anything else that stops the run: do not start a second builder and do not repair the fix by hand. If a PR exists, comment where things stand and leave it open for tomorrow's run to pick up. When what it waits on is Alex, say so in that comment in the words "waiting on Alex", so tomorrow's run leaves it alone. If none exists, clean up as in step 7. Then report outcome 3.
+- At most fifteen lines.
+- Only what GitHub does not already hold: hunches you could not yet turn into an issue, where your attention would go next and why, something you half-saw and want the next shift to look at properly.
+- Never what was done, merged, or filed. The next shift reads that from GitHub.
+- Start each line with the date it was first written. Carry a line over only if it is still true and still unresolved. A line more than five days old either becomes an issue today or is dropped.
+- An empty note is fine. Say "nothing I'm watching" and the date.
 
-## Hard rules
+## When the shift cannot finish
 
-- One issue per run. A second problem found on the way is a line in a list, never part of the diff.
-- Everything the run writes on GitHub follows CLAUDE.md's environment notes: how agent-written text must open, and that the repo is public.
-- The routine never opens a `needs-alex` issue for something small. If a run meets a question that is truly Alex's (product direction, an invariant, something hard to undo), it says so in the notification and on the issue it concerns.
+A builder that fails, a command the permission classifier denies twice, the three hours running out, or anything else that stops the work: do not start a second builder and do not repair the change by hand. If a PR exists, comment where things stand and leave it open for tomorrow's shift. When what it waits on is Alex, say so in the words "waiting on Alex", so tomorrow's shift leaves it alone. If none exists, clean up. Still rewrite the note and tell Alex what stopped you.
+
+## Always
+
+- Everything a shift writes on GitHub follows CLAUDE.md's environment notes: how agent-written text must open, and that the repo is public.
+- A question that is truly Alex's (product direction, an invariant, something hard to undo) goes in the notification and on the issue it concerns.
