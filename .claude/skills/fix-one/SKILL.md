@@ -51,7 +51,7 @@ Questions worth holding while you look:
 - What will bite in a month if nobody touches it?
 - What on the list is stale, already fixed, or not worth fixing, and is only making the real work harder to see?
 
-You do not need to read everything. You need to be able to say, at the end, what you think the state of things is.
+You do not need to read everything. You need to be able to say, at the end, what you think the state of things is. Write those three sentences down before you choose: they open your final message, so Alex can see what you saw and not only what you picked. Say what is true of this codebase this week. Sentences that would fit any codebase mean you have not looked yet.
 
 ## Read the note
 
@@ -138,7 +138,7 @@ Then merge and prove it live, exactly as the rules say.
 3. **Clean up.** No dev server of this shift still listening, both test users deleted (`bun run dev:user delete`), the worktree removed, the local branch deleted. Leave the worktree and remote branch only when a PR is still open.
 4. **Rewrite the note** (below).
 5. **Tell Alex** with one push notification (the PushNotification tool: load it with ToolSearch if needed), in plain words for a phone: what you did and that it is live, with the PR number; or what you closed (every issue number) or wrote up and why; or what stopped you and what you need from him, in one sentence. If a change leans on browser behaviour and was not walked in WebKit, say so and give the few taps that would check it. A shift that changed nothing sends no notification.
-6. **Final message:** what you looked at, what you chose and why, what happened, and the model this session ran on.
+6. **Final message:** your three sentences on the state of things first, then what you chose and why, what happened, and the model this session ran on.
 
 ### The note for tomorrow
 
