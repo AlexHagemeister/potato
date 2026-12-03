@@ -1,6 +1,6 @@
 // The What's-new store on Postgres: the one owner of the whats_new_seen table.
 
-import { eq } from "drizzle-orm";
+import { eq, max } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { users, whatsNewSeen } from "@/db/schema";
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from "../pg-error";
@@ -35,3 +35,16 @@ export const postgresWhatsNewStore: WhatsNewStore = {
     }
   },
 };
+
+/**
+ * When this user last closed What's new, or null when they never have. For
+ * core/usernames (ask.ts), which leaves a week after the notes before it
+ * reminds anyone of a username.
+ */
+export async function lastNoteClosedAt(userId: string): Promise<Date | null> {
+  const [row] = await getDb()
+    .select({ at: max(whatsNewSeen.seenAt) })
+    .from(whatsNewSeen)
+    .where(eq(whatsNewSeen.userId, userId));
+  return row?.at ?? null;
+}

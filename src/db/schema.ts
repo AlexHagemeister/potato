@@ -262,6 +262,22 @@ export const usernames = pgTable(
   ],
 );
 
+/**
+ * One row per user the app has asked for a username (issue 236): the last
+ * time it asked, as a step of first-run setup or as a reminder. core/usernames
+ * owns it (ask.ts has the rule). No row means the app has never asked.
+ *
+ * On the server, not on the device, so "at most once a week" holds across a
+ * person's devices. A table of its own because the usernames table has a row
+ * only once a name is picked, and this is about people who have none.
+ */
+export const usernameAsks = pgTable("username_asks", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  askedAt: timestamp("asked_at", { withTimezone: true }).notNull(),
+});
+
 // ---------------------------------------------------------------------------
 // What's new (issue 231). The notes themselves live in code
 // (src/core/whats-new/notes.ts). The database keeps only which notes each

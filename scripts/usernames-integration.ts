@@ -1,13 +1,14 @@
-// Integration checks for usernames against the real table (issue 222).
+// Integration checks for usernames against the real tables (issue 222), and
+// for asking for one (issue 236).
 //
 // Runs only against potato_dev, never production:
 //   bun run test:db:usernames
 // It reads the URL from .env.development.local alone, refuses any URL whose
 // database is not potato_dev, and checks current_database() over the same
-// connection before writing anything. It uses three throwaway test users,
+// connection before writing anything. It uses four throwaway test users,
 // grants them the real `friends` flag (so the app's own bound functions are
-// what runs), and deletes the users at the end. Their grants and usernames go
-// with them.
+// what runs), and deletes the users at the end. Their grants, usernames, and
+// username asks (issue 236) go with them.
 //
 // Not a *.test.ts file, so CI's `bun test` (which has no database) skips it.
 
@@ -31,7 +32,8 @@ const { getDb } = await import("../src/db/client");
 const { users } = await import("../src/db/schema");
 const { FEATURE_FLAGS } = await import("../src/core/flags");
 const admin = await import("../src/core/flags/admin");
-const { getUsername, setUsername } = await import("../src/core/usernames");
+const { getUsername, getUsernameAsk, markUsernameAsked, setUsername } = await import("../src/core/usernames");
+const { postgresUsernameAskStore } = await import("../src/core/usernames/ask-postgres");
 const { postgresUsernameStore } = await import("../src/core/usernames/postgres");
 const { pgErrorCode } = await import("../src/core/pg-error");
 
@@ -56,6 +58,8 @@ const user = (key: string) => ({ id: `itest-names-${key}-${runId}`, email: `dev-
 const A = user("a");
 const B = user("b");
 const C = user("c");
+// The asks' user. Its name gives the suggestion "names_d".
+const D = user("d");
 const GHOST = `itest-names-ghost-${runId}`; // never inserted
 /** A valid username no other run uses: 13 to 16 characters. */
 const name = (key: string) => `it_${runId}_${key}`;
@@ -89,7 +93,7 @@ const grant = async (email: string) => {
 let checks = 0;
 const check = (label: string) => console.log(`  ok ${++checks}: ${label}`);
 
-await db.insert(users).values([A, B, C]);
+await db.insert(users).values([A, B, C, D]);
 try {
   // 1. Flag off: refused, and nothing is written.
   assert.deepEqual(await getUsername(A.id), FEATURE_OFF);
@@ -180,7 +184,79 @@ try {
   assert.deepEqual(await holders(name("ghost")), []);
   check("a claim for an id with no user row is unknown_user and writes nothing");
 
-  // 10. A revoke hides the username and refuses changes. The row stays, so the name stays held.
+  // The asks (issue 236), on D, who has no username.
+  const askRow = async () =>
+    (await db.execute<{ asked: string }>(sql`select asked_at::text as asked from username_asks where user_id = ${D.id}`)).rows;
+  const ask = (kind: "setup" | "reminder" | null) => ({
+    ok: true,
+    value: { hasUsername: false, ask: kind === null ? null : { kind, suggestion: "names_d" } },
+  });
+
+  // 10. Flag off: refused, and nothing is written.
+  assert.deepEqual(await getUsernameAsk(D.id), FEATURE_OFF);
+  assert.deepEqual(await markUsernameAsked(D.id), FEATURE_OFF);
+  assert.deepEqual(await askRow(), []);
+  check("with the friends flag off, the ask is refused and recording one writes nothing");
+
+  // 11. An account that had the app before the flag reached it: nothing for a week, then a reminder.
+  await grant(D.email);
+  assert.deepEqual(await getUsernameAsk(D.id), ask(null));
+  // Eight days on: the account and its grant both moved back, the account first.
+  await db.execute(sql`update users set created_at = now() - interval '9 days' where id = ${D.id}`);
+  await db.execute(sql`update feature_flag_grants set created_at = now() - interval '8 days' where flag = 'friends' and user_id = ${D.id}`);
+  assert.deepEqual(await getUsernameAsk(D.id), ask("reminder"));
+  check("an account granted the flag is not asked for a week (the note is its first ask), and then gets a reminder");
+
+  // 12. Recording an ask starts a new week. Two devices at once both succeed and leave one row.
+  assert.deepEqual(await markUsernameAsked(D.id), { ok: true, value: null });
+  assert.deepEqual(await Promise.all([markUsernameAsked(D.id), markUsernameAsked(D.id)]), [
+    { ok: true, value: null },
+    { ok: true, value: null },
+  ]);
+  assert.equal((await askRow()).length, 1);
+  assert.deepEqual(await getUsernameAsk(D.id), ask(null));
+  await db.execute(sql`update username_asks set asked_at = now() - interval '6 days 23 hours' where user_id = ${D.id}`);
+  assert.deepEqual(await getUsernameAsk(D.id), ask(null));
+  await db.execute(sql`update username_asks set asked_at = now() - interval '7 days 1 minute' where user_id = ${D.id}`);
+  assert.deepEqual(await getUsernameAsk(D.id), ask("reminder"));
+  check("a recorded ask holds the next one back for a week, and two records at once leave one row");
+
+  // 13. Closing What's new holds the reminder back for a week too.
+  await db.execute(sql`insert into whats_new_seen (user_id, note_id) values (${D.id}, ${`itest-${runId}`})`);
+  assert.deepEqual(await getUsernameAsk(D.id), ask(null));
+  await db.execute(sql`update whats_new_seen set seen_at = now() - interval '8 days' where user_id = ${D.id}`);
+  assert.deepEqual(await getUsernameAsk(D.id), ask("reminder"));
+  check("a What's-new note closed within the week holds the reminder back");
+
+  // 14. A new account (created once the flag had reached it) gets the setup step, once.
+  await db.execute(sql`delete from username_asks where user_id = ${D.id}`);
+  await db.execute(sql`update users set created_at = now() - interval '1 minute' where id = ${D.id}`);
+  assert.deepEqual(await getUsernameAsk(D.id), ask("setup"));
+  assert.deepEqual(await markUsernameAsked(D.id), { ok: true, value: null });
+  assert.deepEqual(await getUsernameAsk(D.id), ask(null));
+  await db.execute(sql`update username_asks set asked_at = now() - interval '8 days' where user_id = ${D.id}`);
+  assert.deepEqual(await getUsernameAsk(D.id), ask("reminder"));
+  check("a new account gets the setup step once, and a reminder a week after skipping it");
+
+  // 15. With a username, nothing is asked again, however old the last ask.
+  assert.deepEqual(await setUsername(D.id, name("d")), saved(name("d")));
+  assert.deepEqual(await getUsernameAsk(D.id), { ok: true, value: { hasUsername: true, ask: null } });
+  check("once a username is set, no ask is due");
+
+  // 16. The database's own refusals, and an id with no user.
+  assert.equal(await sqlState(() => db.execute(sql`insert into username_asks (user_id, asked_at) values (${GHOST}, now())`)), "23503");
+  assert.equal(await sqlState(() => db.execute(sql`insert into username_asks (user_id, asked_at) values (${D.id}, now())`)), "23505");
+  assert.equal(await sqlState(() => db.execute(sql`insert into username_asks (user_id) values (${C.id})`)), "23502");
+  assert.equal(await postgresUsernameAskStore.markAsked(GHOST, new Date()), "unknown_user");
+  assert.equal(await postgresUsernameAskStore.read(GHOST), null);
+  check("raw SQL can't store an ask for no user, a second row for one user, or a row with no time");
+
+  // 17. Deleting an account deletes its ask.
+  await db.delete(users).where(inArray(users.id, [D.id]));
+  assert.deepEqual(await askRow(), []);
+  check("deleting an account deletes its ask row");
+
+  // 18. A revoke hides the username and refuses changes. The row stays, so the name stays held.
   const revoked = await admin.revokeFlag(FEATURE_FLAGS, "friends", A.email);
   assert.equal(revoked.ok && revoked.value, "revoked");
   assert.deepEqual(await getUsername(A.id), FEATURE_OFF);
@@ -189,7 +265,7 @@ try {
   assert.deepEqual(await setUsername(B.id, name("new")), TAKEN);
   check("after a revoke the server refuses on the next call, and the saved username stays held");
 
-  // 11. Deleting an account frees its username.
+  // 19. Deleting an account frees its username.
   await db.delete(users).where(inArray(users.id, [A.id]));
   assert.equal(await row(A.id), undefined);
   assert.deepEqual(await setUsername(B.id, name("new")), saved(name("new")));
@@ -197,6 +273,6 @@ try {
 
   console.log(`All ${checks} username checks passed.`);
 } finally {
-  await db.delete(users).where(inArray(users.id, [A.id, B.id, C.id]));
-  console.log("Cleaned up the test users, their grants, and their usernames.");
+  await db.delete(users).where(inArray(users.id, [A.id, B.id, C.id, D.id]));
+  console.log("Cleaned up the test users, their grants, their usernames, and their asks.");
 }

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef } from "react";
+import { useSheetKeys } from "../_shell/sheet-keys";
 import type { ShownNote } from "@/core/whats-new";
 import { useInstallState } from "../_install/store";
 import { closeWhatsNew, startWhatsNew, stopWhatsNew, useWhatsNew } from "./store";
@@ -34,39 +35,8 @@ export function WhatsNew({ userId, notes }: { userId: string; notes: readonly Sh
 function WhatsNewSheet({ notes }: { notes: readonly ShownNote[] }) {
   const sheetRef = useRef<HTMLDivElement>(null);
 
-  // As on the home-screen sheet: the sheet takes focus so a screen reader starts at its top, and gives it back.
-  useEffect(() => {
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    sheetRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (before?.isConnected) before.focus({ preventScroll: true });
-    };
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        closeWhatsNew();
-        return;
-      }
-      // The sheet is modal, so Tab stays inside it and never reaches the deck's buttons under the backdrop.
-      if (e.key !== "Tab") return;
-      const sheet = sheetRef.current;
-      if (!sheet) return;
-      const stops = Array.from(sheet.querySelectorAll<HTMLElement>("a[href], button:not([disabled])"));
-      const first = stops[0];
-      const last = stops[stops.length - 1];
-      if (!first || !last) return;
-      const active = document.activeElement;
-      const inside = active instanceof HTMLElement && stops.includes(active);
-      if (e.shiftKey ? !inside || active === first : !inside || active === last) {
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  // Focus, Escape, and Tab kept inside the sheet: the shell's shared rule for a modal sheet.
+  useSheetKeys(sheetRef, closeWhatsNew);
 
   return (
     // The home-screen sheet's shape: a dimmed backdrop that closes on tap, and a sheet from the bottom.

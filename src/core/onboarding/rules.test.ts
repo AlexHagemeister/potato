@@ -104,6 +104,11 @@ describe("the home-screen steps come first, then What's new", () => {
     expect(hintToShow(FIRST_PROGRESS, { checked: true, open: true }, { pending: true })).toBeNull();
     expect(hintToShow(FIRST_PROGRESS, closed, none)?.target).toBe("pass");
   });
+  test("no hint while another layer of the shell is waiting or up, and the hints start once it is closed", () => {
+    expect(hintToShow(FIRST_PROGRESS, closed, none, { pending: true })).toBeNull();
+    expect(hintToShow({ hint: 4 }, closed, none, { pending: true })).toBeNull();
+    expect(hintToShow(FIRST_PROGRESS, closed, none, { pending: false })?.target).toBe("pass");
+  });
   test("nothing when onboarding isn't running", () => {
     expect(hintToShow(null, closed, none)).toBeNull();
   });

@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 import { isFlagOn } from "@/core/flags";
 import { getIsNewAccount } from "@/core/onboarding/new-account";
+import { askOnThisStart, getUsernameAskForShell } from "@/core/usernames";
 import { deployedVersion } from "@/core/version/refresh";
 import { getUnseenNotesForShell } from "@/core/whats-new";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { InstallPrompt } from "./_install/install-sheet";
 import { Onboarding } from "./_onboarding/onboarding";
 import { RefreshPrompt } from "./_refresh/refresh-prompt";
+import { ExtraLayer } from "./_shell/extra-layer";
 import { SignedOutScreen } from "./_shell/signed-out";
 import { TabBar } from "./_shell/tab-bar";
 import { WhatsNew } from "./_whats-new/whats-new-sheet";
@@ -27,14 +29,18 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // Side by side, and neither can fail the shell: each answers "nothing to show" on any error. The notes are only
   // those this account gets (core/whats-new), so no other note's text reaches the browser.
   // The Friends tab (issue 224) shows only for an account with the `friends` flag. A failed read leaves it out.
-  const [isNew, notes, friendsTab] = await Promise.all([
+  // Asking for a username (issue 236) is part of Friends too: core answers "nothing to ask" for an account without
+  // the flag, and for one that has a username. Whether to ask, and when, is core's rule (core/usernames/ask.ts).
+  const [isNew, notes, friendsTab, asking] = await Promise.all([
     getIsNewAccount(user.id),
     getUnseenNotesForShell(user.id),
     isFlagOn(user.id, "friends").catch((error: unknown) => {
       console.error("shell: the friends flag could not be read:", error);
       return false;
     }),
+    getUsernameAskForShell(user.id),
   ]);
+  const ask = askOnThisStart(asking.ask, { noteShowing: notes.length > 0 });
 
   return (
     <div className="fixed inset-0 flex flex-col">
@@ -44,9 +50,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       <TabBar extra={friendsTab} />
       {/* Signed in only. Each layers over the tab, which loads underneath as usual, and only one shows at a time:
           the home-screen prompt (issue 138) opens first, What's new (issue 231) waits until it is closed, and
-          first-run onboarding's hints (issue 139) wait for both. What's new comes first here so its notes are in
-          its store before onboarding looks. */}
+          the extra layer (the ask for a username, issue 236, for an account that gets one) waits for both, and
+          first-run onboarding's hints (issue 139) wait for all three. What's new and the extra layer come first here
+          so their state is in their stores before onboarding looks. */}
       <WhatsNew userId={user.id} notes={notes} />
+      <ExtraLayer key={user.id} userId={user.id} initial={ask} over={asking.settled} />
       <Onboarding key={user.id} userId={user.id} isNew={isNew} />
       <InstallPrompt />
     </div>

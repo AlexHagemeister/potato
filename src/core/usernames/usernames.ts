@@ -5,7 +5,8 @@
 // The rules, all here in core so the app and the future AI connection get the
 // same answers (CLAUDE.md architecture rule 3, VISION invariant 7):
 //
-//   - A user has no username until they pick one, and nothing requires one.
+//   - A user has no username until they pick one. The app asks for one
+//     (ask.ts, issue 236), and every ask can be closed: nothing requires one.
 //   - A username follows rule.ts. Anything else is refused and nothing is saved.
 //   - A username belongs to one user at a time. The database refuses a taken
 //     one (the unique index on usernames.username), so two claims made at the

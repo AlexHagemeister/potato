@@ -1,7 +1,7 @@
 // The walk kit: manage a per-agent test user in potato_dev (issue 59).
 //
 //   bun run dev:user show  <slug>   count the user's rows
-//   bun run dev:user reset <slug>   delete its title rows, settings, username, Friends name and requests, and closed What's-new notes
+//   bun run dev:user reset <slug>   delete its title rows, settings, username, username ask, Friends name and requests, and closed What's-new notes
 //   bun run dev:user seed  <slug>   write two titles to each list (overwrites rows for those titles)
 //   bun run dev:user delete <slug>  delete the user and everything it owns
 //
@@ -41,7 +41,7 @@ if (urlRefusal) fail(`Refusing to run: ${urlRefusal}.`);
 process.env.DATABASE_URL = url;
 
 const { getDb } = await import("../src/db/client");
-const { friendProfiles, friendships, titleStatus, userSettings, usernames, users, whatsNewSeen } = await import("../src/db/schema");
+const { friendProfiles, friendships, titleStatus, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
 const { skipUntilFrom } = await import("../src/core/deck/constants");
 
 const db = getDb();
@@ -68,6 +68,7 @@ async function show(userId: string): Promise<void> {
     .from(userSettings)
     .where(eq(userSettings.userId, userId));
   const username = await db.select({ userId: usernames.userId }).from(usernames).where(eq(usernames.userId, userId));
+  const asked = await db.select({ askedAt: usernameAsks.askedAt }).from(usernameAsks).where(eq(usernameAsks.userId, userId));
   const closedNotes = await db.select({ noteId: whatsNewSeen.noteId }).from(whatsNewSeen).where(eq(whatsNewSeen.userId, userId));
   const profile = await db
     .select({ displayName: friendProfiles.displayName, findable: friendProfiles.findableByName })
@@ -85,7 +86,7 @@ async function show(userId: string): Promise<void> {
     `  watchlist ${byStatus.watchlist ?? 0}, passed ${byStatus.passed ?? 0}, ` +
       `seen ${byStatus.seen ?? 0}, skipped ${byStatus.skipped ?? 0}; ` +
       `settings ${settings.length > 0 ? "saved" : "default"}; ` +
-      `username ${username.length > 0 ? "set" : "none"}; ` +
+      `username ${username.length > 0 ? "set" : "none"}, last asked for one ${asked[0]?.askedAt.toISOString() ?? "never"}; ` +
       `display name ${profile[0]?.displayName ? "set" : "Google"}, find by name ${profile[0]?.findable === false ? "off" : "on"}; ` +
       `friends ${friendCount}, requests in ${incoming}, requests out ${outgoing}; ` +
       `What's-new notes closed ${closedNotes.length}`,
@@ -130,6 +131,8 @@ switch (target.command) {
       .returning({ userId: userSettings.userId });
     // The username too (issue 222), so a walk starts with none and the name is free again.
     const names = await db.delete(usernames).where(eq(usernames.userId, userId)).returning({ userId: usernames.userId });
+    // When the app last asked for a username too (issue 236), so the ask is due again as if it never had been.
+    const asks = await db.delete(usernameAsks).where(eq(usernameAsks.userId, userId)).returning({ userId: usernameAsks.userId });
     // Its Friends name, setting, requests, and friendships too (issue 224), so a walk starts with none.
     const profiles = await db.delete(friendProfiles).where(eq(friendProfiles.userId, userId)).returning({ userId: friendProfiles.userId });
     const pairRows = await db
@@ -139,7 +142,7 @@ switch (target.command) {
     // The closed What's-new notes too (issue 231), so every note shows again on the next load.
     const notes = await db.delete(whatsNewSeen).where(eq(whatsNewSeen.userId, userId)).returning({ noteId: whatsNewSeen.noteId });
     console.log(
-      `  deleted ${titles.length} title rows, ${settings.length} settings row, ${names.length} username, ` +
+      `  deleted ${titles.length} title rows, ${settings.length} settings row, ${names.length} username, ${asks.length} username ask, ` +
         `${profiles.length} Friends profile, ${pairRows.length} requests and friendships, ` +
         `and ${notes.length} closed What's-new notes`,
     );
