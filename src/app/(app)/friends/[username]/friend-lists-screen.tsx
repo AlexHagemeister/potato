@@ -36,6 +36,15 @@ const EMPTY: Record<ListStatus, (name: string) => string> = {
 /** Where the scroll position is kept, in the history entry's state, so Back from a card lands on the same rows. */
 const SCROLL_KEY = "potatoFriendListsScroll";
 
+/** Rows added to a list with Show more: where they start (the first page's cursor) and where they end. */
+type More = { from: string; rows: ListRow[]; nextCursor: string | null };
+
+/**
+ * The rows Show more added, by friend, filters, and sorts, kept while the app stays open, so Back from a card finds
+ * the list as long as it was left. Written only by a tap in the browser, so on the server it is always empty.
+ */
+const keptMore = new Map<string, Partial<Record<ListStatus, More>>>();
+
 /** The address for a friend's list, the filters, and each list's sort, so a reload and Back reopen them. */
 function friendUrl(username: string, status: ListStatus, filters: FilterChoice, sorts: ListSorts): string {
   const params = new URLSearchParams({ ...filterChoiceToParams(filters), ...listSortsToParams(sorts) });
@@ -72,8 +81,15 @@ export function FriendListsScreen({
   const [filters, setFilters] = useState(loadedFilters);
   const [sorts, setSorts] = useState(loadedSorts);
   const [loading, startLoad] = useTransition();
-  // Rows added with Show more, after the server's first page.
-  const [more, setMore] = useState<Partial<Record<ListStatus, { rows: ListRow[]; nextCursor: string | null }>>>({});
+  // Rows added with Show more, after the server's first page. Kept rows are used only where they still follow on from
+  // the first page (its cursor is the one they were loaded from): a list that changed since starts again.
+  const moreKey = JSON.stringify([friend.key, loadedFilters, loadedSorts]);
+  const [more, setMore] = useState<Partial<Record<ListStatus, More>>>(() => {
+    const kept = keptMore.get(moreKey) ?? {};
+    const out: Partial<Record<ListStatus, More>> = {};
+    for (const t of TABS) if (kept[t.status] && kept[t.status]!.from === lists[t.status].nextCursor) out[t.status] = kept[t.status];
+    return out;
+  });
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,11 +129,13 @@ export function FriendListsScreen({
       return;
     }
     const page = result.value;
-    setMore((m) => {
-      const have = new Set([...lists[status].rows, ...(m[status]?.rows ?? [])].map(formatTitleKey));
-      const added = page.rows.filter((row) => !have.has(formatTitleKey(row)));
-      return { ...m, [status]: { rows: [...(m[status]?.rows ?? []), ...added], nextCursor: page.nextCursor } };
-    });
+    const from = lists[status].nextCursor;
+    if (from === null) return;
+    const have = new Set([...lists[status].rows, ...(more[status]?.rows ?? [])].map(formatTitleKey));
+    const added = page.rows.filter((row) => !have.has(formatTitleKey(row)));
+    const next = { ...more, [status]: { from, rows: [...(more[status]?.rows ?? []), ...added], nextCursor: page.nextCursor } };
+    setMore(next);
+    keptMore.set(moreKey, next);
   }
 
   // Back from a card puts the list where it was. The position is saved as a row is tapped.
