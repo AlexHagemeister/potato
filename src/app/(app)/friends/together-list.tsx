@@ -4,13 +4,11 @@ import Link from "next/link";
 import { useEffect, useId, useState, type ReactNode } from "react";
 // Types only: "@/core/friends" also exports the server reads.
 import type { SharedTitle, SharedWith } from "@/core/friends";
-import { titlePath, togetherMessage } from "@/core/friends/together-share";
 import { Avatar } from "../_components/avatar";
 import { Poster } from "../_components/poster";
 import { watchTogetherAction } from "./together-actions";
 
 type Loaded = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; titles: SharedTitle[] };
-type Shown = { kind: "idle" } | { kind: "copied" } | { kind: "manual"; text: string };
 
 /** The most friends' pictures a row stacks. The names still list everyone. */
 const MAX_FACES = 3;
@@ -25,9 +23,9 @@ export function friendNames(friends: SharedWith[]): string {
 
 /**
  * Watch together (issue 285): the titles on your Watchlist that are also on a friend's, with those friends. Each row
- * opens the title's card, and its button hands a message to the share sheet (or copies it where there is none, as
- * the username share does) with a link to the card. Core decides what is shared and in what order (core/friends
- * together.ts), and the message's words are core's (togetherMessage).
+ * opens the title's card. There is no share button: seeing the match is the point, and you take it from there with
+ * your friend however you like (Alex, on PR 300). Core decides which titles show and in what order (core/friends
+ * together.ts).
  *
  * Part of the Friends screen, which loads only for an account with the feature (extra-screen.tsx, issue 262). It reads its own
  * data when it mounts; the screen remounts it when your friends change, so an unfriend or an accept shows at once.
@@ -35,7 +33,6 @@ export function friendNames(friends: SharedWith[]): string {
 export default function TogetherList({ hasFriends }: { hasFriends: boolean }) {
   const headingId = useId();
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
-  const [shown, setShown] = useState<Shown>({ kind: "idle" });
 
   useEffect(() => {
     if (!hasFriends) return;
@@ -47,31 +44,6 @@ export default function TogetherList({ hasFriends }: { hasFriends: boolean }) {
       live = false;
     };
   }, [hasFriends]);
-
-  function share(t: SharedTitle) {
-    const text = togetherMessage(t.title, `${window.location.origin}${titlePath(t)}`);
-    setShown({ kind: "idle" });
-    // Called straight from the tap, with nothing awaited first: Safari opens the sheet only from a user's tap. The link
-    // goes inside the text only, so Messages doesn't show it twice.
-    if (typeof navigator.share === "function") {
-      navigator.share({ text }).catch((err: unknown) => {
-        // Closing the sheet without sending is no failure.
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        void copy(text);
-      });
-      return;
-    }
-    void copy(text);
-  }
-
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setShown({ kind: "copied" });
-    } catch {
-      setShown({ kind: "manual", text });
-    }
-  }
 
   let body;
   if (!hasFriends) {
@@ -86,7 +58,7 @@ export default function TogetherList({ hasFriends }: { hasFriends: boolean }) {
     body = (
       <ul className="divide-y divide-hairline overflow-hidden rounded-2xl bg-surface">
         {loaded.titles.map((t) => (
-          <Row key={`${t.mediaType}:${t.tmdbId}`} title={t} onShare={() => share(t)} />
+          <Row key={`${t.mediaType}:${t.tmdbId}`} title={t} />
         ))}
       </ul>
     );
@@ -99,25 +71,16 @@ export default function TogetherList({ hasFriends }: { hasFriends: boolean }) {
       </h2>
       <p className="mb-2 px-1 text-sm text-muted">On your Watchlist and a friend&apos;s.</p>
       {body}
-      <p role="status" className="mt-2 text-center text-sm text-muted empty:hidden">
-        {shown.kind === "copied" ? "Copied! Paste it into a message to your friend." : ""}
-      </p>
-      {shown.kind === "manual" && (
-        <div className="mt-2 rounded-xl bg-surface-raised p-3 text-sm">
-          <p className="text-muted">Couldn&apos;t copy it. Here it is to copy yourself:</p>
-          <p className="mt-1 break-words select-all">{shown.text}</p>
-        </div>
-      )}
     </section>
   );
 }
 
-function Row({ title: t, onShare }: { title: SharedTitle; onShare: () => void }) {
+function Row({ title: t }: { title: SharedTitle }) {
   const name = t.title ?? "Title unavailable";
   const kind = t.mediaType === "movie" ? "Movie" : "Series";
   return (
-    <li className="flex items-center gap-2 px-3 py-3">
-      <Link href={titlePath(t)} prefetch={false} className="flex min-w-0 flex-1 items-center gap-3">
+    <li>
+      <Link href={`/title/${t.mediaType}/${t.tmdbId}`} prefetch={false} className="flex items-center gap-3 px-3 py-3 active:bg-surface-raised">
         <Poster url={t.posterUrl} title={name} width={44} />
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 leading-snug font-semibold">{name}</p>
@@ -134,17 +97,6 @@ function Row({ title: t, onShare }: { title: SharedTitle; onShare: () => void })
           </p>
         </div>
       </Link>
-      <button
-        type="button"
-        onClick={onShare}
-        aria-label={`Ask ${friendNames(t.friends)} to watch ${name} together`}
-        className="flex size-11 shrink-0 items-center justify-center rounded-full text-accent active:bg-surface-raised"
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d="M12 3v12M7.5 7.5 12 3l4.5 4.5" />
-          <path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7" />
-        </svg>
-      </button>
     </li>
   );
 }

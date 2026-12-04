@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { signInReturnPath } from "../auth/return-path";
-import { isInAppPath } from "../in-app-path";
 import { fail, ok } from "../result";
 import type { TitleId } from "../types";
-import { titlePath, togetherMessage } from "./together-share";
 import { createWatchTogether, MAX_SHARED_TITLES, type SharedTitleLookup, type SharedTitleRow } from "./together";
 
 const MATRIX: TitleId = { mediaType: "movie", tmdbId: 603 };
@@ -95,24 +92,5 @@ describe("watch together (issue 285)", () => {
     const { api, asked } = setup();
     expect((await api.getWatchTogether(42)).ok).toBe(false);
     expect(asked).toEqual([]);
-  });
-});
-
-describe("the watch together message (issue 285)", () => {
-  test("a title's link is its card, a place inside the app that sign-in returns to", () => {
-    const path = titlePath(WIRE);
-    expect(path).toBe("/title/tv/1438");
-    expect(isInAppPath(path)).toBe(true);
-    expect(signInReturnPath(path, "")).toBe(path);
-  });
-  test("the message names the title and carries the link once", () => {
-    const link = "https://example.test/title/movie/603";
-    const text = togetherMessage("The Matrix", link);
-    expect(text).toBe("yo The Matrix is on both our lists, lets watch together! 🥔 https://example.test/title/movie/603");
-    expect(text.split(link).length - 1).toBe(1);
-  });
-  test("with no title known, it still reads and still carries the link", () => {
-    const link = "https://example.test/title/movie/603";
-    expect(togetherMessage(null, link)).toBe("yo this one is on both our lists, lets watch together! 🥔 https://example.test/title/movie/603");
   });
 });
