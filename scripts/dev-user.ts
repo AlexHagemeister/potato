@@ -1,7 +1,7 @@
 // The walk kit: manage a per-agent test user in potato_dev (issue 59).
 //
 //   bun run dev:user show  <slug>   count the user's rows
-//   bun run dev:user reset <slug>   delete its title rows, settings, username, username ask, Friends name and requests, photo, and closed What's-new notes
+//   bun run dev:user reset <slug>   delete its title rows, settings, username, username ask, Friends name and requests, photo, closed What's-new notes, and feedback
 //   bun run dev:user seed  <slug>   write two titles to each list (overwrites rows for those titles)
 //   bun run dev:user delete <slug>  delete the user and everything it owns, its photo's blobs included
 //
@@ -48,7 +48,7 @@ const blobToken = parseEnv(readFileSync(ENV_FILE, "utf8")).BLOB_READ_WRITE_TOKEN
 process.env.BLOB_READ_WRITE_TOKEN = blobToken;
 
 const { getDb } = await import("../src/db/client");
-const { friendProfiles, friendships, profilePhotos, titleStatus, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
+const { feedback, feedbackQuota, friendProfiles, friendships, profilePhotos, titleStatus, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
 const { deleteAllPhotosOf } = await import("../src/core/photos");
 const { deleteAccount } = await import("../src/core/account/delete");
 const { skipUntilFrom } = await import("../src/core/deck/constants");
@@ -99,6 +99,7 @@ async function show(userId: string): Promise<void> {
     .from(friendProfiles)
     .where(eq(friendProfiles.userId, userId));
   const photo = await db.select({ photoId: profilePhotos.photoId }).from(profilePhotos).where(eq(profilePhotos.userId, userId));
+  const reports = await db.select({ id: feedback.id }).from(feedback).where(eq(feedback.userId, userId));
   const pairs = await db
     .select({ status: friendships.status, mine: sql<boolean>`${friendships.requestedBy} = ${userId}` })
     .from(friendships)
@@ -115,7 +116,8 @@ async function show(userId: string): Promise<void> {
       `display name ${profile[0]?.displayName ? "set" : "Google"}, find by name ${profile[0]?.findable === false ? "off" : "on"}, ` +
       `photo ${photo[0]?.photoId ? "set" : "none"}; ` +
       `friends ${friendCount}, requests in ${incoming}, requests out ${outgoing}; ` +
-      `What's-new notes closed ${closedNotes.length}`,
+      `What's-new notes closed ${closedNotes.length}; ` +
+      `feedback sent ${reports.length}`,
   );
 }
 
@@ -170,11 +172,14 @@ switch (target.command) {
       .returning({ status: friendships.status });
     // The closed What's-new notes too (issue 231), so every note shows again on the next load.
     const notes = await db.delete(whatsNewSeen).where(eq(whatsNewSeen.userId, userId)).returning({ noteId: whatsNewSeen.noteId });
+    // Its feedback and its count for the day too (issue 255), so a walk that hit the daily cap can send again.
+    const reports = await db.delete(feedback).where(eq(feedback.userId, userId)).returning({ id: feedback.id });
+    await db.delete(feedbackQuota).where(eq(feedbackQuota.userId, userId));
     console.log(
       `  deleted ${titles.length} title rows, ${settings.length} settings row, ${names.length} username, ${asks.length} username ask, ` +
         `${profiles.length} Friends profile, ${pairRows.length} requests and friendships, ` +
         `${photoRows.length} photo row and ${photoBlobs} photo blobs, ` +
-        `and ${notes.length} closed What's-new notes`,
+        `${notes.length} closed What's-new notes, and ${reports.length} feedback reports with the day's count`,
     );
     await show(userId);
     break;

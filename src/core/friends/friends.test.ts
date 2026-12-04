@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { createFlags } from "../flags";
 import { createFriends, type FriendStore, type PairAction, type PairRow, type Person } from "./friends";
+import { RECENT_FRIENDS_MAX } from "./rule";
 
 // A test-only flag stands in for `friends`, granted per test, as the
 // feature-flags skill asks: both sides of the flag are tested here.
@@ -417,6 +418,71 @@ describe("requests", () => {
     await friends.act("a", to("potato_lord"), "accept");
     const a2 = await friends.getFriends("a");
     expect(a2.ok && a2.value.friends.map((p) => p.name)).toEqual(["Blake Moss", "Casey Alexander"]);
+  });
+});
+
+describe("the strip of newest friends (issue 227)", () => {
+  /** You ("me") and `n` others, each granted the flag, named so that by name they sort the other way from how they were added. */
+  function crowd(n: number) {
+    const others: User[] = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, googleName: `Pal ${String.fromCharCode(122 - i)}`, username: `pal_${i}` }));
+    const users: User[] = [{ id: "me", googleName: "Me Myself", username: "me_myself" }, ...others];
+    const db = memoryStore(users, new Set(users.map((u) => u.id)));
+    const flags = createFlags([FLAG] as const, { read: async () => ({ released: true, granted: true }) });
+    const friends = createFriends({ requireFlag: (u) => flags.require(u, FLAG), isReleased: () => flags.isOn(null, FLAG), store: db.store });
+    /** Makes "me" and the i-th other friends, in the order called. */
+    async function befriend(i: number) {
+      const other = others[i];
+      await friends.act(other.id, { username: "me_myself", key: keyFor("me") }, "send");
+      await friends.act("me", { username: other.username!, key: keyFor(other.id) }, "accept");
+    }
+    return { friends, befriend, pairs: db.pairs };
+  }
+  const recentOf = async (friends: ReturnType<typeof crowd>["friends"]) => {
+    const r = await friends.getFriends("me");
+    if (!r.ok) throw new Error(r.error.code);
+    return r.value;
+  };
+
+  test("no friends: an empty strip", async () => {
+    const { friends } = crowd(2);
+    expect((await recentOf(friends)).recent).toEqual([]);
+  });
+  test("one friend: the strip holds them", async () => {
+    const { friends, befriend } = crowd(2);
+    await befriend(1);
+    expect((await recentOf(friends)).recent.map((p) => p.username)).toEqual(["pal_1"]);
+  });
+  test("five friends: all of them, newest friendship first, while All stays by name", async () => {
+    const { friends, befriend } = crowd(5);
+    for (const i of [0, 1, 2, 3, 4]) await befriend(i);
+    const o = await recentOf(friends);
+    expect(o.recent.map((p) => p.username)).toEqual(["pal_4", "pal_3", "pal_2", "pal_1", "pal_0"]);
+    expect(o.friends.map((p) => p.name)).toEqual(["Pal v", "Pal w", "Pal x", "Pal y", "Pal z"]);
+  });
+  test("more than five: the five newest, and the strip is the same people as in All", async () => {
+    const { friends, befriend } = crowd(8);
+    for (const i of [3, 0, 7, 5, 1, 6, 2, 4]) await befriend(i);
+    const o = await recentOf(friends);
+    expect(RECENT_FRIENDS_MAX).toBe(5);
+    expect(o.recent.map((p) => p.username)).toEqual(["pal_4", "pal_2", "pal_6", "pal_1", "pal_5"]);
+    expect(o.friends).toHaveLength(8);
+    for (const p of o.recent) expect(o.friends).toContainEqual(p);
+  });
+  test("friendships made in the same moment go by name, the same on every read", async () => {
+    const { friends, befriend, pairs } = crowd(3);
+    for (const i of [0, 1, 2]) await befriend(i);
+    const same = new Date(1_000_000);
+    for (const [k, row] of pairs) pairs.set(k, { ...row, updatedAt: same });
+    expect((await recentOf(friends)).recent.map((p) => p.name)).toEqual(["Pal x", "Pal y", "Pal z"]);
+  });
+  test("a pending request or a declined one is not a friend, and an unfriend leaves the strip", async () => {
+    const { friends, befriend } = crowd(3);
+    await befriend(0);
+    await befriend(1);
+    await friends.act("p2", { username: "me_myself", key: keyFor("me") }, "send");
+    expect((await recentOf(friends)).recent.map((p) => p.username)).toEqual(["pal_1", "pal_0"]);
+    await friends.act("me", { username: "pal_1", key: keyFor("p1") }, "unfriend");
+    expect((await recentOf(friends)).recent.map((p) => p.username)).toEqual(["pal_0"]);
   });
 });
 

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { FriendsOverview, PairAction, Person, Relation } from "@/core/friends/friends";
 import { SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH } from "@/core/friends/rule";
@@ -10,7 +10,9 @@ import { Screen, ScreenTitle } from "../_shell/screen";
 import { pickFirstUsernameAction } from "../profile/actions";
 import { UsernameForm } from "../profile/username-form";
 import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions";
-import { ExtraShare } from "./extra-share";
+import ShareButton from "./share-button";
+import { FriendsStrip } from "./friends-strip";
+import TogetherList from "./together-list";
 
 /** What a friend can see, in one line (VISION § Friends, and Alex's ruling of 2026-12-02 that friends see reviews: issue 229). */
 const WHAT_FRIENDS_SEE =
@@ -22,10 +24,15 @@ const SEARCH_PAUSE_MS = 250;
 /**
  * The Friends tab (issue 224). With no username yet, it asks for one first,
  * offering one made from your name. Then: a search by name or username, a
- * button to share your username in a message (issue 226), your incoming
- * requests, your friends, and the requests you sent.
+ * row of your newest friends with All to see every one of them (issue 227),
+ * your incoming requests, a button to share your username in a message
+ * (issue 226), the requests you sent, and the titles on your Watchlist and a
+ * friend's, to watch together (issue 285).
+ *
+ * Loaded only through extra-screen.tsx, so an account without the feature
+ * never fetches it (issue 262). A default export for the reason given there.
  */
-export function FriendsScreen({ initial, suggestion }: { initial: FriendsOverview; suggestion: string | null }) {
+export default function FriendsScreen({ initial, suggestion }: { initial: FriendsOverview; suggestion: string | null }) {
   // The page keys this screen by the username, so setting one (a refresh from the server) starts it afresh.
   const [overview, setOverview] = useState(initial);
 
@@ -98,6 +105,12 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  // Whether All is open lives in the address (?all=1) and nowhere else: coming back from a friend's lists finds it as
+  // you left it, and a tap on the Friends tab (the address without it) closes it. The router follows replaceState.
+  const allOpen = useSearchParams().get("all") === "1";
+  function toggleAll() {
+    window.history.replaceState(null, "", allOpen ? window.location.pathname : "?all=1");
+  }
 
   const text = query.replace(/\s+/g, " ").trim().replace(/^@/, "").trim();
   const long = [...text].length >= SEARCH_MIN_LENGTH;
@@ -229,10 +242,12 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
         <SearchResults view={search} busy={busy} onAct={act} />
       ) : (
         <>
-          {me.username && (
-            <div className="mb-6">
-              <ExtraShare username={me.username} />
-            </div>
+          {friends.length > 0 && (
+            <FriendsStrip recent={overview.recent} count={friends.length} open={allOpen} onToggle={toggleAll}>
+              {friends.map((p) => (
+                <FriendRow key={p.username} person={p} busy={busy.has(p.username)} onRemove={() => act(p, "unfriend")} />
+              ))}
+            </FriendsStrip>
           )}
           {incoming.length > 0 && (
             <Section title="Requests" count={incoming.length}>
@@ -248,12 +263,10 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
               ))}
             </Section>
           )}
-          {friends.length > 0 && (
-            <Section title="Friends" count={friends.length}>
-              {friends.map((p) => (
-                <FriendRow key={p.username} person={p} busy={busy.has(p.username)} onRemove={() => act(p, "unfriend")} />
-              ))}
-            </Section>
+          {me.username && (
+            <div className="mb-6">
+              <ShareButton username={me.username} />
+            </div>
           )}
           {outgoing.length > 0 && (
             <Section title="Sent requests" count={outgoing.length}>
@@ -274,6 +287,8 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
               </p>
             </div>
           )}
+          {/* Keyed on your friends, so it reads again when they change. */}
+          <TogetherList key={friends.map((p) => p.username).join(" ")} hasFriends={friends.length > 0} />
           <p className="mt-6 px-1 text-sm text-muted">{WHAT_FRIENDS_SEE}</p>
         </>
       )}
