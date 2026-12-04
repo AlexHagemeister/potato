@@ -121,7 +121,7 @@ export function evaluateBar(r: DatasetReport, runTapeMisses = 0): BarReport | nu
     const md = result.missDiff;
     const missed = [
       ...(result.gain ? [] : [`recall under +${BAR.minRelativeGain * 100}%`]),
-      ...(result.separated ? [] : ["interval of the recall difference reaches zero"]),
+      ...(result.separated ? [] : ["interval of the recall difference is not wholly above zero"]),
       ...(result.missOk ? [] : [`miss ratio higher than the baseline's, ${(md.mean * 100).toFixed(1)} pts [${(md.lo * 100).toFixed(1)}, ${(md.hi * 100).toFixed(1)}]`]),
     ];
     verdicts.push({
