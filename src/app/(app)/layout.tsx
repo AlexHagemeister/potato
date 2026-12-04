@@ -85,7 +85,7 @@ async function shell(children: ReactNode) {
       <Onboarding key={user.id} userId={user.id} isNew={isNew} />
       {/* The weekly ask for feedback (issue 317) waits for all of the above, and comes up only on Discover between
           cards (core/feedback/ask-show.ts). Keyed per user: its answer is kept for the page load. */}
-      <FeedbackAsk key={user.id} userId={user.id} due={askFeedback} />
+      <FeedbackAsk key={`feedback-ask:${user.id}`} userId={user.id} due={askFeedback} />
       <InstallPrompt />
     </div>
   );
