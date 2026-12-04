@@ -14,6 +14,7 @@
     "test:db:flags": "bun --no-env-file scripts/flags-integration.ts",
     "test:db:usernames": "bun --no-env-file scripts/usernames-integration.ts",
     "test:db:whats-new": "bun --no-env-file scripts/whats-new-integration.ts",
+    "test:db:photos": "bun --no-env-file scripts/photos-integration.ts",
     "dev:user": "bun --no-env-file scripts/dev-user.ts",
     "flags": "bun --no-env-file scripts/flags.ts dev",
     "flags:prod": "bun --no-env-file scripts/flags.ts prod",
@@ -26,11 +27,13 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.0",
+    "@vercel/blob": "2.9.0",
     "better-auth": "1.7.18",
     "drizzle-orm": "0.45.4",
     "next": "16.4.5",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "sharp": "0.35.5"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",

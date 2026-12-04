@@ -108,4 +108,23 @@ describe("runDailyJob", () => {
     expect(body.tmdbCachePurge).toEqual({ ok: false, error: "skipped: only 500 ms left in the budget" });
     expect(store.calls.length).toBe(0);
   });
+  test("the photo sweep runs after the purge, and its failure changes nothing else (issue 223)", async () => {
+    const store = recordingStore(async () => 0);
+    const ran = await runDailyJob({ loadRatings: async () => LOAD, cacheStore: store, sweepPhotos: async () => 2, budgetMs: BUDGET });
+    expect(ran.status).toBe(200);
+    expect(ran.body.photoSweep).toEqual({ ok: true, deleted: 2 });
+
+    const failed = await runDailyJob({
+      loadRatings: async () => LOAD,
+      cacheStore: store,
+      sweepPhotos: async () => {
+        throw new Error("blob store down");
+      },
+      budgetMs: BUDGET,
+    });
+    expect(failed.status).toBe(200);
+    expect(failed.body.tmdbCachePurge).toMatchObject({ ok: true, deleted: 0, hitLimit: false });
+    expect(failed.body.photoSweep).toEqual({ ok: false, error: "blob store down" });
+    expect(errors).toEqual(["PHOTO SWEEP FAILED: blob store down"]);
+  });
 });

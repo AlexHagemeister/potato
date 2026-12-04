@@ -78,6 +78,13 @@
       "when": 1796285718174,
       "tag": "0010_username_asks",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796355289898,
+      "tag": "0011_profile_photos",
+      "breakpoints": true
     }
   ]
 }

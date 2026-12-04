@@ -11,10 +11,10 @@ export const USAGE = `Usage: bun run dev:user <command> <slug>
 
 Commands (potato_dev only):
   show    count the user's rows by list and its closed What's-new notes, and whether settings and a username exist
-  reset   delete the user's title rows, settings, username, and closed What's-new notes (sessions stay signed in)
+  reset   delete the user's title rows, settings, username, Friends rows, photo, and closed What's-new notes (sessions stay signed in)
   seed    write two titles to each list: watchlist, passed, seen (rated, one reviewed), skipped. Overwrites rows for those titles, keeps the rest
           (creates the user if it does not exist yet)
-  delete  delete the user and everything it owns
+  delete  delete the user and everything it owns, its photo's blobs included
 
 <slug> names the test user dev-test-<slug>@example.com, the one
 /api/dev/login?as=<slug> signs in. --shared targets the shared user

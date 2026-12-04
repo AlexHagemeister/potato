@@ -166,7 +166,7 @@ export function FriendListsScreen({
       </Link>
 
       <header className="mb-4 flex items-center gap-3">
-        <Avatar name={friend.name} username={friend.username} />
+        <Avatar name={friend.name} username={friend.username} photo={friend.photo} />
         <div className="min-w-0 flex-1">
           <h1 className="line-clamp-2 text-2xl leading-tight font-bold tracking-tight">{friend.name}</h1>
           <p className="truncate text-sm text-muted">@{friend.username} · View only</p>

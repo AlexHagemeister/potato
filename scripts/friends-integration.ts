@@ -128,6 +128,7 @@ try {
     googleName: A.name,
     customName: false,
     findableByName: true,
+    photo: null,
   });
   const renamed = await friends.setDisplayName(A.id, `  ${tag}   Ace  `);
   assert.equal(renamed.ok && renamed.value.displayName, `${tag} Ace`);
@@ -170,8 +171,8 @@ try {
   const searched = await friends.searchPeople(A.id, handle("c"));
   const linked = await friends.findByLink(A.id, handle("c"));
   assert.deepEqual(linked, { ok: true, value: { kind: "person", person: searched.ok && searched.value[0] } });
-  assert.deepEqual(linked.ok && linked.value.kind === "person" && Object.keys(linked.value.person).sort(), ["key", "name", "relation", "username"]);
-  assert.deepEqual(await friends.findByLink(A.id, handle("a")), { ok: true, value: { kind: "self", username: handle("a"), name: `${tag} Ace` } });
+  assert.deepEqual(linked.ok && linked.value.kind === "person" && Object.keys(linked.value.person).sort(), ["key", "name", "photo", "relation", "username"]);
+  assert.deepEqual(await friends.findByLink(A.id, handle("a")), { ok: true, value: { kind: "self", username: handle("a"), name: `${tag} Ace`, photo: null } });
   const NO_LINK = { ok: false, error: { code: "person_not_found" } };
   for (const u of [handle("e"), `f${runId}_`, `f${runId}_zz`, handle("d")]) assert.deepEqual(await friends.findByLink(A.id, u), NO_LINK);
   assert.deepEqual(await friends.findByLink(D.id, handle("a")), { ok: false, error: { code: "username_required" } });
@@ -300,7 +301,7 @@ try {
   ]);
   const seen = await friendLists.getFriendLists(A.id, handle("b"), { sorts: { seen: "rating_asc" } });
   assert.ok(seen.ok, "a friend reads the lists");
-  assert.deepEqual(seen.value.friend, { username: handle("b"), key: keyOf(B.id), name: B.name, relation: "friends" });
+  assert.deepEqual(seen.value.friend, { username: handle("b"), key: keyOf(B.id), name: B.name, photo: null, relation: "friends" });
   const ids = (status: "watchlist" | "seen" | "passed") => seen.value.lists[status].rows.map((r) => r.tmdbId);
   assert.deepEqual([ids("watchlist"), ids("seen"), ids("passed")], [[603], [1396, 604], [605]]);
   assert.deepEqual(seen.value.lists.seen.rows.map((r) => r.rating), [6.5, 9], "their ratings, in their rating's order");
@@ -348,12 +349,12 @@ try {
     { mediaType: "movie", tmdbId: 700 }, // C: Seen. C is not A's friend.
   ];
   const onTitles = async (who: string, refs: unknown = ASKED) => friends.getFriendsOnTitles(who, refs);
-  const bRated = (review: string | null) => ({ username: handle("b"), name: B.name, rating: 9, review });
+  const bRated = (review: string | null) => ({ username: handle("b"), name: B.name, photo: null, rating: 9, review });
   assert.deepEqual(await onTitles(A.id), {
     ok: true,
     value: [
       { ...MATRIX, friends: [bRated(null)] },
-      { mediaType: "tv", tmdbId: 1396, friends: [{ username: handle("b"), name: B.name, rating: 6.5, review: null }] },
+      { mediaType: "tv", tmdbId: 1396, friends: [{ username: handle("b"), name: B.name, photo: null, rating: 6.5, review: null }] },
     ],
   });
   check("a friend's Seen titles come back with their rating; a 'private' review's text does not; Watchlist, Passed, Skipped, and a non-friend's rows say nothing");
@@ -367,7 +368,7 @@ try {
   // Friendship is mutual: B reads A's rating the same way, and A's own row is never in A's own answer.
   await db.insert(titleStatus).values({ userId: A.id, mediaType: "movie", tmdbId: 604, status: "seen", rating: 3.5, review: `${tag} A's words`, reviewVisibility: "friends" });
   const mutual = await onTitles(B.id, [MATRIX]);
-  assert.deepEqual(mutual.ok && mutual.value, [{ ...MATRIX, friends: [{ username: handle("a"), name: `${tag} Ace`, rating: 3.5, review: `${tag} A's words` }] }]);
+  assert.deepEqual(mutual.ok && mutual.value, [{ ...MATRIX, friends: [{ username: handle("a"), name: `${tag} Ace`, photo: null, rating: 3.5, review: `${tag} A's words` }] }]);
   const own = await onTitles(A.id, [MATRIX]);
   assert.deepEqual(own.ok && own.value, [{ ...MATRIX, friends: [bRated(`${tag} private words`)] }], "your own row is not among your friends'");
   check("a 'friends' review comes back with its text, both ways, with no account id or email in the answer");

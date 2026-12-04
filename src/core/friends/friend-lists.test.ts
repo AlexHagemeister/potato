@@ -6,7 +6,7 @@ import { createFriendLists } from "./friend-lists";
 import type { Friends } from "./friends";
 
 const NOBODY = { ok: false, error: { code: "person_not_found" } } as const;
-const BLAKE = { username: "blake", key: "k".repeat(32), name: "Blake Moss", relation: "friends" } as const;
+const BLAKE = { username: "blake", key: "k".repeat(32), name: "Blake Moss", photo: null, relation: "friends" } as const;
 
 const row = (status: ListStatus, tmdbId: number, extra: Partial<ListRow> = {}): ListRow => ({
   mediaType: "movie",

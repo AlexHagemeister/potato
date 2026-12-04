@@ -29,6 +29,7 @@
 // store in index.ts.
 import { validateRating, validateTitleRef } from "../library/validate";
 import { fail, ok, validateUserId, type Result } from "../result";
+import { PHOTO_ID } from "../photos/rule";
 import { formatTitleKey, titleIdError } from "../title-id";
 import type { TitleId } from "../types";
 
@@ -40,6 +41,8 @@ export interface FriendOnTitle {
   username: string;
   /** Their display name: the one they picked, else the name on their Google account. */
   name: string;
+  /** Their profile photo's id (core/photos, issue 223), or null: they have none, and show their default picture. */
+  photo: string | null;
   rating: number;
   review: string | null;
 }
@@ -116,7 +119,7 @@ export function createFriendsOnTitles(deps: {
       if (!ref) continue;
       let title = byTitle.get(key);
       if (!title) byTitle.set(key, (title = { ...ref, friends: [] }));
-      title.friends.push({ username: row.username, name: row.name, rating: row.rating, review: row.review });
+      title.friends.push({ username: row.username, name: row.name, photo: row.photo, rating: row.rating, review: row.review });
     }
     // In the order asked, so the same question gets the same answer.
     const out: TitleFriends[] = [];
@@ -147,11 +150,13 @@ export function readTitleFriends(value: unknown): TitleFriends[] | undefined {
     const friends: FriendOnTitle[] = [];
     for (const f of list) {
       if (typeof f !== "object" || f === null) return undefined;
-      const { username, name, rating, review } = f as Record<string, unknown>;
+      const { username, name, photo, rating, review } = f as Record<string, unknown>;
       if (typeof username !== "string" || typeof name !== "string") return undefined;
       if (!validateRating(rating).ok) return undefined;
       if (review !== null && typeof review !== "string") return undefined;
-      friends.push({ username, name, rating: rating as number, review });
+      // A photo is an id or nothing. An answer from a server before photos has none: the default picture shows.
+      if (photo !== undefined && photo !== null && (typeof photo !== "string" || !PHOTO_ID.test(photo))) return undefined;
+      friends.push({ username, name, photo: photo ?? null, rating: rating as number, review });
     }
     if (friends.length > 0) out.push({ mediaType, tmdbId, friends });
   }

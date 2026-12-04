@@ -375,3 +375,45 @@ export const friendships = pgTable(
     check("friendships_status_check", sql`${t.status} in ('pending', 'declined', 'withdrawn', 'friends')`),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// Profile photos (issue 223, part of Friends). The picture itself lives in
+// Vercel Blob (src/core/blob). The database keeps which blob is the user's
+// photo now, so a reader can be checked before the bytes are served.
+// ---------------------------------------------------------------------------
+
+/**
+ * One row per user who has ever uploaded a photo. core/photos owns it.
+ *
+ * photo_id names the photo now: 32 random hex digits, new on every upload, so
+ * the URL a screen shows changes with the photo and a cached copy is never
+ * the wrong one. pathname is where its bytes are in the blob store. Both are
+ * null after the photo is removed. The row stays then, because it also counts
+ * uploads (uploads_in_window since uploads_window_started_at), which caps how
+ * many uploads one account makes in a day: the Hobby plan's monthly blob
+ * operations are few, and running out stops Blob for everyone.
+ *
+ * Deleting the user deletes the row (cascade) but not the blob. Code that
+ * deletes a user calls core first (deleteAccount in
+ * core/account/delete.ts, which calls deleteAllPhotosOf), and the
+ * nightly sweep deletes any blob no row names.
+ */
+export const profilePhotos = pgTable(
+  "profile_photos",
+  {
+    userId: text("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    photoId: text("photo_id"),
+    pathname: text("pathname"),
+    uploadsWindowStartedAt: timestamp("uploads_window_started_at", { withTimezone: true }).notNull().defaultNow(),
+    uploadsInWindow: integer("uploads_in_window").notNull().default(0),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("profile_photos_photo_id_idx").on(t.photoId),
+    check("profile_photos_photo_check", sql`(${t.photoId} is null) = (${t.pathname} is null)`),
+    check("profile_photos_photo_id_check", sql`${t.photoId} is null or ${t.photoId} ~ '^[0-9a-f]{32}$'`),
+    check("profile_photos_uploads_check", sql`${t.uploadsInWindow} >= 0`),
+  ],
+);
