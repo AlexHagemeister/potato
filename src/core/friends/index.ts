@@ -7,7 +7,9 @@ import { getListRows } from "../lists/lists";
 import { createFriendLists } from "./friend-lists";
 import { createFriends } from "./friends";
 import { createFriendsOnTitles } from "./on-title";
-import { postgresFriendRatingStore, postgresFriendStore } from "./postgres";
+import { getTmdb, posterUrl, ROW_POSTER_SIZE } from "../tmdb";
+import { postgresFriendRatingStore, postgresFriendStore, postgresWatchTogetherStore } from "./postgres";
+import { createWatchTogether, type SharedTitleLookup } from "./together";
 
 export {
   createFriends,
@@ -30,6 +32,7 @@ export {
   type FriendsOnTitlesApi,
   type TitleFriends,
 } from "./on-title";
+export { createWatchTogether, MAX_SHARED_TITLES, type SharedTitle, type SharedWith, type WatchTogetherApi } from "./together";
 
 const requireFriendsFlag = (userId: unknown) => requireFlag(userId, "friends");
 // A signed-out caller gets a flag only once it is released (core/flags).
@@ -68,3 +71,21 @@ const friendsOnTitles = createFriendsOnTitles({ requireFlag: requireFriendsFlag,
 
 /** Your friends' ratings and reviews of up to MAX_TITLES_PER_READ titles. See FriendsOnTitlesApi.getFriendsOnTitles. */
 export const getFriendsOnTitles = friendsOnTitles.getFriendsOnTitles;
+
+/** Display details from the TMDB module's cached lookup (CLAUDE.md rule 4): one batched read, no streaming refresh. */
+const sharedTitleLookup: SharedTitleLookup = async (refs) => {
+  const found = await getTmdb().lookupTitles(refs);
+  return new Map(
+    [...found].map(([key, d]) => [key, { title: d.title, year: d.year, posterUrl: posterUrl(d.posterPath, ROW_POSTER_SIZE) }]),
+  );
+};
+
+const watchTogether = createWatchTogether({
+  requireFlag: requireFriendsFlag,
+  isReleased,
+  store: postgresWatchTogetherStore,
+  lookup: sharedTitleLookup,
+});
+
+/** Titles on your Watchlist and a friend's, with those friends (issue 285). See WatchTogetherApi.getWatchTogether. */
+export const getWatchTogether = watchTogether.getWatchTogether;

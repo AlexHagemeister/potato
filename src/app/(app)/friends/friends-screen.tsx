@@ -12,6 +12,7 @@ import { UsernameForm } from "../profile/username-form";
 import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions";
 import ShareButton from "./share-button";
 import { FriendsStrip } from "./friends-strip";
+import TogetherList from "./together-list";
 
 /** What a friend can see, in one line (VISION § Friends, and Alex's ruling of 2026-12-02 that friends see reviews: issue 229). */
 const WHAT_FRIENDS_SEE =
@@ -25,7 +26,8 @@ const SEARCH_PAUSE_MS = 250;
  * offering one made from your name. Then: a search by name or username, a
  * row of your newest friends with All to see every one of them (issue 227),
  * your incoming requests, a button to share your username in a message
- * (issue 226), and the requests you sent.
+ * (issue 226), the requests you sent, and the titles on your Watchlist and a
+ * friend's, to watch together (issue 285).
  *
  * Loaded only through extra-screen.tsx, so an account without the feature
  * never fetches it (issue 262). A default export for the reason given there.
@@ -285,6 +287,8 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
               </p>
             </div>
           )}
+          {/* Keyed on your friends, so it reads again when they change. */}
+          <TogetherList key={friends.map((p) => p.username).join(" ")} hasFriends={friends.length > 0} />
           <p className="mt-6 px-1 text-sm text-muted">{WHAT_FRIENDS_SEE}</p>
         </>
       )}
