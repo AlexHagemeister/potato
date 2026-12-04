@@ -173,6 +173,32 @@ describe("measure", () => {
     expect(shell).toMatchObject({ dbQueries: 1, tmdbMisses: 2, listLookups: null });
   });
 
+  test("a wait still in flight when the work settles counts up to the end", async () => {
+    const h = harness();
+    const never = gate();
+    await measure(
+      "deck",
+      async () => {
+        h.advance(10);
+        // Started and not awaited: the work stops waiting for it.
+        void timedWait("tmdb", () => never.promise);
+        h.advance(25);
+      },
+      { now: h.now, log: h.log },
+    );
+    expect(JSON.parse(h.lines[0])).toMatchObject({ ms: 35, tmdbMs: 25, tmdbMisses: 1 });
+    never.open();
+  });
+
+  test("a log that throws never fails the request", async () => {
+    const result = await measure("deck", async () => "served", {
+      log: () => {
+        throw new Error("stdout is closed");
+      },
+    });
+    expect(result).toBe("served");
+  });
+
   test("outside a run the hooks only pass through, and print nothing", async () => {
     expect(await timedWait("db", async () => 7)).toBe(7);
     recordDeckStats({ listLookups: 1, detailLookups: 1, pools: {} });

@@ -25,8 +25,9 @@
 //   deck and the shell send none.
 // - tmdbMs: each request to TMDB's API, body read and any retry with its
 //   backoff wait included (a wait TMDB asked for is time spent on TMDB).
-// - tmdbMisses: those requests, one per lookup the cache could not answer
-//   (retries of one lookup count once).
+// - tmdbMisses: those requests sent (retries of one request count once). A
+//   title's details and its providers are cached apart, so one title can cost
+//   a request for each, and the count can exceed the deck's lookups.
 // - A query is counted for the run that sent it. The session read is memoized
 //   per request and shared by the shell layout and the page, which render in
 //   parallel: its queries land in the shell line only when the layout asked
