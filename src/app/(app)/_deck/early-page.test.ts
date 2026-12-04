@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { DEFAULT_DECK_CHOICE, type DeckChoice } from "@/core/filters";
-import { deckPageUrl, earlyDeckScript, takeEarlyDeckPage } from "./early-page";
+import { claimEarlyDeckStart, deckPageUrl, earlyDeckScript, takeEarlyDeckPage } from "./early-page";
 
 const g = globalThis as unknown as Record<string, unknown>;
 
@@ -61,5 +61,32 @@ describe("the early first page", () => {
     expect(takeEarlyDeckPage("/api/deck")).toBeNull();
     g.window = {};
     expect(takeEarlyDeckPage("/api/deck")).toBeNull();
+  });
+});
+
+describe("the full load's first wait start (PR 316)", () => {
+  test("the loading card claims when the script ran, once", () => {
+    const before = performance.now();
+    runScript(earlyDeckScript("/api/deck"), async () => ({ json: async () => ({}) }));
+    const t = claimEarlyDeckStart();
+    expect(t).not.toBeNull();
+    expect(t!).toBeGreaterThanOrEqual(before);
+    expect(t!).toBeLessThanOrEqual(performance.now());
+    expect(claimEarlyDeckStart()).toBeNull();
+  });
+
+  test("nothing once the store took the request, on the server, or when no script ran", () => {
+    expect(claimEarlyDeckStart()).toBeNull();
+    g.window = {};
+    expect(claimEarlyDeckStart()).toBeNull();
+    runScript(earlyDeckScript("/api/deck"), async () => ({ json: async () => ({}) }));
+    void takeEarlyDeckPage("/api/deck");
+    expect(claimEarlyDeckStart()).toBeNull();
+  });
+
+  test("claiming the start leaves the request for the store", async () => {
+    runScript(earlyDeckScript("/api/deck"), async () => ({ json: async () => ({ ok: true }) }));
+    claimEarlyDeckStart();
+    expect(await takeEarlyDeckPage("/api/deck")).toEqual({ ok: true });
   });
 });

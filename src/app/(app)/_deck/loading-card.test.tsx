@@ -16,11 +16,12 @@ describe("the deck's loading card", () => {
     expect(loadingWords("long", "for_you")).toEqual({ title: "Still dealing", note: "This deck is taking a moment." });
   });
 
-  test("the server render is the quiet card: a status for screen readers, no words on show", () => {
+  test("the server render is quiet for screen readers, with the working words held back by the CSS delay", () => {
     const html = renderToStaticMarkup(<LoadingCard mode="for_you" />);
     expect(html).toContain('data-phase="quiet"');
-    expect(html).toContain('role="status"');
-    expect(html).not.toContain("Dealing");
-    expect(html).not.toContain("Shuffling");
+    expect(html).toMatch(/<p role="status"[^>]*>Loading<\/p>/);
+    // In the HTML from the start, so they can show before hydration, but only through `.loading-delayed`.
+    expect(html).toMatch(/<p class="loading-delayed[^"]*">Dealing picks for you…<\/p>/);
+    expect(html).not.toContain("Still dealing");
   });
 });

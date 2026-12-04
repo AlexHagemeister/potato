@@ -17,6 +17,10 @@ const EARLY_GLOBAL = "__potatoEarlyDeck";
 interface EarlyDeckPage {
   url: string;
   answer: Promise<unknown>;
+  /** When the script ran (performance.now()): about when the server's loading card was painted. */
+  t?: number;
+  /** The loading card has timed its wait from `t` (claimEarlyDeckStart). */
+  claimed?: boolean;
 }
 
 /** The URL of one deck page: the choice's parameters, then the cursor, or else the first page's shuffle seed. */
@@ -35,7 +39,7 @@ export function deckPageUrl(choice: DeckChoice, cursor: string | null, shuffleSe
 export function earlyDeckScript(url: string): string {
   const u = JSON.stringify(url).replaceAll("<", "\\u003c");
   return (
-    `window.${EARLY_GLOBAL}={url:${u},answer:fetch(${u},{cache:"no-store",credentials:"same-origin"})` +
+    `window.${EARLY_GLOBAL}={url:${u},t:performance.now(),answer:fetch(${u},{cache:"no-store",credentials:"same-origin"})` +
     `.then(function(r){return r.json()}).catch(function(){return null})}`
   );
 }
@@ -52,4 +56,19 @@ export function takeEarlyDeckPage(url: string): Promise<unknown> | null {
   if (!early) return null;
   delete holder[EARLY_GLOBAL];
   return early.url === url ? early.answer : null;
+}
+
+/**
+ * When the full load's first wait began: the time the inline script ran, which is about when the server's loading
+ * card was painted. The loading card times its wait from it, so a slow download or hydration does not push its words
+ * back (PR 316). Claimed at most once, and only while the script's request has not been taken by the store, so a later
+ * wait (a tab tap into Discover, a refill) is timed from its own mount. Null on the server, on a client navigation, or
+ * once claimed.
+ */
+export function claimEarlyDeckStart(): number | null {
+  if (typeof window === "undefined") return null;
+  const early = (window as unknown as Record<string, EarlyDeckPage | undefined>)[EARLY_GLOBAL];
+  if (!early || early.claimed || typeof early.t !== "number") return null;
+  early.claimed = true;
+  return early.t;
 }
