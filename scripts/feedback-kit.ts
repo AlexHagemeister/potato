@@ -33,11 +33,18 @@ export function parseFeedbackArgs(args: readonly string[]): FeedbackArgs {
   return { ok: true, target, limit: Number(count) };
 }
 
+/** One format character (Unicode category Cf). */
+const FORMAT = /^\p{Cf}$/u;
+
 /**
  * Text someone typed, made safe to print: every control character but a
- * newline and a tab, the line and paragraph separators, and the bidi
- * controls are shown as \u{..}, so a report can't move the cursor, recolor
- * the terminal, or make text read in a different order than it is.
+ * newline and a tab, the line and paragraph separators, and every format
+ * character (Unicode category Cf: the bidi embeddings, overrides, and
+ * isolates, the marks U+200E, U+200F, and U+061C, zero-width spaces, the
+ * BOM, tag characters) is shown as \u{..}, so a report can't move the
+ * cursor, recolor the terminal, hide text, or make text read in a different
+ * order than it is. The one format character kept is the zero-width joiner
+ * (U+200D), which joins emoji and reorders nothing.
  */
 export function printable(text: string): string {
   let out = "";
@@ -48,8 +55,7 @@ export function printable(text: string): string {
       (code >= 0x7f && code <= 0x9f) ||
       code === 0x2028 ||
       code === 0x2029 ||
-      (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069);
+      (FORMAT.test(c) && code !== 0x200d);
     out += unsafe ? `\\u{${code.toString(16)}}` : c;
   }
   return out;

@@ -92,7 +92,7 @@ The release is live on every account's next request. If something is wrong, `bun
 
 ## Remove a flag once it's released
 
-A flag is scaffolding. Once Alex has released the feature and it has settled, remove the flag. This is a code change, and the order matters.
+A flag is scaffolding. Once Alex has released the feature and it has settled, remove the flag. The exception is a permission flag in `NEVER_RELEASE` (`src/core/flags/registry.ts`), today only `feedback-inbox` (#255): it is granted to its reader alone, never released, and never removed. The tool refuses to release it. This is a code change, and the order matters.
 
 1. Check `bun run flags:prod list` shows the flag as released. Never remove an unreleased flag's checks: that would show the feature to everyone, which is a release.
 2. In one PR: delete every check of the flag (`requireFlag`, `requestFlags.orNotFound`, `offResponse`, `isOn`, and any props that carried the answer), delete the tests of its off side, and delete its name from `FEATURE_FLAGS`. The typecheck then finds any check you missed, because the name is no longer valid. In the same PR, for each What's-new note in `src/core/whats-new/notes.ts` that names the flag: delete its `flag` field, and set its `date` to the flag's release time, which `bun run flags:prod list` prints, when that is later than the date the note has. Keep the note's id. Why: once the flag's rows are gone the note's date alone decides who was too new to see it, and an unchanged earlier date would show the note to accounts created between that date and the release.

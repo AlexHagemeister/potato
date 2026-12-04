@@ -53,7 +53,8 @@ const runId = randomUUID().slice(0, 8);
 const user = (key: string) => ({
   id: `itest-fb-${key}-${runId}`,
   email: `dev-test-fb-${key}-${runId}@example.com`,
-  name: `Feedback ${key}`,
+  // The run id in the name too: check 7 picks this run's reports by name, and potato_dev is shared.
+  name: `Feedback ${key} ${runId}`,
 });
 const SENDER = user("sender");
 const BURST = user("burst");
@@ -109,6 +110,12 @@ try {
   // 3. The longest text is taken, emoji counted as Postgres counts them.
   assert.ok((await core.sendFeedback(SENDER.id, { text: "🥔".repeat(MAX_FEEDBACK_LENGTH) })).ok);
   check("a report of exactly the limit in emoji is stored (the core and the database count alike)");
+
+  // 3b. A lone surrogate, which Postgres can't store, is replaced, so the send succeeds rather than failing on every retry.
+  const lone = `half ${String.fromCharCode(0xd83e)} an emoji`;
+  assert.ok((await core.sendFeedback(SENDER.id, { text: lone })).ok);
+  assert.equal((await rowsOf(SENDER.id)).at(-1)?.text, `half ${String.fromCharCode(0xfffd)} an emoji`);
+  check("a lone surrogate is stored as the replacement character");
 
   // 4. The database refuses what core would, and a failed insert leaves the count as it was.
   const before = await quotaOf(SENDER.id);

@@ -1,4 +1,5 @@
 import { sendFeedback } from "@/core/feedback";
+import { pgErrorCode } from "@/core/pg-error";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { handleJsonPost } from "@/lib/json-post";
 
@@ -26,6 +27,11 @@ export const dynamic = "force-dynamic";
 export type FeedbackError = "signed_out" | "empty" | "too_long" | "invalid" | "too_many" | "failed";
 export type FeedbackResponse = { ok: true } | { ok: false; error: FeedbackError };
 
+/** The error's class name only (NeonDbError, TypeError, ...), never its message. */
+function errorKind(err: unknown): string {
+  return err instanceof Error ? err.name : typeof err;
+}
+
 export async function POST(request: Request): Promise<Response> {
   return handleJsonPost<FeedbackResponse>(request, { ok: false, error: "failed" }, async (fields) => {
     const user = await getCurrentUserForRequest();
@@ -41,7 +47,9 @@ export async function POST(request: Request): Promise<Response> {
       console.error("feedback: the report was refused:", error.code);
       return { ok: false, error: "failed" };
     } catch (err) {
-      console.error("feedback: could not store the report:", err);
+      // Never the error itself: a failed query's message carries its parameters, the user id and the whole report,
+      // and people were told their words go only to Alex. The Postgres code and the error's kind are enough to start.
+      console.error(`feedback: could not store the report (${errorKind(err)}, postgres code ${pgErrorCode(err) ?? "none"})`);
       return { ok: false, error: "failed" };
     }
   });

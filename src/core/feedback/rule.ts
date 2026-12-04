@@ -23,7 +23,7 @@ export const MAX_SCREEN_LENGTH = 200;
 export type FeedbackProblem =
   /** Not a string (a caller's bug, or a hand-made request). */
   | "not_text"
-  /** Nothing but whitespace. */
+  /** Nothing but whitespace and invisible characters (zero-width spaces, joiners, direction marks). */
   | "empty"
   /** More than MAX_FEEDBACK_LENGTH characters once trimmed. */
   | "too_long"
@@ -35,11 +35,41 @@ export function feedbackLength(text: string): number {
   return Array.from(text).length;
 }
 
-/** The text as it is stored (trimmed), or why it is refused. */
+/**
+ * The text with each lone surrogate (half of an emoji's pair, left by a bad
+ * paste or a cut) replaced by U+FFFD, the replacement character. Postgres
+ * refuses a string holding one, so without this a send would fail every
+ * time it was tried again. The count is unchanged: either way it is one.
+ */
+export function wellFormed(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += text[i] + text[i + 1];
+        i++;
+      } else {
+        out += String.fromCharCode(0xfffd);
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      out += String.fromCharCode(0xfffd);
+    } else {
+      out += text[i];
+    }
+  }
+  return out;
+}
+
+/** Something a reader can see: not whitespace, a format character, or another character that draws nothing. */
+const VISIBLE = /[^\s\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+
+/** The text as it is stored (trimmed, lone surrogates replaced), or why it is refused. */
 export function checkFeedbackText(text: unknown): { ok: true; text: string } | { ok: false; reason: FeedbackProblem } {
   if (typeof text !== "string") return { ok: false, reason: "not_text" };
-  const trimmed = text.trim();
-  if (trimmed.length === 0) return { ok: false, reason: "empty" };
+  const trimmed = wellFormed(text).trim();
+  if (!VISIBLE.test(trimmed)) return { ok: false, reason: "empty" };
   if (feedbackLength(trimmed) > MAX_FEEDBACK_LENGTH) return { ok: false, reason: "too_long" };
   if (trimmed.includes("\u0000")) return { ok: false, reason: "bad_character" };
   return { ok: true, text: trimmed };

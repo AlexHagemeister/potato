@@ -99,6 +99,7 @@ A feature that takes several PRs stays hidden behind a flag until Alex releases 
 - **The decision lives in core** (`src/core/flags`), so the app and the future AI connection get the same answer (architecture rule 3, VISION invariant 7). A flag name that is not in `src/core/flags/registry.ts` is off for everyone and fails the typecheck.
 - **No account is named in the repo.** Which accounts have early access is never written in code, tests, migrations, commits, PRs, or issues. `bun run flags list` prints them to the terminal only.
 - **A released flag gets removed.** Once Alex has released a feature and it has settled, a PR deletes its checks and its name, and after that deploy `forget` deletes its rows. A flag is scaffolding, not a setting.
+- **The exception: a permission flag.** A flag in `NEVER_RELEASE` (`src/core/flags/registry.ts`) is a standing permission, not a feature: today only `feedback-inbox`, who may read the feedback inbox (#255). It is granted to its reader alone, and never released or removed. The flags tool refuses to release it, `--alex-approved` included.
 - **A flag name is used once.** Grants and releases are keyed by name, so a new flag under a name that still has rows would start on for those accounts. Before adding a flag, `bun run flags:prod check-name <name>` must pass.
 
 ## What's new and the refresh prompt

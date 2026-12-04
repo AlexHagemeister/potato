@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState, type FormEvent } from "react";
 import type { FeedbackError, FeedbackResponse } from "@/app/api/feedback/route";
-import { FEEDBACK_COUNTER_FROM, feedbackLength, MAX_FEEDBACK_LENGTH } from "@/core/feedback/rule";
+import { checkFeedbackText, FEEDBACK_COUNTER_FROM, feedbackLength, MAX_FEEDBACK_LENGTH } from "@/core/feedback/rule";
 
 type Phase = "closed" | "open" | "sending" | "sent";
 
@@ -14,6 +14,19 @@ const PROBLEM: Record<FeedbackError, string> = {
   signed_out: "You're signed out. Sign in again, then send it.",
   failed: "That didn't go through. Your words are still here, so try again.",
 };
+
+function isSent(answer: unknown): boolean {
+  return typeof answer === "object" && answer !== null && (answer as FeedbackResponse).ok === true;
+}
+
+/**
+ * Why a send failed, as the form words it. Anything it doesn't know (no answer, an error page, a code from a
+ * newer deploy, a proxy's own JSON) reads as `failed`, which keeps the text and offers a retry.
+ */
+function problemOf(answer: unknown): FeedbackError {
+  const error = typeof answer === "object" && answer !== null ? (answer as { error?: unknown }).error : undefined;
+  return typeof error === "string" && Object.hasOwn(PROBLEM, error) ? (error as FeedbackError) : "failed";
+}
 
 /**
  * Profile's way to tell Alex about a bug, a snag, or a wish (issue 255). A row that opens into a short form in
@@ -44,29 +57,31 @@ export function FeedbackRow() {
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (inFlight.current) return;
-    if (length === 0) return setProblem("empty");
+    // The same check the server makes, so whitespace or invisible characters alone are "empty" here too.
+    const checked = checkFeedbackText(text);
+    if (!checked.ok && checked.reason === "empty") return setProblem("empty");
     if (left < 0) return setProblem("too_long");
     inFlight.current = true;
     setPhase("sending");
     setProblem(null);
-    let answer: FeedbackResponse;
+    let answer: unknown;
     try {
       const response = await fetch("/api/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, screen: screen.current }),
       });
-      answer = (await response.json()) as FeedbackResponse;
+      answer = await response.json();
     } catch {
-      // No answer at all (no connection, a deploy mid-flight).
-      answer = { ok: false, error: "failed" };
+      // No answer at all (no connection, a deploy mid-flight), or one that isn't JSON (an error page).
+      answer = null;
     }
     inFlight.current = false;
-    if (answer.ok) {
+    if (isSent(answer)) {
       setText("");
       setPhase("sent");
     } else {
-      setProblem(answer.error);
+      setProblem(problemOf(answer));
       setPhase("open");
     }
   }

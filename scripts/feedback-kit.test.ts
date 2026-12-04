@@ -21,6 +21,15 @@ describe("parseFeedbackArgs", () => {
 describe("formatReports", () => {
   test("shows terminal control characters as escapes, and keeps newlines as indented lines", () => {
     expect(printable("red\u001b[31m bell\u0007 tab\t")).toBe("red\\u{1b}[31m bell\\u{7} tab\t");
+    // Built from code points, so no invisible character sits in this file.
+    const ch = (...codes: number[]) => String.fromCodePoint(...codes);
+    expect(printable(`a${ch(0x200e)}b${ch(0x200f)}c${ch(0x061c)}d`)).toBe("a\\u{200e}b\\u{200f}c\\u{61c}d");
+    expect(printable(`x${ch(0x202e)}y${ch(0x2067)}z${ch(0x200b)}${ch(0xfeff)}${ch(0xe0041)}`)).toBe(
+      "x\\u{202e}y\\u{2067}z\\u{200b}\\u{feff}\\u{e0041}",
+    );
+    // The zero-width joiner stays, so a joined emoji prints whole.
+    const family = ch(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467);
+    expect(printable(family)).toBe(family);
     const lines = formatReports([
       {
         id: "r1",

@@ -13,6 +13,26 @@ describe("checkFeedbackText", () => {
     expect(checkFeedbackText("a\u0000b")).toEqual({ ok: false, reason: "bad_character" });
   });
 
+  // Built from code units, so no invisible or broken character sits in this file.
+  const ch = (...codes: number[]) => String.fromCharCode(...codes);
+
+  test("text of only invisible characters is empty", () => {
+    expect(checkFeedbackText(ch(0x200b))).toEqual({ ok: false, reason: "empty" });
+    expect(checkFeedbackText(` ${ch(0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x200e, 0x200f, 0x061c, 0x202e, 0x3164)} `)).toEqual({
+      ok: false,
+      reason: "empty",
+    });
+    expect(checkFeedbackText(`${ch(0x200b)}hi${ch(0x200b)}`).ok).toBe(true);
+    expect(checkFeedbackText(ch(0xd83e, 0xdd54)).ok).toBe(true);
+  });
+
+  test("a lone surrogate is replaced, so the text can be stored", () => {
+    expect(checkFeedbackText(`a${ch(0xd83e)}b`)).toEqual({ ok: true, text: `a${ch(0xfffd)}b` });
+    expect(checkFeedbackText(`a${ch(0xdd54)}`)).toEqual({ ok: true, text: `a${ch(0xfffd)}` });
+    expect(checkFeedbackText(`${ch(0xd83e, 0xdd54)}${ch(0xd83e)}`)).toEqual({ ok: true, text: `${ch(0xd83e, 0xdd54)}${ch(0xfffd)}` });
+    expect(checkFeedbackText(ch(0xd83e))).toEqual({ ok: true, text: ch(0xfffd) });
+  });
+
   test("counts code points, as Postgres char_length does, so an emoji is one", () => {
     expect(feedbackLength("🥔")).toBe(1);
     expect("🥔".length).toBe(2);
