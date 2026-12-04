@@ -43,7 +43,7 @@ export const getFriendSettings = friends.getFriendSettings;
 export const setDisplayName = friends.setDisplayName;
 /** Turns "find me by name" on or off. See Friends.setFindableByName. */
 export const setFindableByName = friends.setFindableByName;
-/** Your settings, requests, and friends. See Friends.getFriends. */
+/** Your settings, requests, friends, and newest friends. See Friends.getFriends. */
 export const getFriends = friends.getFriends;
 /** People a search finds. See Friends.searchPeople. */
 export const searchPeople = friends.searchPeople;

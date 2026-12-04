@@ -15,6 +15,12 @@ export const SEARCH_MIN_LENGTH = 2;
 export const SEARCH_MAX_LENGTH = 60;
 /** A search shows at most this many people, and has no next page. */
 export const SEARCH_MAX_RESULTS = 20;
+/**
+ * The strip at the top of the Friends tab shows at most this many friends, the newest friendships first (issue 227).
+ * Five fit one row on a phone, next to the All control. Newest, not alphabetical: the strip then shows the people you
+ * just added (the ones you're likeliest to want to look at), and doesn't repeat the top of the All list.
+ */
+export const RECENT_FRIENDS_MAX = 5;
 
 /** Why a display name was refused. */
 export type DisplayNameProblem = "not_text" | "empty" | "too_long" | "bad_characters";
