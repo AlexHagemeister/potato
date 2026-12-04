@@ -22,9 +22,10 @@ const reports: DatasetReport[] = [];
 const t0 = Date.now();
 
 for (const dataset of datasets) {
+  const missesBefore = tmdb.tape.stats.misses;
   const open = openDataset(dataset, tmdb);
   const users = open.prepared.users;
-  const catalogueSize = open.ctx.catalogue.counts.size;
+  const catalogueSize = open.catalogue.counts.size;
   const report: DatasetReport = { dataset, split: open.prepared.split, users: users.length, catalogueSize, rankers: [], rows: {} };
   for (const name of rankerNames) {
     const ranker = rankerOf(name);
@@ -52,7 +53,7 @@ for (const dataset of datasets) {
     );
     report.rankers.push({ name, about: ranker.about, deals: ranker.deals, seconds, summaries, byBucket } as DatasetReport["rankers"][number]);
   }
-  report.bar = evaluateBar(report);
+  report.bar = evaluateBar(report, tmdb.tape.stats.misses - missesBefore);
   reports.push(report);
 }
 

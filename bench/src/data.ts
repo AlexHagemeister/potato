@@ -28,6 +28,16 @@ export interface BenchUser {
   against: string[];
 }
 
+/**
+ * What a ranker may see of a user: their id (to look up precomputed rankings) and their input. Never their hidden
+ * titles. Build it with `rankerView`, which copies the input so a ranker holds nothing that points back at the user.
+ */
+export type RankerUser = Readonly<Pick<BenchUser, "id" | "input">>;
+
+export function rankerView(user: Pick<BenchUser, "id" | "input">): RankerUser {
+  return { id: user.id, input: user.input.map((s) => ({ ...s })) };
+}
+
 export interface PreparedDataset {
   dataset: Dataset;
   split: string;
@@ -40,20 +50,28 @@ export function loadUsers(dataset: Dataset): PreparedDataset {
   return JSON.parse(readFileSync(file, "utf8")) as PreparedDataset;
 }
 
+/**
+ * A dataset's titles. `counts` and `head` count every event, the hidden ones included, so they are for scoring
+ * only and never reach a ranker. `known` is what a ranker and the catalogue view may use: the titles the dataset
+ * held at its time cutoff (every title, for a dataset without times).
+ */
 export interface Catalogue {
-  /** Every title in the dataset, with its number of ratings (and Watchlist adds, for Trakt). */
+  /** Every title in the dataset, with its number of ratings (and Watchlist adds, for Trakt). Scoring only. */
   counts: Map<string, number>;
-  /** The 10% most-rated titles: the "head" the long-tail recall leaves out. */
+  /** The 10% most-rated titles: the "head" the long-tail recall leaves out. Scoring only. */
   head: Set<string>;
+  /** Titles the dataset held at the cutoff. */
+  known: Set<string>;
 }
 
 /** The share of the catalogue, by rating count, that counts as the popular head. */
 export const HEAD_SHARE = 0.1;
 
 export function loadCatalogue(dataset: Dataset): Catalogue {
-  const raw = JSON.parse(readFileSync(dataPath("prepared", `${dataset}.catalogue.json`), "utf8")) as { items: Record<string, number> };
+  const raw = JSON.parse(readFileSync(dataPath("prepared", `${dataset}.catalogue.json`), "utf8")) as { items: Record<string, number>; known?: string[] };
+  if (!raw.known) throw new Error(`${dataset}.catalogue.json has no known titles: run bun run bench:prepare ${dataset} again`);
   const counts = new Map(Object.entries(raw.items));
-  return { counts, head: headOf(counts, HEAD_SHARE) };
+  return { counts, head: headOf(counts, HEAD_SHARE), known: new Set(raw.known) };
 }
 
 /** The top `share` of titles by count (ties broken by key, so the cut is stable). */

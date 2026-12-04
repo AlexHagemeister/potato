@@ -1,12 +1,13 @@
 // The rankers the bench scores. A ranker is a function from one user (their
-// input signals only, never their hidden titles), a context, and a params
-// object to a deck: the titles it would deal, best first. Adding a ranker is
-// adding an entry here; `bench:eval` and the tuning server (`bench:serve`)
-// pick it up by name.
+// id and input signals only: `RankerUser`), a context, and a params object to
+// a deck: the titles it would deal, best first. Neither the user nor the
+// context carries a hidden title or a count that includes one, so a ranker
+// cannot read its own answers. Adding a ranker is adding an entry here;
+// `bench:eval` and the tuning server (`bench:serve`) pick it up by name.
 
 import type { MediaType } from "../../../src/core/types";
 import { formatTitleKey } from "../../../src/core/title-id";
-import type { BenchUser, Catalogue } from "../data";
+import type { RankerUser } from "../data";
 
 import { DEALS, FOR_YOU_SEEDS, topRatedSeen, type Deal, type createBenchDeck } from "../deck";
 import type { Dataset } from "../paths";
@@ -15,7 +16,8 @@ import type { BenchTmdb } from "../tmdb";
 export interface RankContext {
   dataset: Dataset;
   mediaTypes: MediaType[];
-  catalogue: Catalogue;
+  /** Whether the dataset held a title at its cutoff (what the catalogue view keeps). No counts: they include hidden events. */
+  known: (key: string) => boolean;
   deck: ReturnType<typeof createBenchDeck>;
   tmdb: BenchTmdb;
   /** EASE's precomputed top titles per user, or null when ease.py has not run for this dataset. */
@@ -30,10 +32,10 @@ export interface Ranker {
   about: string;
   /** Deals per user. A shuffled ranker is scored on the average over several. */
   deals: number;
-  rank(user: BenchUser, ctx: RankContext, params: Params, deal: number): Promise<Deal>;
+  rank(user: RankerUser, ctx: RankContext, params: Params, deal: number): Promise<Deal>;
 }
 
-const inCatalogue = (ctx: RankContext) => (k: string) => ctx.catalogue.counts.has(k);
+const inCatalogue = (ctx: RankContext) => ctx.known;
 
 /** A ranked list as both views: the first 20, and the first 20 the dataset knows. */
 export function asDeal(ranked: readonly string[], ctx: RankContext): Deal {

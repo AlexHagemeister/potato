@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { join } from "node:path";
-import { datasetMediaTypes, loadCatalogue, loadRankings, loadUsers, type PreparedDataset } from "./data";
+import { datasetMediaTypes, loadCatalogue, loadRankings, loadUsers, type Catalogue, type PreparedDataset } from "./data";
 import { createBenchDeck } from "./deck";
 import type { InfoLookup } from "./metrics";
 import { REPO_ROOT, type Dataset } from "./paths";
@@ -14,6 +14,8 @@ import type { TapeMode } from "./tape";
 
 export interface OpenDataset {
   prepared: PreparedDataset;
+  /** Counts and head over every event, hidden ones included: for scoring, never passed to a ranker. */
+  catalogue: Catalogue;
   ctx: RankContext;
   info: InfoLookup;
   /** Reloads the title records from the tape (after a fetch added some). */
@@ -29,13 +31,14 @@ export function openDataset(dataset: Dataset, tmdb: BenchTmdb): OpenDataset {
   const ctx: RankContext = {
     dataset,
     mediaTypes: datasetMediaTypes(dataset),
-    catalogue,
+    known: (key) => catalogue.known.has(key),
     deck,
     tmdb,
     ease: loadRankings(`${dataset}.ease.json`),
   };
   return {
     prepared,
+    catalogue,
     ctx,
     info: (key) => infoFromRecord(records.get(key)),
     reloadInfo() {

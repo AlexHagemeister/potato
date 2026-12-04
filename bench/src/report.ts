@@ -1,7 +1,7 @@
 // The bench report: markdown tables of every ranker on every dataset, and the bar a new ranker has to clear.
 
 import type { Summary, UserRow, View } from "./evaluate";
-import { BAR, pairedDifference, type Estimate, type MetricName } from "./metrics";
+import { BAR, clearsBar, pairedDifference, type Estimate, type MetricName } from "./metrics";
 import type { Dataset } from "./paths";
 
 type Group = "tune" | "heldout";
@@ -16,6 +16,27 @@ export interface RankerReport {
   byBucket: Record<Bucket, Record<View, Summary>>;
 }
 
+/** One ranker held against the bar on one dataset. */
+export interface BarVerdict {
+  ranker: string;
+  /** EASE: offline only, never shipped. Its verdict shows the headroom, not a candidate. */
+  ceiling: boolean;
+  /** Held-out users paired with the baseline by id. */
+  users: number;
+  recall: number;
+  passRate: number;
+  /** Mean recall over the baseline's, minus 1. */
+  relative: number;
+  /** Candidate minus baseline recall@20, paired bootstrap. */
+  diff: Estimate;
+  /** PASS: all three conditions hold. FAIL: one does not. INVALID: a deal failed or the tape missed, so no verdict. */
+  verdict: "PASS" | "FAIL" | "INVALID";
+  /** Why the verdict is INVALID. */
+  reason?: string;
+  /** The conditions a FAIL missed. */
+  missed?: string[];
+}
+
 export interface BarReport {
   /** The better of today's For You and Popular on held-out recall@20, in the dealt view. */
   baseline: string;
@@ -25,7 +46,12 @@ export interface BarReport {
   target: number;
   /** Today's For You minus Popular, paired over held-out users. */
   forYouMinusPopular: Estimate;
+  /** Every ranker that is not today's For You or Popular, held against the bar (clearsBar). */
+  verdicts: BarVerdict[];
 }
+
+/** The two rankers the bar's baseline is chosen from. */
+const BAR_BASELINES = ["for_you_today", "popular"];
 
 export interface DatasetReport {
   dataset: Dataset;
@@ -37,33 +63,88 @@ export interface DatasetReport {
   bar?: BarReport | null;
 }
 
-export function evaluateBar(r: DatasetReport): BarReport | null {
-  const fy = r.rows.for_you_today?.filter((x) => x.group === "heldout");
-  const pop = r.rows.popular?.filter((x) => x.group === "heldout");
+const meanOf = (rows: readonly UserRow[], m: MetricName) => {
+  const xs = rows.map((x) => x.metrics.dealt[m]).filter((v): v is number => v !== null);
+  return xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
+};
+
+/** What makes a comparison untrustworthy: a deal that failed (it scores pass rate 0) or a tape miss. */
+function problems(rows: readonly UserRow[]): string[] {
+  const failed = rows.filter((x) => x.error).length;
+  const missed = rows.filter((x) => x.tapeMisses > 0).length;
+  return [...(failed ? [`${failed} users with a failed deal`] : []), ...(missed ? [`${missed} users with tape misses`] : [])];
+}
+
+/**
+ * The bar, applied. Picks the baseline (the better of today's For You and Popular on held-out recall@20, as dealt),
+ * then holds every other ranker against it with `clearsBar`, pairing users by id. Any failed deal or tape miss, in
+ * the candidate, the baseline, or anywhere in the run (`runTapeMisses`), means no verdict.
+ */
+export function evaluateBar(r: DatasetReport, runTapeMisses = 0): BarReport | null {
+  const heldout = (name: string) => r.rows[name]?.filter((x) => x.group === "heldout");
+  const fy = heldout("for_you_today");
+  const pop = heldout("popular");
   if (!fy || !pop) return null;
-  const mean = (rows: UserRow[], m: MetricName) => {
-    const xs = rows.map((x) => x.metrics.dealt[m]).filter((v): v is number => v !== null);
-    return xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
-  };
-  const byId = new Map(pop.map((x) => [x.userId, x]));
-  const paired = fy.filter((x) => byId.has(x.userId));
+  const popById = new Map(pop.map((x) => [x.userId, x]));
+  const paired = fy.filter((x) => popById.has(x.userId));
   const diff = pairedDifference(
     paired.map((x) => x.metrics.dealt.recall),
-    paired.map((x) => byId.get(x.userId)!.metrics.dealt.recall),
+    paired.map((x) => popById.get(x.userId)!.metrics.dealt.recall),
   ).diff;
-  const better = mean(fy, "recall") >= mean(pop, "recall") ? { name: "for_you_today", rows: fy } : { name: "popular", rows: pop };
-  const baselineRecall = mean(better.rows, "recall");
+  const better = meanOf(fy, "recall") >= meanOf(pop, "recall") ? { name: "for_you_today", rows: fy } : { name: "popular", rows: pop };
+  const baselineRecall = meanOf(better.rows, "recall");
+  const baseById = new Map(better.rows.map((x) => [x.userId, x]));
+
+  const verdicts: BarVerdict[] = [];
+  for (const name of Object.keys(r.rows)) {
+    if (BAR_BASELINES.includes(name)) continue;
+    const cand = (heldout(name) ?? []).filter((x) => baseById.has(x.userId));
+    const base = cand.map((x) => baseById.get(x.userId)!);
+    const candidatePassRate = meanOf(cand, "passRate");
+    const baselinePassRate = meanOf(base, "passRate");
+    const result = clearsBar({
+      candidateRecall: cand.map((x) => x.metrics.dealt.recall),
+      baselineRecall: base.map((x) => x.metrics.dealt.recall),
+      candidatePassRate,
+      baselinePassRate,
+    });
+    const why = [
+      ...problems(cand).map((p) => `${name}: ${p}`),
+      ...problems(base).map((p) => `${better.name}: ${p}`),
+      ...(runTapeMisses ? [`${runTapeMisses} tape misses in the run`] : []),
+      ...(cand.length === 0 ? ["no held-out users in common with the baseline"] : []),
+    ];
+    const missed = [
+      ...(result.relative >= BAR.minRelativeGain ? [] : [`recall under +${BAR.minRelativeGain * 100}%`]),
+      ...(result.diff.lo > 0 ? [] : ["interval of the difference reaches zero"]),
+      ...(candidatePassRate > baselinePassRate ? [`pass rate ${(candidatePassRate * 100).toFixed(1)}% above ${(baselinePassRate * 100).toFixed(1)}%`] : []),
+    ];
+    verdicts.push({
+      ranker: name,
+      ceiling: name === "ease",
+      users: cand.length,
+      recall: meanOf(cand, "recall"),
+      passRate: candidatePassRate,
+      relative: result.relative,
+      diff: result.diff,
+      verdict: why.length ? "INVALID" : result.clears ? "PASS" : "FAIL",
+      ...(why.length ? { reason: why.join("; ") } : {}),
+      ...(!why.length && missed.length ? { missed } : {}),
+    });
+  }
   return {
     baseline: better.name,
     baselineRecall,
-    baselinePassRate: mean(better.rows, "passRate"),
+    baselinePassRate: meanOf(better.rows, "passRate"),
     target: baselineRecall * (1 + BAR.minRelativeGain),
     forYouMinusPopular: diff,
+    verdicts,
   };
 }
 
 const pct = (x: number | undefined) => (x === undefined || Number.isNaN(x) ? "n/a" : `${(x * 100).toFixed(1)}%`);
 const num = (x: number | undefined, d = 2) => (x === undefined || Number.isNaN(x) ? "n/a" : x.toFixed(d));
+const pts = (x: number) => `${(x * 100).toFixed(1)} pts`;
 const ci = (e: Estimate | undefined, f: (x: number) => string = (x) => pct(x)) =>
   !e || e.n === 0 ? "n/a" : `${f(e.mean)} [${f(e.lo)}, ${f(e.hi)}]`;
 
@@ -84,7 +165,7 @@ export function renderReport(reports: DatasetReport[], meta: { generatedAt: stri
           const s = k.summaries[group][view];
           const m = s.metrics;
           out.push(
-            `| ${k.name} (${group === "heldout" ? "held-out" : "tuning"}) | ${s.users}${s.errors ? ` (${s.errors} failed)` : ""} | ${ci(m.recall)} | ${ci(m.ndcg)} | ${ci(m.passRate)} | ${ci(m.tailRecall)} | ${pct(m.maxCollectionShare?.mean)} | ${pct(m.maxGenreShare?.mean)} | ${num(m.ild?.mean)} | ${num(m.meanLogPop?.mean)} | ${pct(m.headShare?.mean)} | ${pct(m.infoShare?.mean)} | ${pct(m.varietyFailRate?.mean)} | ${s.coverage.distinct.toLocaleString("en-US")} (${pct(s.coverage.share)}) |`,
+            `| ${k.name} (${group === "heldout" ? "held-out" : "tuning"}) | ${s.users}${s.errors ? ` (${s.errors} failed)` : ""}${s.thinned ? ` (${s.thinned} with tape misses)` : ""} | ${ci(m.recall)} | ${ci(m.ndcg)} | ${ci(m.passRate)} | ${ci(m.tailRecall)} | ${pct(m.maxCollectionShare?.mean)} | ${pct(m.maxGenreShare?.mean)} | ${num(m.ild?.mean)} | ${num(m.meanLogPop?.mean)} | ${pct(m.headShare?.mean)} | ${pct(m.infoShare?.mean)} | ${pct(m.varietyFailRate?.mean)} | ${s.coverage.distinct.toLocaleString("en-US")} (${pct(s.coverage.share)}) |`,
           );
         }
       }
@@ -104,9 +185,16 @@ export function renderReport(reports: DatasetReport[], meta: { generatedAt: stri
     if (r.bar) {
       const d = r.bar.forYouMinusPopular;
       out.push(
-        `**Bar.** Baseline: ${r.bar.baseline}, held-out recall@20 ${pct(r.bar.baselineRecall)}, pass rate ${pct(r.bar.baselinePassRate)}. A new For You needs held-out recall@20 of at least ${pct(r.bar.target)} (+${BAR.minRelativeGain * 100}%), a paired interval above zero, and a pass rate no higher. Today's For You minus Popular: ${ci(d, (x) => `${(x * 100).toFixed(1)} pts`)}.`,
+        `**Bar.** Baseline: ${r.bar.baseline}, held-out recall@20 ${pct(r.bar.baselineRecall)}, pass rate ${pct(r.bar.baselinePassRate)}. A new For You needs held-out recall@20 of at least ${pct(r.bar.target)} (+${BAR.minRelativeGain * 100}%), a paired interval above zero, and a pass rate no higher. Today's For You minus Popular: ${ci(d, pts)}.`,
         ``,
       );
+      if (r.bar.verdicts.length === 0) out.push(`**Bar verdict: none.** No ranker other than the two baselines ran.`, ``);
+      for (const v of r.bar.verdicts) {
+        out.push(
+          `**Bar verdict, ${v.ranker}${v.ceiling ? " (ceiling, never shipped)" : ""}: ${v.verdict}.** Held-out recall@20 ${pct(v.recall)} (${v.relative >= 0 ? "+" : ""}${(v.relative * 100).toFixed(0)}% on ${r.bar.baseline}), minus ${r.bar.baseline} ${ci(v.diff, pts)}, pass rate ${pct(v.passRate)}, ${v.users} paired users.${v.missed ? ` Fails on: ${v.missed.join("; ")}.` : ""}${v.reason ? ` No verdict: ${v.reason}.` : ""}`,
+          ``,
+        );
+      }
     }
     out.push(`Timing: ${r.rankers.map((k) => `${k.name} ${k.seconds.toFixed(1)} s (${k.deals} deal${k.deals > 1 ? "s" : ""} per user)`).join(", ")}.`, ``);
   }

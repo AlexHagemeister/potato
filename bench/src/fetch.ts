@@ -19,7 +19,7 @@ import { mapWithConcurrency } from "../../src/core/concurrency";
 import type { TitleId } from "../../src/core/types";
 import { formatTitleKey } from "../../src/core/title-id";
 import { openDataset, openTmdbFor } from "./context";
-import { idOf, type BenchUser } from "./data";
+import { idOf, rankerView, type BenchUser } from "./data";
 import { DEALS, FOR_YOU_SEEDS, topRatedSeen } from "./deck";
 import { DATASETS, isDataset, type Dataset } from "./paths";
 import { asDeal, forYouToday, popular, type RankContext } from "./rankers";
@@ -46,16 +46,32 @@ const progress = (label: string, done: number, total: number) => {
 };
 
 /** Pages 1-3 of a title's recommendations, through the tape. In a dry run a miss is counted, not fetched. */
-async function recommendationPages(id: TitleId): Promise<void> {
+/**
+ * Records a seed's recommendation pages 1 to 3 (to its last page). The client runs with retries off, so a failed
+ * page is tried again here (three tries, a growing pause) and then logged with the error and left: one bad page
+ * never abandons the rest of a user's recording. Returns the number of pages that failed for good.
+ */
+async function recommendationPages(id: TitleId, who: string): Promise<number> {
+  let failed = 0;
   for (let page = 1; page <= 3; page++) {
-    try {
-      const res = await tmdb.client.recommendations(id, {}, page);
-      if (page >= res.totalPages) break;
-    } catch {
-      if (!dry) throw new Error(`recommendations failed for ${formatTitleKey(id)} page ${page}`);
+    let last: number | null = null;
+    let error = "";
+    for (let attempt = 1; attempt <= (dry ? 1 : 3) && last === null; attempt++) {
+      try {
+        last = (await tmdb.client.recommendations(id, {}, page)).totalPages;
+      } catch (err) {
+        error = (err as Error).message;
+        if (!dry && attempt < 3) await new Promise((r) => setTimeout(r, 1000 * attempt));
+      }
+    }
+    if (last === null) {
+      failed++;
+      if (!dry) console.warn(`  ${who}: recommendations for ${formatTitleKey(id)} page ${page} failed after 3 tries: ${error}`);
       break;
     }
+    if (page >= last) break;
   }
+  return failed;
 }
 
 function seedTitles(user: BenchUser, ctx: RankContext): TitleId[] {
@@ -86,20 +102,27 @@ for (const dataset of datasets) {
   if (want.includes("decks")) {
     let done = 0;
     let failed = 0;
+    let failedPages = 0;
     await mapWithConcurrency(users, USER_CONCURRENCY, async (user) => {
-      try {
-        for (const id of seedTitles(user, ctx)) await recommendationPages(id);
-        for (let d = 0; d < DEALS; d++) {
-          await forYouToday.rank(user, ctx, {}, d);
-          await popular.rank(user, ctx, {}, d);
+      // Each page and each deal is tried on its own: one failure is logged and the rest of the user still records.
+      for (const id of seedTitles(user, ctx)) failedPages += await recommendationPages(id, user.id);
+      let userFailed = false;
+      for (let d = 0; d < DEALS; d++) {
+        for (const r of [forYouToday, popular]) {
+          try {
+            await r.rank(rankerView(user), ctx, {}, d);
+          } catch (err) {
+            userFailed = true;
+            if (!dry) console.warn(`  ${user.id}: ${r.name} deal ${d} failed: ${(err as Error).message}`);
+          }
         }
-      } catch (err) {
-        failed++;
-        if (!dry) console.warn(`  ${user.id}: ${(err as Error).message}`);
       }
+      if (userFailed) failed++;
       progress("decks", ++done, users.length);
     });
-    console.log(`[${dataset}] decks: ${failed} users with a failed deal${dry ? " (dry run: a miss fails the deal)" : ""}`);
+    console.log(
+      `[${dataset}] decks: ${failed} users with a failed deal, ${failedPages} recommendation pages failed after retries${dry ? " (dry run: a miss fails the deal)" : ""}`,
+    );
   }
 
   if (want.includes("titles")) {
@@ -110,7 +133,7 @@ for (const dataset of datasets) {
       for (const r of [forYouToday, popular]) {
         for (let d = 0; d < r.deals; d++) {
           try {
-            const deal = await r.rank(user, ctx, {}, d);
+            const deal = await r.rank(rankerView(user), ctx, {}, d);
             out.push(...deal.dealt, ...deal.inCatalogue);
           } catch {
             // a deal not on the tape yet: run the decks phase
@@ -154,7 +177,7 @@ for (const dataset of datasets) {
       let done = 0;
       await mapWithConcurrency([...keys], 6, async (k) => {
         await record(idOf(k));
-        await recommendationPages(idOf(k));
+        await recommendationPages(idOf(k), "profile");
         progress("profile", ++done, keys.size);
       });
     }

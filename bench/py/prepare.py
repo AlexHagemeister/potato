@@ -4,7 +4,8 @@
 
 Reads the raw dataset files from the bench data directory and writes, per dataset:
   prepared/<dataset>.users.json      the sampled users, their input signals and hidden titles
-  prepared/<dataset>.catalogue.json  every title in the dataset with its rating count (for the head cut)
+  prepared/<dataset>.catalogue.json  every title with its rating count (the head cut, scoring only), and the
+                                     titles known at the cutoff (what rankers and the catalogue view may use)
   prepared/<dataset>.train.npz       (EASE only) the interactions EASE may train on
 
 Trakt: usernames are never read (explicit column list), and only movie and show entries are kept.
@@ -156,10 +157,15 @@ def time_split(ev: pd.DataFrame, cutoff: float):
     before = ev[ev.t < cutoff]
     after = ev[ev.t >= cutoff]
     input_keys = set(before.key)
-    # A title rated before and after keeps its latest rating in the input only: it is already on a list.
-    inp = before.sort_values("t").drop_duplicates("key", keep="last")
-    # A title both rated and watchlisted before the cutoff is on one list in Potato: Seen wins.
-    inp = inp.sort_values("kind").drop_duplicates("key", keep="first")
+    # One row per title, as Potato keeps one list per title. A title both rated and watchlisted before the cutoff
+    # is Seen (a rated row beats a Watchlist row whatever their order); among rows of one kind the latest wins.
+    inp = (
+        before.assign(_wl=before.kind == "watchlist")
+        .sort_values(["_wl", "t"], ascending=[True, False], kind="mergesort")
+        .drop_duplicates("key", keep="first")
+        .drop(columns="_wl")
+        .sort_values("t", kind="mergesort")
+    )
     after = after[~after.key.isin(input_keys)]
     pos = after[((after.kind == "rating") & (after.r >= POSITIVE)) | (after.kind == "watchlist")]
     # A Watchlist add later rated under 5 is not a positive.
@@ -189,11 +195,15 @@ def prepare(name: str) -> None:
     else:
         ev = LOADERS[name]()
         counts = ev.groupby("key").size()
-    catalogue = {"dataset": name, "items": {k: int(v) for k, v in counts.items()}}
-    write_json(prepared_dir() / f"{name}.catalogue.json", catalogue)
-    print(f"[{name}] {len(ev):,} events, {ev.uid.nunique():,} users, {len(counts):,} titles", flush=True)
-
     cutoff = ts(CUTOFFS[name]) if name in CUTOFFS else None
+    # "items" (counts over every event, the head cut) is for scoring only and never reaches a ranker. "known" is
+    # what the catalogue view and rankers may use: the titles the dataset held at the cutoff, so a ranker cannot
+    # learn which titles people will come to rate. Letterboxd has no times: every film it lists is known.
+    known = sorted(set(ev[ev.t < cutoff].key)) if cutoff is not None else sorted(counts.index)
+    catalogue = {"dataset": name, "items": {k: int(v) for k, v in counts.items()}, "known": known}
+    write_json(prepared_dir() / f"{name}.catalogue.json", catalogue)
+    print(f"[{name}] {len(ev):,} events, {ev.uid.nunique():,} users, {len(counts):,} titles, {len(known):,} known at the cutoff", flush=True)
+
     # Candidate users, in a seeded random order. Letterboxd: every user (60+ ratings each).
     uids = ev.uid.unique()
     rng.shuffle(uids)

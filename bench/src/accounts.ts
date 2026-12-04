@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { neon } from "@neondatabase/serverless";
 import { TARGETS } from "../../scripts/flags-kit";
-import type { BenchUser, Signal } from "./data";
+import { rankerView, type BenchUser, type Signal } from "./data";
 import { createBenchDeck, DEALS } from "./deck";
 import { averageDeals, bootstrapMean, pairedDifference, rng, scoreUser, type TitleInfo } from "./metrics";
 import { REPO_ROOT } from "./paths";
@@ -119,7 +119,7 @@ for (const user of users) {
   for (const mode of ["for_you", "popular"] as const) {
     const per = [];
     for (let d = 0; d < DEALS; d++) {
-      const deal = await deck.dealDeck(user, mode, ["movie", "tv"], d, () => true);
+      const deal = await deck.dealDeck(rankerView(user), mode, ["movie", "tv"], d, () => true);
       for (const k of deal.dealt) if (!records.has(k)) records.set(k, await titleRecord(tmdb, idOf(k), "record"));
       per.push(scoreUser(deal.dealt, new Set(user.targets), new Set(user.against), new Set(), info));
     }

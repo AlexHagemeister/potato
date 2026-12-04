@@ -17,7 +17,7 @@ import { formatTitleKey } from "../../src/core/title-id";
 import { ok } from "../../src/core/result";
 import { FOR_YOU_SEED_COUNT } from "../../src/core/deck-service/constants";
 import type { MediaType, TitleId, UserTitleState } from "../../src/core/types";
-import { idOf, type BenchUser } from "./data";
+import { idOf, type RankerUser } from "./data";
 import { rng } from "./metrics";
 
 export const BENCH_NOW = new Date("2026-12-04T12:00:00Z");
@@ -39,7 +39,7 @@ export interface Deal {
 export type CollectionOf = (key: string) => number | null | undefined;
 
 export function createBenchDeck(client: TmdbClient, collectionOf: CollectionOf) {
-  const users = new Map<string, { user: BenchUser; tieSeed: number }>();
+  const users = new Map<string, { user: RankerUser; tieSeed: number }>();
 
   const tmdb: DeckTmdb = {
     discover: client.discover,
@@ -53,7 +53,7 @@ export function createBenchDeck(client: TmdbClient, collectionOf: CollectionOf) 
   };
 
   // A skip is taken as still away from the deck (most are: a skip lasts two weeks).
-  const stateOf = (s: BenchUser["input"][number]): UserTitleState => ({
+  const stateOf = (s: RankerUser["input"][number]): UserTitleState => ({
     ...idOf(s.k),
     status: s.s,
     skipUntil: s.s === "skipped" ? new Date(BENCH_NOW.getTime() + 86_400_000) : null,
@@ -94,7 +94,7 @@ export function createBenchDeck(client: TmdbClient, collectionOf: CollectionOf) 
    * seed titles (the app breaks them by most recently changed, which a dataset without times does not have).
    */
   async function dealDeck(
-    user: BenchUser,
+    user: RankerUser,
     mode: "for_you" | "popular",
     mediaTypes: MediaType[],
     deal: number,
@@ -123,7 +123,7 @@ export function createBenchDeck(client: TmdbClient, collectionOf: CollectionOf) 
 }
 
 /** The user's Seen titles, highest rating first, ties by most recent then by a seeded random order. */
-export function topRatedSeen(user: BenchUser, mediaTypes: readonly MediaType[], limit: number, tieSeed: number): TitleId[] {
+export function topRatedSeen(user: RankerUser, mediaTypes: readonly MediaType[], limit: number, tieSeed: number): TitleId[] {
   const r = rng(tieSeed * 7919 + 17);
   const rows = user.input
     .filter((s) => s.s === "seen" && typeof s.r === "number" && mediaTypes.includes(idOf(s.k).mediaType))

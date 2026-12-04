@@ -18,8 +18,13 @@ For You is clearly better only if all three hold:
 2. The paired bootstrap 95% interval of that difference excludes zero.
 3. Its pass rate@20 is no higher than that baseline's.
 
-`bench:eval` prints each dataset's baseline and target. `clearsBar` in
-`src/metrics.ts` is the check.
+`bench:eval` prints each dataset's baseline and target, then a verdict for every
+other ranker it ran: PASS, FAIL, or INVALID. `clearsBar` in `src/metrics.ts` is
+the check, and `evaluateBar` in `src/report.ts` applies it, pairing users by
+id. A run where any user's deal failed or the tape missed a request, in the
+candidate, the baseline or anywhere in the dataset's run, is INVALID: a failed
+deal scores a pass rate of 0, which would flatter condition 3. EASE gets a
+verdict too, labelled as the ceiling.
 
 ## Setup
 
@@ -86,7 +91,9 @@ recording date, and the bench refuses a tape older than 170 days. Delete
   **against-signal** is a rating under 5.
 - **Time splits** (Ji et al. 2020, https://arxiv.org/abs/2010.11060). Input is
   everything before the cutoff. Hidden positives and against-signals are what
-  came after, minus titles already in the input.
+  came after, minus titles already in the input. A title both rated and
+  watchlisted before the cutoff is one Seen row with its latest rating, as in
+  Potato, whatever order the two came in.
 - **Letterboxd** has no timestamps, so its split is random: 20% of each user's
   positives and against-signals are hidden, seeded.
 - **Users.** Up to 200 per profile-size bucket (10 to 19, 20 to 49, 50 or more
@@ -107,8 +114,13 @@ recording date, and the bench refuses a tape older than 170 days. Delete
 
 ## Rankers
 
-A ranker is a function from one user's input (never their hidden titles), a
-context and a params object to a deck. They live in `src/rankers/index.ts`.
+A ranker is a function from one user, a context and a params object to a deck.
+They live in `src/rankers/index.ts`. The user a ranker gets is `{ id, input }`
+only (`rankerView` in `src/data.ts`), never the hidden titles. The context
+carries no dataset counts, which include hidden events: only whether the
+dataset held a title at its cutoff (`known`). A ranker that needs dataset
+popularity should build it from the EASE training interactions, which hold
+nothing hidden.
 
 - `for_you_today`: the app's own `getDeck` in For You mode, unchanged: the top
   5 rated Seen titles, TMDB recommendations, the page shuffle and the deck
@@ -137,9 +149,12 @@ TMDB rankers deal titles a dataset has never heard of, which can never be hits.
 
 - **As dealt**: the first deck page, exactly as the app deals it. The bar is
   set in this view.
-- **Catalogue only**: the first 20 dealt titles that are in the dataset's
-  catalogue, paging on through the deck (at most 6 calls). EASE only ranks its
-  own item set, so this is the view to compare it in.
+- **Catalogue only**: the first 20 dealt titles the dataset held at its cutoff
+  (any rating before it, for MovieLens and Trakt; every listed film, for
+  Letterboxd), paging on through the deck (at most 6 calls). Membership comes
+  from before the cutoff so this view cannot learn which titles people will
+  come to rate. EASE only ranks its own item set, so this is the view to
+  compare it in.
 
 ## Metrics
 

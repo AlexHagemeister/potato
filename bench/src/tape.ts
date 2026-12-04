@@ -12,6 +12,7 @@
 // its first recording; `bench:fetch` and `bench:eval` refuse a tape older than
 // TAPE_MAX_AGE_DAYS, and the data directory's README says to delete it.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { TMDB_API_BASE } from "../../src/core/tmdb/constants";
@@ -27,6 +28,13 @@ export interface TapeStats {
   recorded: number;
   rateLimited: number;
 }
+
+/**
+ * Per-user miss counting. The deck service skips a stream whose list is missing (as the app skips a failed
+ * stream), so a miss can thin one user's deck without failing it. Scoring runs each user inside
+ * `missScope.run({ misses: 0 }, ...)` and reads the count after, so the report can say whose decks were thinner.
+ */
+export const missScope = new AsyncLocalStorage<{ misses: number }>();
 
 export class Tape {
   readonly db: Database;
@@ -156,6 +164,8 @@ export function tapeFetch(tape: Tape, mode: TapeMode, limiter: Limiter = throttl
     }
     if (mode === "replay") {
       tape.stats.misses++;
+      const scope = missScope.getStore();
+      if (scope) scope.misses++;
       throw new FixtureMiss(path);
     }
     const res = await live(input, init);
