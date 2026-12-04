@@ -34,6 +34,24 @@ export const FRIENDS =
   "Add friends by username. See what they've rated and reviewed, and the titles on both your Watchlists, ready for a night in.";
 
 /**
+ * The drawn Friends moment under FRIENDS: two made-up friends, the example
+ * card's title on everyone's Watchlist, and one friend's rating and review, in
+ * the shape the Friends tab shows them. Invented people and invented words:
+ * nothing here is anyone's account. Each friend's letter circle takes the
+ * color written here, not the app's per-username rule, so _landing stays
+ * static (no core import).
+ */
+export const FRIENDS_EXAMPLE = {
+  friends: [
+    { name: "Jules", color: "#6b6bd6" },
+    { name: "Mo", color: "#2f9e8f" },
+  ],
+  together: "On your Watchlist and theirs",
+  rating: 9,
+  review: "Watched the whole thing in one weekend.",
+} as const;
+
+/**
  * The example card. Made up on purpose: a drawn poster, an invented title,
  * and an invented score, so nothing on it comes from TMDB or IMDb. The score
  * sits where a real card shows the IMDb rating, but with a plain star and no
