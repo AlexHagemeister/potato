@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { Screen } from "../_shell/screen";
 import type { SortKind } from "./saves";
 import { CardView } from "./card-view";
+import { LoadingCard } from "./loading-card";
 import { ExtraNote, ExtraReviews } from "../_components/extra-reviews";
 import { Reviews } from "../_components/reviews";
 import { DeckButtons } from "./deck-buttons";
@@ -15,6 +16,7 @@ import { ModePicker } from "./mode-picker";
 import { NoticePill, UndoPill } from "../_components/toast-pills";
 import type { DeckPageCard } from "@/core/deck-service/types";
 import { DEFAULT_FILTER_CHOICE, describeFilterChoice, isDefaultFilterChoice, type DeckChoice } from "@/core/filters";
+import type { DiscoveryMode } from "@/core/types";
 import {
   chooseDeck,
   chooseMode,
@@ -32,18 +34,6 @@ import {
   viewOf,
   type DeckView,
 } from "./store";
-
-/** The loading card: quiet grey blocks in the card's shape, no spinner. */
-function CardSkeleton() {
-  return (
-    <div aria-label="Loading" aria-busy="true" className="animate-pulse">
-      <div className="mx-auto aspect-[2/3] h-[min(52svh,calc((100vw-2rem)*1.5))] rounded-2xl bg-surface" />
-      <div className="mt-5 h-7 w-3/4 rounded-lg bg-surface" />
-      <div className="mt-2 h-5 w-1/3 rounded-lg bg-surface" />
-      <div className="mt-4 h-8 w-1/2 rounded-lg bg-surface" />
-    </div>
-  );
-}
 
 function EmptyState({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
@@ -74,7 +64,17 @@ function ClearFilters({ onClear }: { onClear: () => void }) {
   );
 }
 
-function Body({ view, filters, onClearFilters }: { view: Exclude<DeckView, { kind: "card" }>; filters: FilterNote; onClearFilters: () => void }) {
+function Body({
+  view,
+  mode,
+  filters,
+  onClearFilters,
+}: {
+  view: Exclude<DeckView, { kind: "card" }>;
+  mode: DiscoveryMode;
+  filters: FilterNote;
+  onClearFilters: () => void;
+}) {
   if (filters === "no_services" && (view.kind === "done" || view.kind === "stalled" || view.kind === "reach_spent")) {
     return (
       <EmptyState
@@ -100,7 +100,7 @@ function Body({ view, filters, onClearFilters }: { view: Exclude<DeckView, { kin
   }
   switch (view.kind) {
     case "loading":
-      return <CardSkeleton />;
+      return <LoadingCard mode={mode} />;
     case "error":
       return (
         <EmptyState title="Couldn't load titles" action={<PillButton onClick={retry}>Try again</PillButton>}>
@@ -297,6 +297,7 @@ export function Deck({
       ) : (
         <Body
           view={view as Exclude<DeckView, { kind: "card" }>}
+          mode={choice.mode}
           filters={filterNote}
           onClearFilters={() => chooseDeck({ ...choice, filters: { ...DEFAULT_FILTER_CHOICE, genres: [] } })}
         />
