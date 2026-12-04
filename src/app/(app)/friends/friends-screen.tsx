@@ -10,6 +10,7 @@ import { Screen, ScreenTitle } from "../_shell/screen";
 import { pickFirstUsernameAction } from "../profile/actions";
 import { UsernameForm } from "../profile/username-form";
 import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions";
+import { ExtraShare } from "./extra-share";
 
 /** What a friend can see, in one line (VISION § Friends, and Alex's ruling of 2026-12-02 that friends see reviews: issue 229). */
 const WHAT_FRIENDS_SEE =
@@ -20,8 +21,9 @@ const SEARCH_PAUSE_MS = 250;
 
 /**
  * The Friends tab (issue 224). With no username yet, it asks for one first,
- * offering one made from your name. Then: a search by name or username, your
- * incoming requests, your friends, and the requests you sent.
+ * offering one made from your name. Then: a search by name or username, a
+ * button to share your username in a message (issue 226), your incoming
+ * requests, your friends, and the requests you sent.
  */
 export function FriendsScreen({ initial, suggestion }: { initial: FriendsOverview; suggestion: string | null }) {
   // The page keys this screen by the username, so setting one (a refresh from the server) starts it afresh.
@@ -227,6 +229,11 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
         <SearchResults view={search} busy={busy} onAct={act} />
       ) : (
         <>
+          {me.username && (
+            <div className="mb-6">
+              <ExtraShare username={me.username} />
+            </div>
+          )}
           {incoming.length > 0 && (
             <Section title="Requests" count={incoming.length}>
               {incoming.map((p) => (

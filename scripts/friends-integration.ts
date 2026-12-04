@@ -165,8 +165,19 @@ try {
   assert.deepEqual(await found(A.id, tag), [handle("b")]);
   assert.deepEqual(await found(A.id, `f${runId}_`), [handle("b")]);
   assert.deepEqual(await found(A.id, handle("c")), [handle("c")]);
+
+  // 5b. A shared link (issue 226) finds what that exact username's search finds, find-by-name off included.
+  const searched = await friends.searchPeople(A.id, handle("c"));
+  const linked = await friends.findByLink(A.id, handle("c"));
+  assert.deepEqual(linked, { ok: true, value: { kind: "person", person: searched.ok && searched.value[0] } });
+  assert.deepEqual(linked.ok && linked.value.kind === "person" && Object.keys(linked.value.person).sort(), ["key", "name", "relation", "username"]);
+  assert.deepEqual(await friends.findByLink(A.id, handle("a")), { ok: true, value: { kind: "self", username: handle("a"), name: `${tag} Ace` } });
+  const NO_LINK = { ok: false, error: { code: "person_not_found" } };
+  for (const u of [handle("e"), `f${runId}_`, `f${runId}_zz`, handle("d")]) assert.deepEqual(await friends.findByLink(A.id, u), NO_LINK);
+  assert.deepEqual(await friends.findByLink(D.id, handle("a")), { ok: false, error: { code: "username_required" } });
+  assert.deepEqual(await friends.findByLink(E.id, handle("a")), OFF);
   await friends.setFindableByName(C.id, true);
-  check("with find-by-name off, only the whole username finds them");
+  check("with find-by-name off, only the whole username finds them, and a shared link finds the same fields; nobody, no flag, and a prefix find no one");
 
   // 6. Requests across a mixed-case pair, decline silent, then mutual.
   assert.deepEqual(await friends.actOnFriend(A.id, target("b"), "send"), { ok: true, value: "requested" });

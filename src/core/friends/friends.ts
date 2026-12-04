@@ -16,6 +16,11 @@
 //     holder always. Someone who turned "find me by name" off is found only
 //     that way. At most SEARCH_MAX_RESULTS people, and never yourself.
 //   - You need a username of your own to search and to send a request.
+//   - A link to someone's username (findByLink, issue 226) is an exact-
+//     username search: it finds the same people a search for that whole
+//     username finds, find-by-name off included, shows the same fields, and
+//     answers `person_not_found` for anyone a search would not show. A link
+//     to your own username finds you, as yourself.
 //   - Friendship is mutual. A request waits until the other person accepts it.
 //     Declining is silent: the sender keeps seeing "requested". Two people who
 //     send each other a request become friends, and so do you and someone
@@ -206,7 +211,22 @@ export interface Friends {
    * now, whatever the reason, so the answer never says whether the person exists.
    */
   findFriend(userId: unknown, username: unknown): Promise<Result<{ id: string; person: Person }>>;
+  /**
+   * The person a shared link names by username (issue 226), with where they
+   * stand with you: what a search for that exact username shows, and no
+   * more. Your own username is `self`. Errors: `person_not_found` for anyone
+   * a search would not show (no such username, no feature), whatever the
+   * reason, and `username_required` when you have none yet, as for a search.
+   */
+  findByLink(userId: unknown, username: unknown): Promise<Result<LinkedPerson>>;
 }
+
+/** Who a shared link names, as findByLink answers it. */
+export type LinkedPerson =
+  /** The link is your own: your username and the name others see. */
+  | { kind: "self"; username: string; name: string }
+  /** Someone else, with where they stand with you. */
+  | { kind: "person"; person: Person };
 
 /** Where the other person stands, from a row seen from the user's side. */
 export function relationOf(row: { status: PairRow["status"]; requestedByMe: boolean } | null): Relation {
@@ -351,5 +371,26 @@ export function createFriends(deps: {
     return ok({ id: found.id, person: { username: found.username, key: found.key, name: found.name, relation: "friends" } });
   }
 
-  return { getFriendSettings, setDisplayName, setFindableByName, getFriends, searchPeople, act, findFriend };
+  async function findByLink(userId: unknown, username: unknown): Promise<Result<LinkedPerson>> {
+    const u = await gate(userId);
+    if (!u.ok) return u;
+    // A username is all lowercase letters, digits, and underscores, so anything else is nobody.
+    if (typeof username !== "string" || !USERNAME_SHAPE.test(username)) return fail({ code: "person_not_found" });
+    const me = await store.readSettings(u.value);
+    if (me === null) return fail({ code: "unknown_user" });
+    if (me.username === null) return fail({ code: "username_required" });
+    if (me.username === username) {
+      // Your own link: only your own fields, as the Friends tab shows them to you.
+      return ok({ kind: "self", username, name: me.displayName ?? me.googleName });
+    }
+    // The search itself, asked for this one exact username: the same rule for who can be found, in one place.
+    const q = readPeopleQuery(username);
+    if (!q.ok || q.value.exactUsername !== username) return fail({ code: "person_not_found" });
+    const [found] = await store.search(u.value, { ...q.value, usernameLike: false }, 1, await isReleased());
+    // The best match comes first. Anything but the exact username (a name that starts the same) is not who the link names.
+    if (!found || found.username !== username) return fail({ code: "person_not_found" });
+    return ok({ kind: "person", person: { username: found.username, key: found.key, name: found.name, relation: relationOf(found.row) } });
+  }
+
+  return { getFriendSettings, setDisplayName, setFindableByName, getFriends, searchPeople, act, findFriend, findByLink };
 }

@@ -17,6 +17,7 @@ export {
   type FriendsOverview,
   type FriendStore,
   type FriendTarget,
+  type LinkedPerson,
   type PairAction,
   type Person,
   type Relation,
@@ -46,6 +47,8 @@ export const setFindableByName = friends.setFindableByName;
 export const getFriends = friends.getFriends;
 /** People a search finds. See Friends.searchPeople. */
 export const searchPeople = friends.searchPeople;
+/** The person a shared link names (issue 226). See Friends.findByLink. */
+export const findByLink = friends.findByLink;
 /** Send, cancel, accept, decline, or unfriend. See Friends.act. */
 export const actOnFriend = friends.act;
 
