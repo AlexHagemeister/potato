@@ -79,7 +79,14 @@ export async function POST(request: Request): Promise<Response> {
   if (request.headers.get("content-type") !== "application/octet-stream") return reply({ ok: false, error: "not_bytes" }, 415);
   try {
     const bytes = await readCapped(request);
-    if (bytes === "too_big") return reply({ ok: false, error: "too_big" }, 413);
+    if (bytes === "too_big") {
+      // The rest of the body was never read. On a kept-alive connection its bytes would be read as the next
+      // request, so this answer closes the connection.
+      return Response.json({ ok: false, error: "too_big" } satisfies PhotoResponse, {
+        status: 413,
+        headers: { "Cache-Control": "no-store", Connection: "close" },
+      });
+    }
     const result = await setPhoto(admitted, bytes);
     if (result.ok) return reply({ ok: true, photo: result.value.photo }, 200);
     switch (result.error.code) {
