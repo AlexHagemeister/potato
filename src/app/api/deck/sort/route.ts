@@ -26,7 +26,7 @@ const NOT_SAVED: DeckActionResult = { ok: false, error: "Couldn't save. Try agai
 type SortArgs = Parameters<typeof sortDeckCardAction>;
 
 export function POST(request: Request): Promise<Response> {
-  // Core refuses an unknown kind, a malformed title, or a malformed deck context, and the function words it.
+  // Core refuses an unknown kind or a malformed title, and the function words it. A malformed deck context saves without logging.
   return handleJsonPost(request, NOT_SAVED, ({ kind, title, deck }) =>
     sortDeckCardAction(kind as SortArgs[0], title as SortArgs[1], deck as SortArgs[2]),
   );
