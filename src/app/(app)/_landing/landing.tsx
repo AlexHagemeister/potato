@@ -63,7 +63,7 @@ export function Landing({
               <img src="/icons/icon-192.png" alt="" width={36} height={36} className="size-9 rounded-[0.6rem] ring-1 ring-hairline" />
               <h1 className="text-2xl leading-none font-bold tracking-tight">Potato</h1>
             </div>
-            <p className="mt-6 text-[2rem] leading-[1.1] [@media(max-height:600px)_and_(max-width:47.99rem)]:mt-3 [@media(max-height:600px)_and_(max-width:47.99rem)]ext-[1.625rem] font-bold tracking-tight text-balance md:text-5xl md:leading-[1.05]">
+            <p className="mt-6 text-[2rem] leading-[1.1] [@media(max-height:600px)_and_(max-width:47.99rem)]:mt-3 font-bold tracking-tight text-balance md:text-5xl md:leading-[1.05]">
               {TAGLINE}
             </p>
           </header>
