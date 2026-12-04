@@ -41,6 +41,11 @@ export interface UserMetrics {
   ndcg: number;
   /** Share of the top K that are hidden against-signals. Null when the user hid none. */
   passRate: number | null;
+  /**
+   * Among the top K titles that are any hidden title (a target or an against-signal), the share that are
+   * against-signals. Null when the deck hits no hidden title. The bar's third condition reads this, not passRate.
+   */
+  missRatio: number | null;
   /** Recall over the hidden positives outside the head. Null when every hidden positive is in the head. */
   tailRecall: number | null;
   /** Largest share of the deck from one collection (franchise). */
@@ -111,6 +116,7 @@ export function scoreUser(
     recall: ideal ? hits / ideal : 0,
     ndcg: idcg ? dcg / idcg : 0,
     passRate: against.size ? (n ? passes / n : 0) : null,
+    missRatio: hits + passes ? passes / (hits + passes) : null,
     tailRecall: tailTargets.length ? tailHits / Math.min(K, tailTargets.length) : null,
     maxCollectionShare,
     maxGenreShare,
@@ -264,17 +270,27 @@ export function coverage(decks: readonly (readonly string[])[], catalogueSize: n
 /**
  * The bar a new For You must clear (orchestrator's call, written before the new ranker is run): held-out recall@20
  * at least 25% above the better of today's For You and Popular, the bootstrap interval of the difference
- * excluding zero, and a pass rate no higher than that baseline's.
+ * excluding zero, and a miss ratio no higher than that baseline's.
+ *
+ * The third condition was first an absolute pass rate. Offline, an against-signal is a title the person chose to
+ * watch and then rated low, so it is still close to their taste: a ranker that finds more of what someone watches
+ * finds more of those too, and an absolute pass rate penalises exactly that ranker (orchestrator's call,
+ * 2026-12-04). The miss ratio asks instead: of the hidden titles a deck finds, is a larger share disliked? It is
+ * paired by user over users where both decks hit a hidden title, and fails only when the 95% interval of
+ * candidate minus baseline lies wholly above zero. With no such users it cannot fail.
  */
 export const BAR = { minRelativeGain: 0.25 } as const;
 
 export function clearsBar(args: {
   candidateRecall: readonly (number | null)[];
   baselineRecall: readonly (number | null)[];
-  candidatePassRate: number;
-  baselinePassRate: number;
-}): { clears: boolean; relative: number; diff: Estimate } {
+  candidateMissRatio: readonly (number | null)[];
+  baselineMissRatio: readonly (number | null)[];
+}): { clears: boolean; relative: number; diff: Estimate; missDiff: Estimate; gain: boolean; separated: boolean; missOk: boolean } {
   const { diff, relative } = pairedDifference(args.candidateRecall, args.baselineRecall);
-  const clears = relative.mean >= BAR.minRelativeGain && diff.lo > 0 && !(args.candidatePassRate > args.baselinePassRate);
-  return { clears, relative: relative.mean, diff };
+  const missDiff = pairedDifference(args.candidateMissRatio, args.baselineMissRatio).diff;
+  const gain = relative.mean >= BAR.minRelativeGain;
+  const separated = diff.lo > 0;
+  const missOk = !(missDiff.n > 0 && missDiff.lo > 0);
+  return { clears: gain && separated && missOk, relative: relative.mean, diff, missDiff, gain, separated, missOk };
 }

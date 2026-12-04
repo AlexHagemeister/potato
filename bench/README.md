@@ -16,14 +16,26 @@ For You is clearly better only if all three hold:
 1. Its recall@20 is at least **25% above** the better of today's For You and
    Popular (relative).
 2. The paired bootstrap 95% interval of that difference excludes zero.
-3. Its pass rate@20 is no higher than that baseline's.
+3. Its **miss ratio** is no higher than that baseline's. The miss ratio is
+   the share of a deck's hidden hits that are against-signals: among the top
+   20 titles that are any hidden title (a target or an against-signal), the
+   share that are against-signals. It is paired by user, over users where both
+   decks hit a hidden title, and the condition fails only when the 95%
+   interval of candidate minus baseline lies wholly above zero.
+
+Condition 3 is the orchestrator's call, changed on 2026-12-04 from "a pass
+rate@20 no higher". The reason: offline, an against-signal is a title the
+person chose to watch and then rated low, so it is still close to their taste.
+A ranker that finds more of what someone watches finds more of those too, so
+an absolute pass rate penalises exactly the rankers we want. The absolute pass
+rate is still reported.
 
 `bench:eval` prints each dataset's baseline and target, then a verdict for every
 other ranker it ran: PASS, FAIL, or INVALID. `clearsBar` in `src/metrics.ts` is
 the check, and `evaluateBar` in `src/report.ts` applies it, pairing users by
 id. A run where any user's deal failed or the tape missed a request, in the
 candidate, the baseline or anywhere in the dataset's run, is INVALID: a failed
-deal scores a pass rate of 0, which would flatter condition 3. EASE gets a
+deal scores no hidden hits, which would hide a worse miss ratio. EASE gets a
 verdict too, labelled as the ceiling.
 
 ## Setup
@@ -166,7 +178,9 @@ are paired: both are resampled on the same users.
   catalogue, no sampled negatives (Krichene and Rendle 2020).
 - **NDCG@20**, binary relevance.
 - **pass rate@20**: share of the deck that is hidden against-signals, over users
-  who hid any.
+  who hid any. Reported, not part of the bar.
+- **miss ratio**: against-signals over all hidden titles in the deck, over
+  users whose deck hits any. Condition 3 of the bar.
 - **tail recall@20**: recall over hidden positives outside the dataset's 10%
   most-rated titles.
 - **Variety**: largest share of one TMDB collection, largest share of one genre,

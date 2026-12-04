@@ -55,8 +55,8 @@ describe("a ranker cannot see hidden titles", () => {
   });
 });
 
-const row = (userId: string, recall: number, passRate: number | null, extra: Partial<UserRow> = {}): UserRow => {
-  const m = { recall, passRate } as Record<MetricName, number | null>;
+const row = (userId: string, recall: number, missRatio: number | null, extra: Partial<UserRow> = {}): UserRow => {
+  const m = { recall, missRatio, passRate: missRatio } as Record<MetricName, number | null>;
   return {
     userId,
     group: "heldout",
@@ -98,9 +98,12 @@ describe("the bar, applied to every candidate", () => {
     expect(v).toEqual({ strong: "PASS", weak: "FAIL" });
   });
 
-  test("a higher pass rate fails even with a clear gain", () => {
-    const bar = evaluateBar(report({ ...baseRows, strong: ids.map((id, i) => row(id, i % 2 ? 0.3 : 0.2, 0.05)) }))!;
+  test("a clearly higher miss ratio fails even with a clear gain; a higher absolute pass rate alone does not", () => {
+    const bar = evaluateBar(report({ ...baseRows, strong: ids.map((id, i) => row(id, i % 2 ? 0.3 : 0.2, 0.3)) }))!;
     expect(bar.verdicts[0].verdict).toBe("FAIL");
+    expect(bar.verdicts[0].missed?.join(" ")).toContain("miss ratio");
+    const found = ids.map((id, i) => ({ ...row(id, i % 2 ? 0.3 : 0.2, 0.0), metrics: { dealt: { recall: i % 2 ? 0.3 : 0.2, missRatio: 0.0, passRate: 0.2 }, catalogue: { recall: 0, missRatio: null, passRate: null } } as UserRow["metrics"] }));
+    expect(evaluateBar(report({ ...baseRows, strong: found }))!.verdicts[0].verdict).toBe("PASS");
   });
 
   test("users are paired by id, not by position", () => {

@@ -139,13 +139,29 @@ describe("bootstrap", () => {
     expect(relative.mean).toBeCloseTo(0.1 / 0.45);
   });
 
-  test("the bar needs 25% relative, an interval above zero, and no higher pass rate", () => {
+  test("the bar needs 25% relative, an interval above zero, and a miss ratio no higher", () => {
     const base = Array.from({ length: 300 }, (_, i) => (i % 4 === 0 ? 0.4 : 0.2));
     const better = base.map((x) => x * 1.5);
-    expect(clearsBar({ candidateRecall: better, baselineRecall: base, candidatePassRate: 0.01, baselinePassRate: 0.02 }).clears).toBe(true);
-    expect(clearsBar({ candidateRecall: better, baselineRecall: base, candidatePassRate: 0.03, baselinePassRate: 0.02 }).clears).toBe(false);
+    const miss = (v: number) => base.map((_, i) => (i % 3 === 0 ? null : v + (i % 2) * 0.1));
+    const bar = (cand: number[], cm: (number | null)[], bm: (number | null)[]) =>
+      clearsBar({ candidateRecall: cand, baselineRecall: base, candidateMissRatio: cm, baselineMissRatio: bm });
+    // Same miss ratio (or lower): clears, whatever the absolute number of against hits.
+    expect(bar(better, miss(0.2), miss(0.2)).clears).toBe(true);
+    expect(bar(better, miss(0.1), miss(0.2)).clears).toBe(true);
+    // A clearly higher miss ratio fails even with the gain.
+    const worse = bar(better, miss(0.4), miss(0.2));
+    expect(worse.clears).toBe(false);
+    expect(worse.missOk).toBe(false);
+    // No user where both decks hit anything hidden: the miss ratio cannot fail.
+    expect(bar(better, base.map(() => null), miss(0.2)).clears).toBe(true);
     const slightly = base.map((x) => x * 1.1);
-    expect(clearsBar({ candidateRecall: slightly, baselineRecall: base, candidatePassRate: 0, baselinePassRate: 0 }).clears).toBe(false);
+    expect(bar(slightly, miss(0.2), miss(0.2)).clears).toBe(false);
+  });
+
+  test("miss ratio: against hits over all hidden hits in the deck, null when it hits none", () => {
+    const m = scoreUser(keys(20), set(["movie:1", "movie:2", "movie:3"]), set(["movie:4", "movie:99"]), set([]), noInfo);
+    expect(m.missRatio).toBe(0.25);
+    expect(scoreUser(keys(20), set(["movie:50"]), set(["movie:60"]), set([]), noInfo).missRatio).toBeNull();
   });
 });
 

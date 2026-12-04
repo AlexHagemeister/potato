@@ -24,7 +24,12 @@ export interface BarVerdict {
   /** Held-out users paired with the baseline by id. */
   users: number;
   recall: number;
+  /** Absolute pass rate, reported only: the bar reads the miss ratio. */
   passRate: number;
+  /** Mean miss ratio over users whose deck hit a hidden title. */
+  missRatio: number;
+  /** Candidate minus baseline miss ratio, paired over users where both decks hit a hidden title. */
+  missDiff: Estimate;
   /** Mean recall over the baseline's, minus 1. */
   relative: number;
   /** Candidate minus baseline recall@20, paired bootstrap. */
@@ -42,6 +47,7 @@ export interface BarReport {
   baseline: string;
   baselineRecall: number;
   baselinePassRate: number;
+  baselineMissRatio: number;
   /** Held-out recall@20 a new For You must reach: the baseline's times 1 + BAR.minRelativeGain. */
   target: number;
   /** Today's For You minus Popular, paired over held-out users. */
@@ -100,13 +106,11 @@ export function evaluateBar(r: DatasetReport, runTapeMisses = 0): BarReport | nu
     if (BAR_BASELINES.includes(name)) continue;
     const cand = (heldout(name) ?? []).filter((x) => baseById.has(x.userId));
     const base = cand.map((x) => baseById.get(x.userId)!);
-    const candidatePassRate = meanOf(cand, "passRate");
-    const baselinePassRate = meanOf(base, "passRate");
     const result = clearsBar({
       candidateRecall: cand.map((x) => x.metrics.dealt.recall),
       baselineRecall: base.map((x) => x.metrics.dealt.recall),
-      candidatePassRate,
-      baselinePassRate,
+      candidateMissRatio: cand.map((x) => x.metrics.dealt.missRatio),
+      baselineMissRatio: base.map((x) => x.metrics.dealt.missRatio),
     });
     const why = [
       ...problems(cand).map((p) => `${name}: ${p}`),
@@ -114,17 +118,20 @@ export function evaluateBar(r: DatasetReport, runTapeMisses = 0): BarReport | nu
       ...(runTapeMisses ? [`${runTapeMisses} tape misses in the run`] : []),
       ...(cand.length === 0 ? ["no held-out users in common with the baseline"] : []),
     ];
+    const md = result.missDiff;
     const missed = [
-      ...(result.relative >= BAR.minRelativeGain ? [] : [`recall under +${BAR.minRelativeGain * 100}%`]),
-      ...(result.diff.lo > 0 ? [] : ["interval of the difference reaches zero"]),
-      ...(candidatePassRate > baselinePassRate ? [`pass rate ${(candidatePassRate * 100).toFixed(1)}% above ${(baselinePassRate * 100).toFixed(1)}%`] : []),
+      ...(result.gain ? [] : [`recall under +${BAR.minRelativeGain * 100}%`]),
+      ...(result.separated ? [] : ["interval of the recall difference reaches zero"]),
+      ...(result.missOk ? [] : [`miss ratio higher than the baseline's, ${(md.mean * 100).toFixed(1)} pts [${(md.lo * 100).toFixed(1)}, ${(md.hi * 100).toFixed(1)}]`]),
     ];
     verdicts.push({
       ranker: name,
       ceiling: name === "ease",
       users: cand.length,
       recall: meanOf(cand, "recall"),
-      passRate: candidatePassRate,
+      passRate: meanOf(cand, "passRate"),
+      missRatio: meanOf(cand, "missRatio"),
+      missDiff: result.missDiff,
       relative: result.relative,
       diff: result.diff,
       verdict: why.length ? "INVALID" : result.clears ? "PASS" : "FAIL",
@@ -136,6 +143,7 @@ export function evaluateBar(r: DatasetReport, runTapeMisses = 0): BarReport | nu
     baseline: better.name,
     baselineRecall,
     baselinePassRate: meanOf(better.rows, "passRate"),
+    baselineMissRatio: meanOf(better.rows, "missRatio"),
     target: baselineRecall * (1 + BAR.minRelativeGain),
     forYouMinusPopular: diff,
     verdicts,
@@ -158,14 +166,14 @@ export function renderReport(reports: DatasetReport[], meta: { generatedAt: stri
     out.push(`## ${r.dataset}`, ``, `${r.users} users, catalogue ${r.catalogueSize.toLocaleString("en-US")} titles. Split: ${r.split}.`, ``);
     for (const view of ["dealt", "catalogue"] as View[]) {
       out.push(`### ${view === "dealt" ? "As dealt" : "Catalogue only"}`, ``);
-      out.push(`| ranker | users | recall@20 | NDCG@20 | pass rate@20 | tail recall@20 | max collection | max genre | ILD | mean ln pop | head share | with record | variety fails | coverage |`);
-      out.push(`|---|---|---|---|---|---|---|---|---|---|---|---|---|---|`);
+      out.push(`| ranker | users | recall@20 | NDCG@20 | pass rate@20 | miss ratio | tail recall@20 | max collection | max genre | ILD | mean ln pop | head share | with record | variety fails | coverage |`);
+      out.push(`|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|`);
       for (const k of r.rankers) {
         for (const group of ["heldout", "tune"] as Group[]) {
           const s = k.summaries[group][view];
           const m = s.metrics;
           out.push(
-            `| ${k.name} (${group === "heldout" ? "held-out" : "tuning"}) | ${s.users}${s.errors ? ` (${s.errors} failed)` : ""}${s.thinned ? ` (${s.thinned} with tape misses)` : ""} | ${ci(m.recall)} | ${ci(m.ndcg)} | ${ci(m.passRate)} | ${ci(m.tailRecall)} | ${pct(m.maxCollectionShare?.mean)} | ${pct(m.maxGenreShare?.mean)} | ${num(m.ild?.mean)} | ${num(m.meanLogPop?.mean)} | ${pct(m.headShare?.mean)} | ${pct(m.infoShare?.mean)} | ${pct(m.varietyFailRate?.mean)} | ${s.coverage.distinct.toLocaleString("en-US")} (${pct(s.coverage.share)}) |`,
+            `| ${k.name} (${group === "heldout" ? "held-out" : "tuning"}) | ${s.users}${s.errors ? ` (${s.errors} failed)` : ""}${s.thinned ? ` (${s.thinned} with tape misses)` : ""} | ${ci(m.recall)} | ${ci(m.ndcg)} | ${ci(m.passRate)} | ${ci(m.missRatio)} | ${ci(m.tailRecall)} | ${pct(m.maxCollectionShare?.mean)} | ${pct(m.maxGenreShare?.mean)} | ${num(m.ild?.mean)} | ${num(m.meanLogPop?.mean)} | ${pct(m.headShare?.mean)} | ${pct(m.infoShare?.mean)} | ${pct(m.varietyFailRate?.mean)} | ${s.coverage.distinct.toLocaleString("en-US")} (${pct(s.coverage.share)}) |`,
           );
         }
       }
@@ -185,13 +193,13 @@ export function renderReport(reports: DatasetReport[], meta: { generatedAt: stri
     if (r.bar) {
       const d = r.bar.forYouMinusPopular;
       out.push(
-        `**Bar.** Baseline: ${r.bar.baseline}, held-out recall@20 ${pct(r.bar.baselineRecall)}, pass rate ${pct(r.bar.baselinePassRate)}. A new For You needs held-out recall@20 of at least ${pct(r.bar.target)} (+${BAR.minRelativeGain * 100}%), a paired interval above zero, and a pass rate no higher. Today's For You minus Popular: ${ci(d, pts)}.`,
+        `**Bar.** Baseline: ${r.bar.baseline}, held-out recall@20 ${pct(r.bar.baselineRecall)}, miss ratio ${pct(r.bar.baselineMissRatio)}, pass rate ${pct(r.bar.baselinePassRate)}. A new For You needs held-out recall@20 of at least ${pct(r.bar.target)} (+${BAR.minRelativeGain * 100}%), a paired interval above zero, and a miss ratio no higher (its paired interval not wholly above zero). Today's For You minus Popular: ${ci(d, pts)}.`,
         ``,
       );
       if (r.bar.verdicts.length === 0) out.push(`**Bar verdict: none.** No ranker other than the two baselines ran.`, ``);
       for (const v of r.bar.verdicts) {
         out.push(
-          `**Bar verdict, ${v.ranker}${v.ceiling ? " (ceiling, never shipped)" : ""}: ${v.verdict}.** Held-out recall@20 ${pct(v.recall)} (${v.relative >= 0 ? "+" : ""}${(v.relative * 100).toFixed(0)}% on ${r.bar.baseline}), minus ${r.bar.baseline} ${ci(v.diff, pts)}, pass rate ${pct(v.passRate)}, ${v.users} paired users.${v.missed ? ` Fails on: ${v.missed.join("; ")}.` : ""}${v.reason ? ` No verdict: ${v.reason}.` : ""}`,
+          `**Bar verdict, ${v.ranker}${v.ceiling ? " (ceiling, never shipped)" : ""}: ${v.verdict}.** Held-out recall@20 ${pct(v.recall)} (${v.relative >= 0 ? "+" : ""}${(v.relative * 100).toFixed(0)}% on ${r.bar.baseline}), minus ${r.bar.baseline} ${ci(v.diff, pts)}, miss ratio ${pct(v.missRatio)} (minus ${r.bar.baseline} ${ci(v.missDiff, pts)}, n=${v.missDiff.n}), pass rate ${pct(v.passRate)}, ${v.users} paired users.${v.missed ? ` Fails on: ${v.missed.join("; ")}.` : ""}${v.reason ? ` No verdict: ${v.reason}.` : ""}`,
           ``,
         );
       }

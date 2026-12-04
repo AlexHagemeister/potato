@@ -80,6 +80,7 @@ export const REPORTED: MetricName[] = [
   "recall",
   "ndcg",
   "passRate",
+  "missRatio",
   "tailRecall",
   "maxCollectionShare",
   "maxGenreShare",
