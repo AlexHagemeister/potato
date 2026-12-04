@@ -10,7 +10,8 @@ const FRAMEWORK_MESSAGE =
 const PACKAGE_ONLY = "^(?![./]|@/)";
 // Any path segment named react or next, or starting with react- or next-.
 const FRAMEWORK_SPECIFIER = `${PACKAGE_ONLY}(?:[^/]+/)*(?:react|next)(?:-[^/]*)?(?:/|$)`;
-const FRAMEWORK_SCOPE = "^@(?:next|vercel)/";
+// @vercel/blob is the exception: a storage SDK, not framework code, used by the one Blob module (src/core/blob, issue 223).
+const FRAMEWORK_SCOPE = "^@(?:next/|vercel/(?!blob(?:/|$)))";
 const SERVER_CLIENT_ONLY = "^(?:server-only|client-only)(?:/|$)";
 // One regex for import() selectors, with each slash written \u002F.
 const DYNAMIC_IMPORT_BAN = [FRAMEWORK_SPECIFIER, FRAMEWORK_SCOPE, SERVER_CLIENT_ONLY]
@@ -51,7 +52,7 @@ const eslintConfig = defineConfig([
       // @tanstack/react-query, and subpath entry points of other packages such
       // as better-auth/react and better-auth/next-js (issue 160). It skips
       // relative paths and the @/ alias, so a local ./next-card is not banned.
-      // FRAMEWORK_SCOPE bans every @next/* and @vercel/* package.
+      // FRAMEWORK_SCOPE bans every @next/* and @vercel/* package but @vercel/blob.
       "no-restricted-imports": [
         "error",
         {

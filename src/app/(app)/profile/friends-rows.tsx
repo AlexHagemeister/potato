@@ -6,11 +6,12 @@ import type { FriendSettings } from "@/core/friends/friends";
 import { DISPLAY_NAME_MAX_LENGTH } from "@/core/friends/rule";
 import { setDisplayNameAction, setFindableByNameAction } from "./actions";
 import { displayNameDraftProblem } from "./display-name-copy";
+import { PhotoRow } from "./photo-row";
 import UsernameRow from "./username-row";
 
 /**
- * How friends find you (issues 222 and 224): your username, the name they
- * see, and whether they can find you by that name. Part of Friends (issue
+ * How friends find you (issues 222, 223, and 224): your photo, your username,
+ * the name they see, and whether they can find you by that name. Part of Friends (issue
  * 221), so the Profile page renders this only when the `friends` flag is on
  * for the account. Loaded through early-row.tsx.
  */
@@ -18,6 +19,7 @@ export default function FriendsRows({ initial }: { initial: FriendSettings & { s
   const [settings, setSettings] = useState<FriendSettings>(initial);
   return (
     <>
+      <PhotoRow username={initial.username} name={settings.displayName} initial={initial.photo} />
       {/* Keyed by the username, so one set elsewhere (the shell's ask, then a refresh from the server) starts the row afresh. */}
       <UsernameRow key={initial.username ?? ""} initial={initial.username} suggestion={initial.suggestion} />
       <NameRow settings={settings} onSaved={setSettings} />

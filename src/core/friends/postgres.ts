@@ -15,7 +15,7 @@ import { escapeLike } from "./rule";
 const FLAG = "friends";
 
 /** True when the user with id `userIdColumn` has the Friends feature: released, or granted to them. */
-function hasFeature(userIdColumn: SQL, released: boolean): SQL {
+export function hasFeature(userIdColumn: SQL, released: boolean): SQL {
   return sql`(${released} or exists (
     select 1 from feature_flag_grants g where g.flag = ${FLAG} and g.user_id = ${userIdColumn}))`;
 }
@@ -28,6 +28,9 @@ function pairIs(me: string, other: SQL, alias: SQL = sql`f`): SQL {
 
 /** The display name: the one picked, else the Google name. */
 const NAME = sql`coalesce(p.display_name, u.name)`;
+
+/** The profile photo's id (core/photos, issue 223), from profile_photos joined as ph. Null: none. */
+const PHOTO = sql`ph.photo_id`;
 
 /**
  * Person.key for the account in `userIdColumn`: a hash of its id, so the
@@ -49,11 +52,12 @@ function keyOf(userIdColumn: SQL): SQL {
  */
 function friendsOf(userId: string, released: boolean): SQL {
   return sql`
-    select un.user_id as id, un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name
+    select un.user_id as id, un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, ${PHOTO} as photo
     from friendships f
     join usernames un on un.user_id = case when f.user_low = ${userId} then f.user_high else f.user_low end
     join users u on u.id = un.user_id
     left join friend_profiles p on p.user_id = un.user_id
+    left join profile_photos ph on ph.user_id = un.user_id
     where (f.user_low = ${userId} or f.user_high = ${userId})
       and f.status = 'friends'
       and un.user_id <> ${userId}
@@ -136,13 +140,14 @@ function writeFor(me: string, action: PairAction): SQL {
 export const postgresFriendStore: FriendStore = {
   async readSettings(userId) {
     const result = await getDb().execute(sql`
-      select u.name as google_name, un.username, p.display_name, coalesce(p.findable_by_name, true) as findable
+      select u.name as google_name, un.username, p.display_name, coalesce(p.findable_by_name, true) as findable, ${PHOTO} as photo
       from users u
       left join usernames un on un.user_id = u.id
       left join friend_profiles p on p.user_id = u.id
+      left join profile_photos ph on ph.user_id = u.id
       where u.id = ${userId}`);
     const row = result.rows[0] as
-      | { google_name: string; username: string | null; display_name: string | null; findable: boolean }
+      | { google_name: string; username: string | null; display_name: string | null; findable: boolean; photo: string | null }
       | undefined;
     if (!row) return null;
     return {
@@ -150,6 +155,7 @@ export const postgresFriendStore: FriendStore = {
       googleName: row.google_name,
       displayName: row.display_name,
       findableByName: row.findable,
+      photo: row.photo,
     };
   },
 
@@ -181,10 +187,11 @@ export const postgresFriendStore: FriendStore = {
     const words = sql`(' ' || ${lowerName})`;
     const wordsSplit = sql`(' ' || regexp_replace(${lowerName}, '[^[:alnum:]]+', ' ', 'g'))`;
     const result = await getDb().execute(sql`
-      select un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, f.status, f.requested_by
+      select un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, ${PHOTO} as photo, f.status, f.requested_by
       from usernames un
       join users u on u.id = un.user_id
       left join friend_profiles p on p.user_id = un.user_id
+    left join profile_photos ph on ph.user_id = un.user_id
       left join friendships f on ${pairIs(userId, sql`un.user_id`)}
       where un.user_id <> ${userId}
         and ${hasFeature(sql`un.user_id`, released)}
@@ -204,23 +211,33 @@ export const postgresFriendStore: FriendStore = {
         un.username
       limit ${limit}`);
     return (
-      result.rows as unknown as ({ username: string; key: string; name: string } & ({ status: null; requested_by: null } | RawRow))[]
-    ).map((r) => ({ username: r.username, key: r.key, name: r.name, row: r.status === null ? null : seenBy(userId, r as RawRow) }));
+      result.rows as unknown as ({ username: string; key: string; name: string; photo: string | null } & ({ status: null; requested_by: null } | RawRow))[]
+    ).map((r) => ({
+      username: r.username,
+      key: r.key,
+      name: r.name,
+      photo: r.photo,
+      row: r.status === null ? null : seenBy(userId, r as RawRow),
+    }));
   },
 
   async list(userId, released) {
     const result = await getDb().execute(sql`
-      select un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, f.status, f.requested_by, f.updated_at
+      select un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, ${PHOTO} as photo, f.status, f.requested_by, f.updated_at
       from friendships f
       join usernames un on un.user_id = case when f.user_low = ${userId} then f.user_high else f.user_low end
       join users u on u.id = un.user_id
       left join friend_profiles p on p.user_id = un.user_id
+    left join profile_photos ph on ph.user_id = un.user_id
       where (f.user_low = ${userId} or f.user_high = ${userId})
         and ${hasFeature(sql`un.user_id`, released)}`);
-    return (result.rows as unknown as ({ username: string; key: string; name: string; updated_at: string | Date } & RawRow)[]).map((r) => ({
+    return (
+      result.rows as unknown as ({ username: string; key: string; name: string; photo: string | null; updated_at: string | Date } & RawRow)[]
+    ).map((r) => ({
       username: r.username,
       key: r.key,
       name: r.name,
+      photo: r.photo,
       status: r.status,
       requestedByMe: r.requested_by === userId,
       updatedAt: new Date(r.updated_at),
@@ -229,10 +246,10 @@ export const postgresFriendStore: FriendStore = {
 
   async findFriend(userId, username, released) {
     const result = await getDb().execute(sql`
-      select fr.id, fr.username, fr.key, fr.name
+      select fr.id, fr.username, fr.key, fr.name, fr.photo
       from (${friendsOf(userId, released)}) fr
       where fr.username = ${username}`);
-    const row = result.rows[0] as unknown as { id: string; username: string; key: string; name: string } | undefined;
+    const row = result.rows[0] as unknown as { id: string; username: string; key: string; name: string; photo: string | null } | undefined;
     return row ?? null;
   },
 
@@ -274,7 +291,7 @@ export const postgresFriendRatingStore: FriendRatingStore = {
       sql`, `,
     );
     const result = await getDb().execute(sql`
-      select ts.media_type, ts.tmdb_id, fr.username, fr.name, ts.rating,
+      select ts.media_type, ts.tmdb_id, fr.username, fr.name, fr.photo, ts.rating,
              case when ts.review_visibility = 'friends' then ts.review end as review
       from (${friendsOf(userId, released)}) fr
       join title_status ts on ts.user_id = fr.id
@@ -286,6 +303,7 @@ export const postgresFriendRatingStore: FriendRatingStore = {
         tmdb_id: number;
         username: string;
         name: string;
+        photo: string | null;
         rating: string | number;
         review: string | null;
       }[]
@@ -294,6 +312,7 @@ export const postgresFriendRatingStore: FriendRatingStore = {
       tmdbId: Number(r.tmdb_id),
       username: r.username,
       name: r.name,
+      photo: r.photo,
       rating: Number(r.rating),
       review: r.review,
     }));

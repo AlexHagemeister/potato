@@ -385,7 +385,7 @@ function PersonRow({
   const Tag = as;
   const inner = (
     <>
-      <Avatar name={person.name} username={person.username} />
+      <Avatar name={person.name} username={person.username} photo={person.photo} />
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">{person.name}</p>
         <p className="truncate text-sm text-muted">@{person.username}</p>

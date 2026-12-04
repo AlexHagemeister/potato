@@ -10,6 +10,7 @@ const rating = (ref: TitleId, username: string, name: string, value: number, rev
   ...ref,
   username,
   name,
+  photo: null,
   rating: value,
   review,
 });
@@ -53,14 +54,14 @@ describe("friends' ratings and reviews of titles (issue 229)", () => {
     expect(got).toEqual({
       ok: true,
       value: [
-        { ...WIRE, friends: [{ username: "amy", name: "amy lowercase", rating: 10, review: "The best." }] },
+        { ...WIRE, friends: [{ username: "amy", name: "amy lowercase", photo: null, rating: 10, review: "The best." }] },
         {
           ...MATRIX,
           friends: [
-            { username: "moss", name: "Moss", rating: 6.5, review: "Fine.\nJust fine." },
-            { username: "amy", name: "amy lowercase", rating: 9, review: null },
-            { username: "bea", name: "Bea", rating: 3, review: null },
-            { username: "zed", name: "Zed", rating: 7, review: null },
+            { username: "moss", name: "Moss", photo: null, rating: 6.5, review: "Fine.\nJust fine." },
+            { username: "amy", name: "amy lowercase", photo: null, rating: 9, review: null },
+            { username: "bea", name: "Bea", photo: null, rating: 3, review: null },
+            { username: "zed", name: "Zed", photo: null, rating: 7, review: null },
           ],
         },
       ],
@@ -103,13 +104,21 @@ describe("friends' ratings and reviews of titles (issue 229)", () => {
 });
 
 describe("readTitleFriends (an answer after JSON)", () => {
-  const answer = [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", rating: 8.5, review: null }] }];
+  const answer = [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", photo: null, rating: 8.5, review: null }] }];
 
   test("an answer as core gives it comes through, and fields it does not know are left out", () => {
     expect(readTitleFriends(JSON.parse(JSON.stringify(answer)))).toEqual(answer);
-    const more = [{ ...MATRIX, later: 1, friends: [{ username: "amy", name: "Amy", rating: 8.5, review: "Yes.", id: "x" }] }];
-    expect(readTitleFriends(more)).toEqual([{ ...MATRIX, friends: [{ username: "amy", name: "Amy", rating: 8.5, review: "Yes." }] }]);
+    const more = [{ ...MATRIX, later: 1, friends: [{ username: "amy", name: "Amy", photo: null, rating: 8.5, review: "Yes.", id: "x" }] }];
+    expect(readTitleFriends(more)).toEqual([{ ...MATRIX, friends: [{ username: "amy", name: "Amy", photo: null, rating: 8.5, review: "Yes." }] }]);
     expect(readTitleFriends([])).toEqual([]);
+    // A friend's photo id comes through. An answer from before photos, with no photo field, reads as no photo.
+    const photo = "ab".repeat(16);
+    expect(readTitleFriends([{ ...MATRIX, friends: [{ username: "amy", name: "Amy", photo, rating: 8, review: null }] }])).toEqual([
+      { ...MATRIX, friends: [{ username: "amy", name: "Amy", photo, rating: 8, review: null }] },
+    ]);
+    expect(readTitleFriends([{ ...MATRIX, friends: [{ username: "amy", name: "Amy", rating: 8, review: null }] }])).toEqual([
+      { ...MATRIX, friends: [{ username: "amy", name: "Amy", photo: null, rating: 8, review: null }] },
+    ]);
     // A title with no friends says nothing.
     expect(readTitleFriends([{ ...MATRIX, friends: [] }])).toEqual([]);
   });
@@ -121,10 +130,12 @@ describe("readTitleFriends (an answer after JSON)", () => {
     ["friends not a list", [{ ...MATRIX, friends: "amy" }]],
     ["a friend with no username", [{ ...MATRIX, friends: [{ name: "Amy", rating: 8, review: null }] }]],
     ["a friend with no name", [{ ...MATRIX, friends: [{ username: "amy", rating: 8, review: null }] }]],
-    ["a rating off the scale", [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", rating: 11, review: null }] }]],
-    ["a rating as text", [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", rating: "8", review: null }] }]],
-    ["a review that is not text", [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", rating: 8, review: 3 }] }]],
-    ["no review field", [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", rating: 8 }] }]],
+    ["a rating off the scale", [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", photo: null, rating: 11, review: null }] }]],
+    ["a rating as text", [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", photo: null, rating: "8", review: null }] }]],
+    ["a review that is not text", [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", photo: null, rating: 8, review: 3 }] }]],
+    ["no review field", [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", photo: null, rating: 8 }] }]],
+    ["a photo that is not an id", [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", photo: "x/y", rating: 8, review: null }] }]],
+    ["a photo that is a number", [{ ...MATRIX, friends: [{ username: "amy", name: "Amy", photo: 7, rating: 8, review: null }] }]],
   ])("%s is no answer", (_name, value) => {
     expect(readTitleFriends(value)).toBeUndefined();
   });

@@ -43,7 +43,7 @@ export default function FriendReviews({ title, ahead = NO_TITLES }: { title: Tit
   return friendsOn(key).map((friend) => (
     <article key={friend.username} data-slot="friend-review" className="rounded-xl bg-surface px-3 py-3">
       <div className="flex items-center gap-2.5">
-        <Avatar name={friend.name} username={friend.username} size={36} />
+        <Avatar name={friend.name} username={friend.username} photo={friend.photo} size={36} />
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-sm font-semibold">{friend.name}</h3>
           <Stars rating={friend.rating} />

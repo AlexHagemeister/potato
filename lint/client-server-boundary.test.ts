@@ -78,6 +78,12 @@ describe("chainToDatabase", () => {
     expect(chainToDatabase("drizzle-orm/neon-http", from, root)).toEqual(["drizzle-orm/neon-http"]);
   });
 
+  test("finds the photo storage's server packages, and lets the Blob SDK's browser entry through", () => {
+    expect(chainToDatabase("@vercel/blob", from, root)).toEqual(["@vercel/blob"]);
+    expect(chainToDatabase("sharp", from, root)).toEqual(["sharp"]);
+    expect(chainToDatabase("@vercel/blob/client", from, root)).toBeNull();
+  });
+
   test("passes modules that stay clear of the database", () => {
     expect(chainToDatabase("@/core/lists/sort", from, root)).toBeNull();
     expect(chainToDatabase("@/core/lists/types-only", from, root)).toBeNull();

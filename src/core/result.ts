@@ -5,6 +5,7 @@
 
 import type { TitleStatus } from "./types";
 import type { DisplayNameProblem } from "./friends/rule";
+import type { PhotoProblem } from "./photos/rule";
 import type { UsernameProblem } from "./usernames/rule";
 
 export type CoreError =
@@ -93,6 +94,14 @@ export type CoreError =
   | { code: "invalid_friend_action" }
   /** The What's-new notes to record as closed are not a list of strings, or the list is too long (whats-new). */
   | { code: "invalid_note_ids" }
+  /** An upload is not a photo the app takes (photos/image.ts). `reason` says how. */
+  | { code: "invalid_photo"; reason: PhotoProblem }
+  /** The account has uploaded as many photos as it may in a day (photos/rule.ts, PHOTO_UPLOADS_PER_DAY). */
+  | { code: "too_many_photos" }
+  /** No photo with this id that this reader may see: none, removed, replaced, or not theirs to see. */
+  | { code: "photo_not_found" }
+  /** The photo store can't be reached, or is not set up here (no token: CI, previews). */
+  | { code: "photos_unavailable" }
   /**
    * The action belongs to a feature whose flag is off for this account
    * (core/flags, issue 230). Callers answer as if the feature did not exist:

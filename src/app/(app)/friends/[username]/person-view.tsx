@@ -33,7 +33,7 @@ export default function PersonView({ initial }: { initial: Initial }) {
       {initial.kind === "pick" ? (
         <PickFirst name={initial.name} suggestion={initial.suggestion} />
       ) : initial.kind === "self" ? (
-        <Self username={initial.username} name={initial.name} />
+        <Self username={initial.username} name={initial.name} photo={initial.photo} />
       ) : (
         <Someone initial={initial.person} />
       )}
@@ -41,20 +41,20 @@ export default function PersonView({ initial }: { initial: Initial }) {
   );
 }
 
-function Header({ name, username }: { name: string; username: string }) {
+function Header({ name, username, photo }: { name: string; username: string; photo: string | null }) {
   return (
     <header className="mt-4 mb-6 flex flex-col items-center text-center">
-      <Avatar name={name} username={username} size={88} />
+      <Avatar name={name} username={username} photo={photo} size={88} />
       <h1 className="mt-3 line-clamp-2 text-2xl leading-tight font-bold tracking-tight">{name}</h1>
       <p className="text-muted">@{username}</p>
     </header>
   );
 }
 
-function Self({ username, name }: { username: string; name: string }) {
+function Self({ username, name, photo }: { username: string; name: string; photo: string | null }) {
   return (
     <>
-      <Header name={name} username={username} />
+      <Header name={name} username={username} photo={photo} />
       <Box>
         <p className="font-semibold">Hey, it&apos;s you!</p>
         <p className="mt-1 text-muted">
@@ -148,7 +148,7 @@ function Someone({ initial }: { initial: Person }) {
 
   return (
     <>
-      <Header name={person.name} username={person.username} />
+      <Header name={person.name} username={person.username} photo={person.photo} />
       {error && (
         <p role="alert" className="mb-4 rounded-xl bg-surface px-4 py-3 text-sm text-red-400">
           {error}
