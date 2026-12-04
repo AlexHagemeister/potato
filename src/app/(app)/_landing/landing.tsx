@@ -20,30 +20,39 @@ import { FriendsExample } from "./friends-example";
  * `inviter` is the username a friend's shared link names, for a visitor who
  * opened that link: a line at the top says who invited them. Passed in as
  * text the caller has already checked against the username rule (the shell
- * reads it from the address), and shown as text. Null shows nothing.
+ * reads it from the address), and shown as text, with the letter its circle
+ * shows (the caller takes it from the app's avatar rule, so it matches the
+ * inviter's face in the app). Null shows nothing.
  *
  * It covers the whole screen, tab bar included, and scrolls inside itself
  * because the page body never scrolls (globals.css).
  */
-export function Landing({ signIn, inviter = null }: { signIn: ReactNode; inviter?: string | null }) {
+export function Landing({
+  signIn,
+  inviter = null,
+}: {
+  signIn: ReactNode;
+  inviter?: { username: string; letter: string } | null;
+}) {
   return (
     <main data-landing className="fixed inset-0 z-50 flex flex-col bg-background">
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="mx-auto grid w-full max-w-md grid-cols-1 gap-x-16 px-5 pt-[calc(env(safe-area-inset-top)+1.25rem)] pb-10 md:min-h-full md:max-w-5xl md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:grid-rows-[auto_auto_1fr] md:content-center md:px-10 md:py-8">
+        <div className="mx-auto grid w-full max-w-md grid-cols-1 gap-x-16 px-5 pt-[calc(env(safe-area-inset-top)+1.25rem)] pb-10 md:min-h-full md:max-w-5xl md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:grid-rows-[auto_auto_1fr] md:content-center md:px-10 md:py-6">
           <header className="md:col-start-1">
             {inviter && (
               <p
                 data-slot="invite"
-                className="mb-6 inline-flex max-w-full items-center gap-2.5 rounded-full bg-accent/10 py-1.5 pr-4 pl-1.5 text-sm font-semibold ring-1 ring-accent/30"
+                className="mb-6 inline-flex max-w-full items-center gap-2.5 rounded-3xl bg-accent/10 py-1.5 pr-4 pl-1.5 text-sm leading-snug font-semibold ring-1 ring-accent/30"
               >
-                {/* The first letter of the username, on the accent: no photo or color looked up. */}
+                {/* The username's avatar letter, on the accent: no photo or color looked up. */}
                 <span
                   aria-hidden
                   className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-bold text-black uppercase"
                 >
-                  {inviter[0]}
+                  {inviter.letter}
                 </span>
-                <span className="truncate">{inviteLine(inviter)}</span>
+                {/* Wraps rather than cuts off: the whole sentence always shows. */}
+                <span className="min-w-0 text-balance break-words">{inviteLine(inviter.username)}</span>
               </p>
             )}
             <div className="flex items-center gap-2.5">
@@ -66,7 +75,7 @@ export function Landing({ signIn, inviter = null }: { signIn: ReactNode; inviter
               <h2 id="landing-choices" className="mb-3 text-center text-xs font-semibold tracking-wide text-muted uppercase">
                 {CHOICES_HEADING}
               </h2>
-              <ExampleChoices headingId="landing-choices" />
+              <ExampleChoices />
             </section>
           </div>
 
@@ -75,7 +84,11 @@ export function Landing({ signIn, inviter = null }: { signIn: ReactNode; inviter
             className="relative mt-12 overflow-hidden rounded-3xl bg-surface p-5 ring-1 ring-hairline md:col-start-1 md:mt-12 md:self-start"
           >
             {/* A faint warm light from the top corner: the page's one highlight. */}
-            <div aria-hidden className="pointer-events-none absolute -top-24 -right-16 size-56 rounded-full bg-accent/15 blur-3xl" />
+            {/* A radial gradient, not a blurred circle: WebKit drew a filter blur here as a white block at narrow widths. */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -top-40 -right-32 size-88 bg-[radial-gradient(closest-side,var(--color-accent)_25%,transparent)] opacity-15"
+            />
             <h2 id="landing-friends" className="relative text-xl font-bold tracking-tight">
               {FRIENDS_HEADING}
             </h2>

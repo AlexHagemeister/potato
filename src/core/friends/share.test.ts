@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { signInReturnPath } from "../auth/return-path";
 import { isInAppPath } from "../in-app-path";
+import { defaultAvatar } from "../photos/rule";
 import { inviterFromPath, personPath, shareMessage } from "./share";
 
 describe("share", () => {
@@ -25,9 +26,16 @@ describe("share", () => {
 
 describe("the inviter a link names, for the signed-out landing", () => {
   test("a username's link names its username, lowercased as the page reads it", () => {
-    expect(inviterFromPath(personPath("potato_lord"))).toBe("potato_lord");
-    expect(inviterFromPath("/friends/Potato_Lord")).toBe("potato_lord");
-    expect(inviterFromPath("/friends/alex/")).toBe("alex");
+    expect(inviterFromPath(personPath("potato_lord"))?.username).toBe("potato_lord");
+    expect(inviterFromPath("/friends/Potato_Lord")?.username).toBe("potato_lord");
+    expect(inviterFromPath("/friends/alex/")?.username).toBe("alex");
+  });
+  test("its letter is the one the app's default avatar shows for that username", () => {
+    expect(inviterFromPath("/friends/potato_lord")?.letter).toBe(defaultAvatar("potato_lord", "potato_lord").letter);
+    expect(inviterFromPath("/friends/Potato_Lord")?.letter).toBe("p");
+    // Leading underscores are skipped, as on every avatar in the app.
+    expect(inviterFromPath("/friends/__tater")?.letter).toBe("t");
+    expect(inviterFromPath("/friends/__tater")?.letter).toBe(defaultAvatar("__tater", "__tater").letter);
   });
   test("anything else names nobody", () => {
     for (const path of [

@@ -2,6 +2,7 @@
 // page in Potato, and the words that go with it. Plain strings only, so the
 // Friends screen in the browser and any later caller (the AI connection) build
 // the same message.
+import { defaultAvatar } from "../photos/rule";
 import { validateUsername } from "../usernames/rule";
 
 /** The path of the page a username's link opens: that person, or their lists for a friend. */
@@ -27,10 +28,14 @@ export function shareMessage(username: string, link: string): string {
  *
  * It looks nothing up. Whether anyone holds the name is not said to a signed-out visitor, and nothing of an account
  * (its name or its photo) is shown to them: only what is already in the address they opened.
+ *
+ * `letter` is the letter the app's default avatar shows for that username (defaultAvatar's rule, which skips leading
+ * underscores), so the landing's letter circle matches the inviter's face in the app.
  */
-export function inviterFromPath(pathname: string): string | null {
+export function inviterFromPath(pathname: string): { username: string; letter: string } | null {
   const match = /^\/friends\/([^/]+)\/?$/.exec(pathname);
   if (!match) return null;
   const valid = validateUsername(match[1].toLowerCase());
-  return valid.ok ? valid.value : null;
+  if (!valid.ok) return null;
+  return { username: valid.value, letter: defaultAvatar(valid.value, valid.value).letter };
 }

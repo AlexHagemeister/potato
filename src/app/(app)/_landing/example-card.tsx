@@ -78,7 +78,11 @@ export function ExampleCard() {
   return (
     <figure aria-label="An example card" className="relative mx-auto w-[min(14.5rem,62vw)] pt-6 md:w-[14rem]">
       {/* A soft warm light under the deck, the accent at a whisper. */}
-      <div aria-hidden className="absolute inset-x-[-25%] top-[20%] bottom-[10%] rounded-full bg-accent/10 blur-3xl" />
+      {/* A radial gradient rather than a filter blur, which WebKit can draw as a solid block. */}
+      <div
+        aria-hidden
+        className="absolute inset-x-[calc(-25%-4rem)] top-[calc(20%-4rem)] bottom-[calc(10%-4rem)] bg-[radial-gradient(closest-side,var(--color-accent)_35%,transparent)] opacity-10"
+      />
       {/* The deck behind the card: two cards, each a little smaller and higher. */}
       <div
         aria-hidden
@@ -131,9 +135,10 @@ export function ExampleCard() {
  * it. Pictures of buttons, not buttons, so sign-in stays the page's only
  * control.
  */
-export function ExampleChoices({ headingId }: { headingId: string }) {
+export function ExampleChoices() {
+  // No label of its own: the section around it is already named by its heading.
   return (
-    <ul aria-labelledby={headingId} className="grid grid-cols-4 gap-2">
+    <ul className="grid grid-cols-4 gap-2">
       {CHOICES.map((c) => (
         <li key={c.kind} className="flex flex-col items-center">
           <span
