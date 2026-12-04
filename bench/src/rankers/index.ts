@@ -5,44 +5,14 @@
 // cannot read its own answers. Adding a ranker is adding an entry here;
 // `bench:eval` and the tuning server (`bench:serve`) pick it up by name.
 
-import type { MediaType } from "../../../src/core/types";
 import { formatTitleKey } from "../../../src/core/title-id";
-import type { RankerUser } from "../data";
-
-import { DEALS, FOR_YOU_SEEDS, topRatedSeen, type Deal, type createBenchDeck } from "../deck";
-import type { Dataset } from "../paths";
-import type { BenchTmdb } from "../tmdb";
+import { DEALS, FOR_YOU_SEEDS, topRatedSeen } from "../deck";
 import { FOR_YOU_RANKERS } from "./for-you";
+import { asDeal, type Ranker, type RankContext } from "./types";
 
-export interface RankContext {
-  dataset: Dataset;
-  mediaTypes: MediaType[];
-  /** Whether the dataset held a title at its cutoff (what the catalogue view keeps). No counts: they include hidden events. */
-  known: (key: string) => boolean;
-  deck: ReturnType<typeof createBenchDeck>;
-  tmdb: BenchTmdb;
-  /** EASE's precomputed top titles per user, or null when ease.py has not run for this dataset. */
-  ease: Map<string, string[]> | null;
-}
-
-export type Params = Record<string, number>;
-
-export interface Ranker {
-  name: string;
-  /** What it is, for the results table. */
-  about: string;
-  /** Deals per user. A shuffled ranker is scored on the average over several. */
-  deals: number;
-  rank(user: RankerUser, ctx: RankContext, params: Params, deal: number): Promise<Deal>;
-}
+export { asDeal, type Params, type Ranker, type RankContext } from "./types";
 
 const inCatalogue = (ctx: RankContext) => ctx.known;
-
-/** A ranked list as both views: the first 20, and the first 20 the dataset knows. */
-export function asDeal(ranked: readonly string[], ctx: RankContext): Deal {
-  const known = inCatalogue(ctx);
-  return { dealt: ranked.slice(0, 20), inCatalogue: ranked.filter(known).slice(0, 20) };
-}
 
 export const forYouToday: Ranker = {
   name: "for_you_today",

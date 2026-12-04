@@ -32,7 +32,7 @@ import { idOf, type RankerUser } from "../data";
 import { DEALS } from "../deck";
 import { missScope, type TapeMode } from "../tape";
 import { discoverBy, personCredits, titleRecord, type BenchTmdb, type TitleRecord } from "../tmdb";
-import { asDeal, type Params, type RankContext, type Ranker } from "./index";
+import { asDeal, type Params, type RankContext, type Ranker } from "./types";
 
 export function toPoolTitle(s: TitleSummary): PoolTitle {
   return { key: formatTitleKey(s), mediaType: s.mediaType, genreIds: s.genreIds, popularity: s.popularity, voteAverage: s.tmdbVoteAverage, voteCount: s.tmdbVoteCount };
