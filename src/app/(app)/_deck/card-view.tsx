@@ -1,13 +1,14 @@
 "use client";
 
+import { useState } from "react";
 import type { Card, CardImdb, CardProvider, StreamingOffer } from "@/core/deck-service/types";
 import { imdbTitleUrl } from "@/core/imdb/url";
 import { formatTitleKey } from "@/core/title-id";
 import { Trailer } from "./trailer";
 
 // One card, top to bottom in VISION's order: poster; title, year, and type;
-// genres and runtime or seasons; the IMDb rating; the synopsis; where to
-// stream it; the trailer. Presentation only: every field comes from core.
+// genres and runtime or seasons; the IMDb rating; the synopsis; the
+// trailer; where to stream it. Presentation only: every field comes from core.
 
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
@@ -111,9 +112,35 @@ function ImdbRating({ imdb }: { imdb: CardImdb }) {
 function ProviderLogo({ provider }: { provider: CardProvider }) {
   return provider.logoUrl ? (
     // eslint-disable-next-line @next/next/no-img-element -- TMDB serves logos at fixed sizes
-    <img src={provider.logoUrl} alt="" width={40} height={40} loading="lazy" className="size-10 shrink-0 rounded-lg" />
+    <img src={provider.logoUrl} alt="" width={28} height={28} loading="lazy" className="size-7 shrink-0 rounded-md" />
   ) : (
-    <span aria-hidden className="size-10 shrink-0 rounded-lg bg-surface-raised" />
+    <span aria-hidden className="size-7 shrink-0 rounded-md bg-surface-raised" />
+  );
+}
+
+/** Chips shown before "+N more": the user's own services always, then others up to this many in all. */
+export const STREAM_CHIPS_SHOWN = 3;
+/** Rent-or-buy logos shown before "+N more". */
+export const RENT_OR_BUY_SHOWN = 5;
+
+/** The streaming chips to show folded: every one of the user's services, then others up to the cap. */
+export function foldedStreams<T extends { isMine: boolean }>(streams: readonly T[]): T[] {
+  const room = Math.max(0, STREAM_CHIPS_SHOWN - streams.filter((p) => p.isMine).length);
+  let others = 0;
+  return streams.filter((p) => p.isMine || others++ < room);
+}
+
+function MoreChip({ count, onClick }: { count: number; onClick: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onClick}
+        className="flex h-9 items-center rounded-full bg-surface px-3 text-sm text-muted active:opacity-60"
+      >
+        +{count} more
+      </button>
+    </li>
   );
 }
 
@@ -123,10 +150,14 @@ function ProviderLogo({ provider }: { provider: CardProvider }) {
  * than "not streaming" (issue 30).
  */
 function Streaming({ streaming }: { streaming: Card["streaming"] }) {
+  const [expanded, setExpanded] = useState(false);
   const providers = streaming.kind === "known" ? streaming.providers : [];
   const streams = providers.filter((p) => p.streams);
   const rentOrBuy = providers.filter((p) => !p.streams);
   const country = countryName(streaming.country);
+  const shownStreams = expanded ? streams : foldedStreams(streams);
+  const shownRentOrBuy = expanded ? rentOrBuy : rentOrBuy.slice(0, RENT_OR_BUY_SHOWN);
+  const expand = () => setExpanded(true);
 
   return (
     <section aria-labelledby="where-to-watch">
@@ -142,44 +173,53 @@ function Streaming({ streaming }: { streaming: Card["streaming"] }) {
         <p className="text-muted">Not streaming in {country} right now.</p>
       )}
 
+      {/* Compact chips, so the list takes little height (Alex, 2026-12-04).
+          The user's own services lead and carry the accent ring. */}
       {streams.length > 0 && (
-        <ul className="space-y-2">
-          {streams.map((p) => {
+        <ul className="flex flex-wrap gap-2">
+          {shownStreams.map((p) => {
             const words = offerWords(p.offers);
             return (
             <li
               key={p.id}
               data-mine={p.isMine || undefined}
-              className={`flex items-center gap-3 rounded-xl p-2 ${p.isMine ? "bg-accent/15 ring-1 ring-accent/60" : "bg-surface"}`}
+              className={`flex max-w-full items-center gap-2 rounded-full py-1 pr-3 pl-1 text-sm ${p.isMine ? "bg-accent/15 ring-1 ring-accent/60" : "bg-surface"}`}
             >
               <ProviderLogo provider={p} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{p.name}</span>
-                {words.length > 0 && <span className="block text-sm text-muted">{words.join(" · ")}</span>}
-              </span>
-              {p.isMine && <span className="shrink-0 pr-1 text-xs font-semibold text-accent">Your service</span>}
+              <span className="truncate font-medium">{p.name}</span>
+              {words.length > 0 && <span className="shrink-0 text-xs text-muted">{words.join(" · ")}</span>}
+              {p.isMine && <span className="sr-only">Your service</span>}
             </li>
             );
           })}
+          {shownStreams.length < streams.length && <MoreChip count={streams.length - shownStreams.length} onClick={expand} />}
         </ul>
       )}
 
       {rentOrBuy.length > 0 && (
-        <div className={streams.length > 0 ? "mt-4" : ""}>
-          <p className="mb-2 text-sm text-muted">Rent or buy</p>
-          <ul className="flex flex-wrap gap-2">
-            {rentOrBuy.map((p) => (
+        <div className={`flex items-center gap-2 ${streams.length > 0 ? "mt-3" : ""}`}>
+          <p className="shrink-0 text-sm text-muted">Rent or buy</p>
+          <ul className="flex flex-wrap gap-1.5">
+            {shownRentOrBuy.map((p) => (
               <li key={p.id} title={p.name}>
                 <ProviderLogo provider={p} />
                 <span className="sr-only">{[p.name, offerWords(p.offers).join(", ")].filter(Boolean).join(": ")}</span>
               </li>
             ))}
+            {shownRentOrBuy.length < rentOrBuy.length && (
+              <li>
+                <button type="button" onClick={expand} className="h-7 rounded-md bg-surface px-2 text-xs text-muted active:opacity-60">
+                  +{rentOrBuy.length - shownRentOrBuy.length}
+                  <span className="sr-only"> more to rent or buy</span>
+                </button>
+              </li>
+            )}
           </ul>
         </div>
       )}
 
       {/* Required next to every display of streaming data (CLAUDE.md rule 7). */}
-      <p className="mt-3 text-xs text-muted">
+      <p className="mt-2 text-xs text-muted">
         <a href={streaming.attribution.url} target="_blank" rel="noopener noreferrer">
           {streaming.attribution.text}
         </a>
@@ -232,16 +272,16 @@ export function CardView({ card }: { card: Card }) {
 
       {card.synopsis && <p className="mt-4 leading-relaxed text-foreground/90">{card.synopsis}</p>}
 
-      <div className="mt-6">
-        <Streaming streaming={card.streaming} />
-      </div>
-
       {card.trailerYouTubeKey && (
         <section aria-label="Trailer" className="mt-6">
           <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted uppercase">Trailer</h3>
           <Trailer key={card.trailerYouTubeKey} youTubeKey={card.trailerYouTubeKey} title={card.title} />
         </section>
       )}
+
+      <div className="mt-6">
+        <Streaming key={formatTitleKey(card)} streaming={card.streaming} />
+      </div>
     </article>
   );
 }
