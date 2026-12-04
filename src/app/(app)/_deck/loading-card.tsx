@@ -17,8 +17,8 @@ export type LoadingPhase = "quiet" | "working" | "long";
 /** The words for each phase. For you names itself: its first deal is the slow one. */
 export function loadingWords(phase: LoadingPhase, mode: DiscoveryMode): { title: string; note: string | null } | null {
   if (phase === "quiet") return null;
-  if (phase === "long") return { title: "Still digging", note: "This deck is taking longer than usual. Hang tight." };
-  return { title: mode === "for_you" ? "Digging up picks for you" : "Digging up titles", note: null };
+  if (phase === "long") return { title: "Still dealing", note: "This deck is taking a moment." };
+  return { title: mode === "for_you" ? "Dealing picks for you" : "Shuffling the deck", note: null };
 }
 
 /**
