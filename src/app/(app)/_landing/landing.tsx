@@ -1,15 +1,16 @@
 import type { ReactNode } from "react";
-import { CHOICES_HEADING, FRIENDS, FRIENDS_HEADING, inviteLine, LEAD, TAGLINE } from "./copy";
-import { ExampleCard, ExampleChoices } from "./example-card";
+import { FRIENDS, FRIENDS_HEADING, inviteLine, TAGLINE } from "./copy";
+import { DealtDeck } from "./dealt-deck";
 import { FriendsExample } from "./friends-example";
 
 /**
- * What a signed-out visitor sees: what Potato is, an example card with the
- * deck's four buttons under it, and Friends as the one highlight, with sign-in
- * as the one action (issue 145). Static: no database, no TMDB, no images but
- * the app's own icon. It is drawn with the app's own colors and shapes (the
- * deck's card and buttons, the Friends tab's rows), so it looks like the app
- * it describes.
+ * What a signed-out visitor sees: what Potato is, a deck that deals itself
+ * over the deck's four buttons (dealt-deck.tsx), and Friends as the one
+ * highlight, with sign-in as the one action (issue 145). No database, no TMDB,
+ * no images but the app's own icon: the deck is a small client loop over
+ * drawn posters, and the server HTML is its first still frame. It is drawn
+ * with the app's own colors and shapes (the loading card's backs, the deck's
+ * buttons, the Friends tab's rows), so it looks like the app it describes.
  *
  * `signIn` is the sign-in button. It is passed in, not imported, so this page
  * stays presentation only and renders in a test without the auth client. It
@@ -25,7 +26,8 @@ import { FriendsExample } from "./friends-example";
  * inviter's face in the app). Null shows nothing.
  *
  * It covers the whole screen, tab bar included, and scrolls inside itself
- * because the page body never scrolls (globals.css).
+ * because the page body never scrolls (globals.css). The scroller clips
+ * sideways, so a dealt card flying off left or right never scrolls the page.
  */
 export function Landing({
   signIn,
@@ -36,7 +38,7 @@ export function Landing({
 }) {
   return (
     <main data-landing className="fixed inset-0 z-50 flex flex-col bg-background">
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
         <div className="mx-auto grid w-full max-w-md grid-cols-1 gap-x-16 px-5 pt-[calc(env(safe-area-inset-top)+1.25rem)] pb-10 md:min-h-full md:max-w-5xl md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:grid-rows-[auto_auto_1fr] md:content-center md:px-10 md:py-6">
           <header className="md:col-start-1">
             {inviter && (
@@ -64,36 +66,23 @@ export function Landing({
             <p className="mt-6 text-[2rem] leading-[1.1] font-bold tracking-tight text-balance md:text-5xl md:leading-[1.05]">
               {TAGLINE}
             </p>
-            <p className="mt-3 leading-relaxed text-pretty text-muted md:mt-4 md:text-lg">{LEAD}</p>
           </header>
 
           <div className="hidden md:col-start-1 md:mt-8 md:flex md:flex-col md:items-start md:gap-2">{signIn}</div>
 
-          <div className="mt-8 md:col-start-2 md:row-span-3 md:row-start-1 md:mt-0 md:self-center">
-            <ExampleCard />
-            <section aria-labelledby="landing-choices" className="mt-8">
-              <h2 id="landing-choices" className="mb-3 text-center text-xs font-semibold tracking-wide text-muted uppercase">
-                {CHOICES_HEADING}
-              </h2>
-              <ExampleChoices />
-            </section>
+          <div className="mt-6 md:col-start-2 md:row-span-3 md:row-start-1 md:mt-0 md:self-center">
+            <DealtDeck />
           </div>
 
           <section
             aria-labelledby="landing-friends"
-            className="relative mt-12 overflow-hidden rounded-3xl bg-surface p-5 ring-1 ring-hairline md:col-start-1 md:mt-12 md:self-start"
+            className="mt-10 rounded-3xl bg-surface p-5 ring-1 ring-hairline md:col-start-1 md:mt-12 md:self-start"
           >
-            {/* A faint warm light from the top corner: the page's one highlight. */}
-            {/* A radial gradient, not a blurred circle: WebKit drew a filter blur here as a white block at narrow widths. */}
-            <div
-              aria-hidden
-              className="pointer-events-none absolute -top-40 -right-32 size-88 bg-[radial-gradient(closest-side,var(--color-accent)_25%,transparent)] opacity-15"
-            />
-            <h2 id="landing-friends" className="relative text-xl font-bold tracking-tight">
+            <h2 id="landing-friends" className="text-xl font-bold tracking-tight">
               {FRIENDS_HEADING}
             </h2>
-            <p className="relative mt-1.5 text-[0.9375rem] leading-snug text-pretty text-muted">{FRIENDS}</p>
-            <div className="relative mt-4">
+            <p className="mt-1.5 text-[0.9375rem] leading-snug text-pretty text-muted">{FRIENDS}</p>
+            <div className="mt-4">
               <FriendsExample />
             </div>
           </section>

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import type { DiscoveryMode } from "@/core/types";
+import { CardBack } from "../_components/card-back";
 import { claimEarlyDeckStart } from "./early-page";
 
 /**
@@ -21,73 +22,6 @@ export function loadingWords(phase: LoadingPhase, mode: DiscoveryMode): { title:
   if (phase === "quiet") return null;
   if (phase === "long") return { title: "Still dealing", note: "This deck is taking a moment." };
   return { title: mode === "for_you" ? "Dealing picks for you" : "Shuffling the deck", note: null };
-}
-
-// The reel's window and sprocket holes, from the approved prototype.
-const WINDOWS: [number, number][] = [
-  [50.0, 25.0],
-  [69.97, 39.51],
-  [62.34, 62.99],
-  [37.66, 62.99],
-  [30.03, 39.51],
-];
-const SPROCKETS: [number, number][] = [
-  [50.0, 39.0],
-  [56.06, 42.5],
-  [56.06, 49.5],
-  [50.0, 53.0],
-  [43.94, 49.5],
-  [43.94, 42.5],
-];
-const COIL_RINGS = [14, 16.5, 19, 21.5, 24, 26.5, 29, 31.5];
-const STRIP = "M 46 76 L 68 76 C 90 76 100 83 98 97 C 96 109 80 111 84 121";
-
-/**
- * The gold film reel on a card back: a film coil shows through its five windows, and the strip leaves the coil and
- * slides out from under the rim. Its gradient and mask ids carry `id`, so the three backs on screen don't collide.
- */
-function ReelMark({ id }: { id: string }) {
-  const gold = `${id}-gold`;
-  const coil = `${id}-coil`;
-  const reel = `${id}-reel`;
-  return (
-    <svg viewBox="0 0 110 125" aria-hidden="true">
-      <defs>
-        <linearGradient id={gold} x1="0.1" y1="0" x2="0.9" y2="1">
-          <stop offset="0" stopColor="#f8dc92" />
-          <stop offset="0.5" stopColor="#e2b250" />
-          <stop offset="1" stopColor="#a77826" />
-        </linearGradient>
-        <radialGradient id={coil} cx="50%" cy="45%" r="55%">
-          <stop offset="0" stopColor="#5a3f17" />
-          <stop offset="1" stopColor="#3a280e" />
-        </radialGradient>
-        <mask id={reel}>
-          <rect width="110" height="125" fill="#fff" />
-          {WINDOWS.map(([cx, cy]) => (
-            <circle key={`w${cx},${cy}`} cx={cx} cy={cy} r="10.5" fill="#000" />
-          ))}
-          {SPROCKETS.map(([cx, cy]) => (
-            <circle key={`s${cx},${cy}`} cx={cx} cy={cy} r="1.5" fill="#000" />
-          ))}
-          <circle cx="50" cy="46" r="2.6" fill="#000" />
-        </mask>
-      </defs>
-      <circle cx="50" cy="46" r="34" fill={`url(#${coil})`} />
-      {COIL_RINGS.map((r) => (
-        <circle key={r} cx="50" cy="46" r={r} fill="none" stroke="#d6a14a" strokeOpacity="0.18" strokeWidth="0.6" />
-      ))}
-      <g fill="none" strokeLinecap="butt" strokeLinejoin="round">
-        <path d={STRIP} stroke="#6a4a1c" strokeWidth="12" />
-        <path d={STRIP} stroke="#141417" strokeWidth="9.4" strokeDasharray="1.6 2.4" />
-        <path d={STRIP} stroke="#7a5622" strokeWidth="5.6" />
-        <path d={STRIP} stroke="#d6a14a" strokeOpacity="0.25" strokeWidth="5.6" strokeDasharray="7 1.2" />
-      </g>
-      <circle cx="50" cy="46" r="38" fill={`url(#${gold})`} mask={`url(#${reel})`} />
-      <circle cx="50" cy="46" r="35.5" fill="none" stroke="#6e4f18" strokeOpacity="0.45" strokeWidth="1.2" />
-      <circle cx="50" cy="46" r="12" fill="none" stroke="#6e4f18" strokeOpacity="0.4" strokeWidth="1" />
-    </svg>
-  );
 }
 
 /**
@@ -133,9 +67,7 @@ export function LoadingCard({ mode }: { mode: DiscoveryMode }) {
         <div aria-hidden className="loading-delayed absolute inset-0 grid place-items-center">
           <div className={`loading-stage ${mode === "for_you" ? "loading-deal" : "loading-riffle"}`}>
             {[0, 1, 2].map((i) => (
-              <div key={i} className="loading-back">
-                <ReelMark id={`${ids}-${i}`} />
-              </div>
+              <CardBack key={i} id={`${ids}-${i}`} className="loading-back" />
             ))}
             <div className="loading-caption">
               <div className="loading-caption-title">

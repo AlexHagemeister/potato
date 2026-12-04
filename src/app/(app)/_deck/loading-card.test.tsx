@@ -24,7 +24,7 @@ describe("the deck's loading card", () => {
     const delayed = html.slice(html.indexOf('class="loading-delayed'));
     expect(delayed).toContain('class="loading-stage loading-deal"');
     expect(delayed).toMatch(/class="loading-caption-title">Dealing picks for you<span class="loading-dots">/);
-    expect(html.match(/class="loading-back"/g)).toHaveLength(3);
+    expect(html.match(/class="card-back loading-back"/g)).toHaveLength(3);
     expect(html).not.toContain("Still dealing");
     expect(html).not.toContain("…</div>");
   });
