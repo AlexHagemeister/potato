@@ -306,9 +306,9 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
   // Back restores the previous screen from the router's cache. If this card changed the title in a way the Lists
   // rows kept for Back couldn't take, that copy is stale, so once the next screen is up, refresh it from the server.
   // With no connection the refresh waits for it to come back (leave-refresh.ts, issue 198). A tap forward refreshes
-  // nothing: the screen it opens is fresh, and a refresh would empty the screens kept for Back. Lists is marked to
-  // reload, and this card reads its row again when Back brings it up (issue 265). A save still under way does its
-  // part when it settles (landed).
+  // nothing: the screen it opens is fresh or a kept tab with nothing to undo (leave-refresh.ts), and a refresh would
+  // empty the screens kept for Back. Lists is marked to reload, and this card reads its row again when Back brings it
+  // up (issue 265). A save still under way does its part when it settles (landed).
   useEffect(() => {
     const flag = changed;
     gone.current = false;
@@ -339,6 +339,9 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
     // notes the change: the row drops this title if it is now on a list, and Search shows its new status.
     // The kept rows now hold the title's latest row, so an earlier change they couldn't take needs no refresh either.
     changed.current = !applyTitleChange(ref, record);
+    // Marked now, not only on leaving: a tap on the Lists tab can show the router's kept copy of Lists (issue 294),
+    // which mounts before the leaving card's mark below, and must read the rows again rather than show them.
+    if (changed.current && !gone.current) markListsStaleUnlessShowing();
     if (changed.current) refreshAfterLeaving();
   }
 
@@ -346,8 +349,8 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
    * A change the kept Lists rows couldn't take settled after Back. The refresh on leaving ran without it, so refresh
    * now, but only while Lists is the screen showing: a refresh starts it over from the server. On any other screen,
    * Lists is marked to reload when Back next brings it up. Search reads a row's status again when its save settles
-   * (the finish in write), and the Lists tab reads the server when tapped. With no connection the refresh waits for
-   * it to come back (leave-refresh.ts, issue 198).
+   * (the finish in write), and the Lists tab, marked stale when the change landed, reads the server when it next
+   * mounts. With no connection the refresh waits for it to come back (leave-refresh.ts, issue 198).
    */
   function refreshAfterLeaving() {
     if (!gone.current) return;

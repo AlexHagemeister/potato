@@ -22,7 +22,7 @@ import type { ListStatus, TitleId } from "@/core/types";
 import { FilterControl } from "../_components/filter-control";
 import { rememberSeenSort } from "../_shell/seen-sort-memory";
 import { SortControl } from "../_components/sort-control";
-import { startTitleChange } from "../library-changes";
+import { msSinceTitleWrite, startTitleChange, whenTitleWritesSettled } from "../library-changes";
 import { displayTitle, ListRowView, subtitleOf } from "../_components/list-row";
 import { ExtraNote } from "../_components/extra-reviews";
 import { RatingSheet } from "../_components/rating-sheet";
@@ -40,6 +40,7 @@ import {
   showLoaded,
   clearListsStale,
   listsStale,
+  markListsStale,
   placeTitle,
   rowAsRecord,
   showMoved,
@@ -92,6 +93,7 @@ const keyOf = formatTitleKey;
 const SAVE_FAILED = "Couldn't save. Try again.";
 const LOAD_FAILED = "Couldn't load more. Try again.";
 const FILTER_FAILED = "Couldn't load your lists. Try again.";
+const CATCH_UP_FAILED = "Couldn't load your latest changes. Open Lists again to retry.";
 
 /**
  * After a reload: the pages to fetch again for each list, from the fresh first
@@ -154,6 +156,8 @@ async function writesSettled() {
 
 /** How long a filter load may take before it counts as failed, so a dead connection can't leave it hanging. */
 const FILTER_TIMEOUT_MS = 15_000;
+/** How long a fresh render's server read can take: a title write that settled within it may be missing from its rows. */
+const FRESH_READ_MARGIN_MS = 15_000;
 
 /** The action, or a rejection once FILTER_TIMEOUT_MS passes. */
 function timed<T>(action: () => Promise<T>): () => Promise<T> {
@@ -253,6 +257,12 @@ export function ListsScreen({
   // A fresh render shows, from its first paint, the Lists saves its server read may be older than (shown.ts).
   const fresh = useMemo<Shown>(() => ({ ...fromRender, lists: withSaves(userId, fromRender.lists) }), [fromRender, userId]);
   const shown = restored ? stored : fresh;
+  // A restored copy whose kept rows are stale (a change of the user's own they couldn't take, such as a Discover sort),
+  // or that came up while a title write was still on its way (a title card's save, the tab tapped at once), would show
+  // the lists without it. So it shows placeholder rows until the writes have settled and the rows have been read again
+  // (the check below). A fresh render reads again behind its rows, as before.
+  const [catchingUp, setCatchingUp] = useState(() => restored && (listsStale() || msSinceTitleWrite() === 0));
+  const [restoredAtMount] = useState(restored);
   useEffect(() => {
     if (wasShown(renderId) && getShown()?.userId === userId) return;
     seedShown(renderId, fromRender);
@@ -411,14 +421,16 @@ export function ListsScreen({
       const saved = (window.history.state as Record<string, unknown> | null)?.[SCROLL_KEY];
       scrollDue.current = typeof saved === "number" ? saved : null;
     }
-    if (scrollDue.current === null || filtering) return;
+    if (scrollDue.current === null || filtering || catchingUp) return;
     main.scrollTop = scrollDue.current;
     scrollDue.current = null;
-  }, [lists, filtering]);
+    // catchingUp: the rows first render once the placeholders go.
+  }, [lists, filtering, catchingUp]);
 
   useEffect(() => {
     const main = panel.current?.closest("main");
-    if (!main) return;
+    // Placeholder rows are shorter than the list: a scroll while they show would save a position the rows don't have.
+    if (!main || catchingUp) return;
     // A position not applied yet (rows for the address still loading) is still the one to keep.
     const save = () => keepHistoryState(SCROLL_KEY, typeof scrollDue.current === "number" ? scrollDue.current : main.scrollTop);
     const onClick = (e: MouseEvent) => {
@@ -441,7 +453,8 @@ export function ListsScreen({
       document.removeEventListener("click", onClick, true);
       main.removeEventListener("scroll", onScroll);
     };
-  }, []);
+    // catchingUp: positions are saved again once the rows show.
+  }, [catchingUp]);
 
   /** A write failed. Say why, and reload the lists when the title changed elsewhere. */
   function failed(result: { error: string; stale?: boolean }) {
@@ -452,20 +465,24 @@ export function ListsScreen({
   /**
    * Loads the first page of every list again under the current filters. Rows
    * past the first page (loaded with Show more) are fetched again, so the
-   * reload doesn't drop them.
+   * reload doesn't drop them. False only when its read failed; true when it
+   * landed, or another load or screen took it over.
    */
-  async function reload() {
+  async function reload(): Promise<boolean> {
     // A write still under way would land after this read, and the read's rows would undo it on screen.
     await writesSettled();
     const here = mounted.current;
     // This screen was left, and a newer Lists screen is up: it reloads instead (issue 98). Its Show more pages and
     // its own saves are its to keep, and this one's read would overwrite them.
     const live = here ? null : getLiveReload();
-    if (live) return live();
+    if (live) {
+      live();
+      return true;
+    }
     // A filter load under way brings fresh lists if it succeeds. If it fails, it runs this reload then.
     if (here && filteringRef.current) {
       reloadWanted.current = true;
-      return;
+      return true;
     }
     const seq = ++loadSeq.current;
     const writesAt = savesStartedCount();
@@ -475,21 +492,25 @@ export function ListsScreen({
     const using = here ? filtersRef.current : kept?.filters;
     const usingSorts = here ? sortsRef.current : kept && sortsOf(kept.lists);
     const before = kept?.lists ?? lists;
-    if (!using || !usingSorts) return;
+    if (!using || !usingSorts) return true;
     const result = await call(() => loadListsAction(using, usingSorts), FILTER_FAILED);
-    if (seq !== loadSeq.current || !result.ok) return;
+    if (seq !== loadSeq.current) return true;
+    if (!result.ok) return false;
     // A write made while the load ran (on this screen or a newer one, or a title card's that the kept rows were given,
     // issue 167) may have landed after the load read: its rows would undo the write. Read again instead, once the
     // Lists writes have answered (writesSettled).
-    if (savesStartedCount() !== writesAt) return void reload();
+    if (savesStartedCount() !== writesAt) return reload();
     // This screen was left during the read, and a newer Lists screen is up: it reloads instead, as above.
     const liveNow = mounted.current ? null : getLiveReload();
-    if (liveNow) return liveNow();
+    if (liveNow) {
+      liveNow();
+      return true;
+    }
     // The rows kept for Back can have moved on meanwhile (a fresh render, a filter or sort load). Only rows for the
     // same user, filters, and sorts land.
     const now = getShown();
     if (!now || now.userId !== userId || !sameFilterChoice(now.filters, using) || !sameListSorts(sortsOf(now.lists), usingSorts)) {
-      return;
+      return true;
     }
     const fresh = toLists(result.value);
     const jobs: Refill["jobs"] = {};
@@ -504,6 +525,7 @@ export function ListsScreen({
     clearListsStale();
     // Rows past the first page are fetched again only on screen. After leaving, Back shows the first pages.
     if (mounted.current) setRefill(Object.keys(jobs).length > 0 ? { filters: using, jobs } : null);
+    return true;
   }
 
   // This screen is the one on screen: a reload asked for by a screen already left comes here (shown.ts).
@@ -529,10 +551,42 @@ export function ListsScreen({
     return () => clearTimeout(timer);
   }, []);
 
-  // A title card's change these rows couldn't take settled while another screen showed (shown.ts, markListsStale).
+  // A change these rows couldn't take settled while another screen showed (shown.ts, markListsStale): a title card's,
+  // or Discover's (noteTitleChangeElsewhere).
   useEffect(() => {
-    if (listsStale()) void reload();
-    // Once per mount: Back brings the screen up again, and that is when the rows may be stale.
+    if (restoredAtMount) {
+      // The kept rows: read again only if they are stale or a title write was on its way (catchingUp).
+      if (!catchingUp) return;
+    } else if (msSinceTitleWrite() > FRESH_READ_MARGIN_MS) {
+      // A fresh render whose server read came after every title write settled already has them: no second read. The
+      // margin covers the render's own request, which was sent before it mounted.
+      clearListsStale();
+      return;
+    }
+    // A title write settled recently or is on its way: it may have landed after this render's server read, even with
+    // no rows kept to mark stale (the first Lists visit of the page). So the rows are read again once the writes have
+    // settled, which holds a sort tapped just before the tab. Restored rows show placeholders meanwhile (catchingUp).
+    // If the read fails or gives up, the rows show with a message, and the stale mark stays for the next visit.
+    let over = false;
+    const end = (failed: boolean) => {
+      if (over) return;
+      over = true;
+      setCatchingUp(false);
+      if (failed && mounted.current) show(CATCH_UP_FAILED);
+    };
+    const timer = setTimeout(() => end(true), FILTER_TIMEOUT_MS);
+    void whenTitleWritesSettled()
+      .then(() => {
+        markListsStale();
+        return reload();
+      })
+      .then(
+        (ok) => end(!ok),
+        () => end(true),
+      )
+      .finally(() => clearTimeout(timer));
+    // Once per mount: Back, or the tab tapped within 30 seconds, brings the screen up again, and that is when the rows
+    // may be stale.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -846,9 +900,9 @@ export function ListsScreen({
           and the open list's sort beside them. */}
       <div className="flex items-start gap-2">
         <div data-slot="list-filters" className="min-w-0 flex-1">
-          <FilterControl value={filters} onChange={applyFilters} hasServices={hasServices} busy={filtering} />
+          <FilterControl value={filters} onChange={applyFilters} hasServices={hasServices} busy={filtering || catchingUp} />
         </div>
-        <SortControl list={active} value={sorts[active]} onChange={(sort) => applySort(active, sort)} busy={filtering} />
+        <SortControl list={active} value={sorts[active]} onChange={(sort) => applySort(active, sort)} busy={filtering || catchingUp} />
       </div>
 
       <section
@@ -856,10 +910,12 @@ export function ListsScreen({
         id="list-panel"
         role="tabpanel"
         aria-labelledby={`list-tab-${active}`}
-        aria-busy={filtering}
+        aria-busy={filtering || catchingUp}
         className={filtering ? "opacity-50 transition-opacity" : undefined}
       >
-        {current.rows.length === 0 ? (
+        {catchingUp ? (
+          <CatchingUpRows />
+        ) : current.rows.length === 0 ? (
           isDefaultFilterChoice(filters) ? (
             <div className="px-6 py-16 text-center">
               <p className="font-semibold">{EMPTY[active].title}</p>
@@ -904,7 +960,7 @@ export function ListsScreen({
           </ul>
         )}
 
-        {current.nextCursor && (
+        {!catchingUp && current.nextCursor && (
           <button
             type="button"
             onClick={showMore}
@@ -954,6 +1010,23 @@ export function ListsScreen({
         />
       )}
     </Screen>
+  );
+}
+
+/** Rows standing in while the lists are read again after a change of the user's own (issue 294). */
+function CatchingUpRows() {
+  return (
+    <ul aria-label="Loading" className="motion-safe:animate-pulse">
+      {[0, 1, 2, 3].map((i) => (
+        <li key={i} className="flex items-center gap-3 border-b border-hairline py-3 last:border-b-0">
+          <div className="h-21 w-14 shrink-0 rounded-md bg-surface" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="h-4 w-2/3 rounded bg-surface" />
+            <div className="h-3 w-1/3 rounded bg-surface" />
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 

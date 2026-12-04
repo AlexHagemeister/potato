@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 import type { StreamingService } from "@/core/settings/profile";
 import { servicesToShow } from "@/core/settings/service-order";
@@ -39,6 +40,27 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries: in
   // What the server last confirmed saving. A failed save rolls back to it.
   const confirmedIds = useRef(initialProviderIds);
   const confirmedCountry = useRef({ country: initialCountry, services: initialServices, unavailable: servicesUnavailable });
+  // The router keeps a tab's copy for 30 seconds (issue 294), and this tab's, Discover's (which deals for the country
+  // and services), and Lists' ("On my services") would show the settings from before a save. So once every save on
+  // its way has answered and one of them saved, the router is refreshed, which drops every kept copy. Once, not per
+  // tap: a refresh waits in line with the saves, and taps come quickly.
+  const router = useRouter();
+  const savesUnderWay = useRef(0);
+  const savedSinceRefresh = useRef(false);
+  async function refreshAfter<T extends { ok: boolean }>(save: Promise<T>): Promise<T> {
+    savesUnderWay.current++;
+    try {
+      const result = await save;
+      if (result.ok) savedSinceRefresh.current = true;
+      return result;
+    } finally {
+      savesUnderWay.current--;
+      if (savesUnderWay.current === 0 && savedSinceRefresh.current) {
+        savedSinceRefresh.current = false;
+        router.refresh();
+      }
+    }
+  }
 
   const visible = useMemo(() => servicesToShow(services, { query, showAll, keepIds }), [services, query, showAll, keepIds]);
   const searching = query.trim() !== "";
@@ -55,7 +77,7 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries: in
     // last one, except saved services. Taps while it loads still add to this.
     setKeepIds(selected);
     setShowAll(false);
-    const result = await changeCountryAction(next);
+    const result = await refreshAfter(changeCountryAction(next));
     // Any success is what the database now holds, even if a newer pick is pending.
     if (result.ok) confirmedCountry.current = { country: next, services: result.value, unavailable: false };
     if (request !== countryRequest.current) return; // a newer pick is still in flight
@@ -106,7 +128,7 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries: in
     setSelected(next);
     setKeepIds((ids) => (ids.includes(id) ? ids : [...ids, id]));
     setError(null);
-    const result = await saveServicesAction(next);
+    const result = await refreshAfter(saveServicesAction(next));
     if (result.ok) {
       confirmedIds.current = next;
     } else if (request === servicesRequest.current) {

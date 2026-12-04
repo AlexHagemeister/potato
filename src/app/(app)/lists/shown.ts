@@ -25,8 +25,9 @@ export function sortsOf(lists: Lists): ListSorts {
 export type Shown = { userId: string; filters: FilterChoice; lists: Lists };
 
 /*
- * The rows the Lists screen shows live here, at module scope, not in the component (issue 76). Back from a card mounts
- * the screen again from the router's copy of the page, which holds the rows of its server render and none of this
+ * The rows the Lists screen shows live here, at module scope, not in the component (issue 76). Back from a card, and
+ * the Lists tab tapped again within 30 seconds (issue 294), mount the screen again from the router's copy of the page,
+ * which holds the rows of its server render and none of this
  * screen's changes since: an edited rating, Seen it, + Watchlist, an Undo, a filter change. So the screen takes its
  * rows from the server only for a render it hasn't shown yet. For a render it has shown (a copy Back restored), it
  * takes the rows it showed last, here. A save that settles after the screen is gone still lands here, and so does
@@ -69,6 +70,17 @@ export function markListsStale() {
 export const listsStale = () => staleSinceShown;
 export function clearListsStale() {
   staleSinceShown = false;
+}
+
+/**
+ * A title write from a screen that can't place it in these rows (Discover's sorts, Seen it, and Undo: a dealt card is
+ * on no list the rows show) started or settled (issue 294). The router can show the Lists tab from its copy for 30
+ * seconds, and that copy shows these rows, so they are marked stale and the screen reads the server when it next
+ * mounts. A Lists screen that came up while the write was on its way reads again itself once it settles
+ * (lists-screen's catch-up), so nothing more is asked of it here.
+ */
+export function noteTitleChangeElsewhere() {
+  markListsStale();
 }
 
 /** Whether this server render was shown already, so Back restoring it shows the rows kept here. */

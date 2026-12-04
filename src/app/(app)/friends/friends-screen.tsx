@@ -114,6 +114,7 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  const router = useRouter();
   // Whether All is open lives in the address (?all=1) and nowhere else: coming back from a friend's lists finds it as
   // you left it, and a tap on the Friends tab (the address without it) closes it. The router follows replaceState.
   const allOpen = useSearchParams().get("all") === "1";
@@ -159,6 +160,9 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
       const r = await friendAction({ username: person.username, key: person.key }, action);
       if (r.ok) {
         onOverview(r.value.overview);
+        // The router keeps this tab's copy for 30 seconds (issue 294), and a person's page reached from here keeps
+        // none: refreshed, the next visit to the tab shows the request, answer, or unfriend.
+        router.refresh();
         setAnswer((a) =>
           a?.view.kind === "results"
             ? {

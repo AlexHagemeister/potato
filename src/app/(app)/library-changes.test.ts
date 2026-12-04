@@ -6,12 +6,14 @@ import {
   getServerPendingTitles,
   getServerReadAgainVersion,
   MARK_MS,
+  msSinceTitleWrite,
   noteTitleChange,
   READ_AGAIN_MS,
   startTitleChange,
   subscribeTitleChanges,
   titlesChangedSince,
   titlesToReadAgainSince,
+  whenTitleWritesSettled,
 } from "./library-changes";
 
 // The module keeps its state for the life of the page, so each test reads versions relative to where it starts.
@@ -225,5 +227,41 @@ describe("a read again after each settled write (issue 197)", () => {
     expect(titlesToReadAgainSince(at)).toBeNull();
     expect(titlesToReadAgainSince(getReadAgainVersion())).toEqual(new Set());
     expect(getServerReadAgainVersion()).toBe(0);
+  });
+});
+
+describe("whenTitleWritesSettled (issue 294)", () => {
+  const settled = async (p: Promise<void>) => {
+    let done = false;
+    void p.then(() => (done = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    return done;
+  };
+
+  test("resolves at once with no write on its way", async () => {
+    expect(await settled(whenTitleWritesSettled())).toBe(true);
+  });
+
+  test("waits for every write on its way, on any title, then resolves", async () => {
+    const first = startTitleChange(arrival);
+    const second = startTitleChange(seriesSameId);
+    const waiting = whenTitleWritesSettled();
+    expect(await settled(waiting)).toBe(false);
+    first();
+    expect(await settled(waiting)).toBe(false);
+    second();
+    expect(await settled(waiting)).toBe(true);
+  });
+});
+
+describe("msSinceTitleWrite (issue 294)", () => {
+  test("is 0 while a write is on its way, then counts from when it settled", () => {
+    const finish = startTitleChange(arrival);
+    expect(msSinceTitleWrite()).toBe(0);
+    finish();
+    const since = msSinceTitleWrite();
+    expect(since).toBeGreaterThanOrEqual(0);
+    expect(since).toBeLessThan(1000);
   });
 });

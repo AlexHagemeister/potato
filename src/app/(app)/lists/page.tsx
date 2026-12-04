@@ -6,6 +6,10 @@ import { getCurrentUserForRequest } from "@/lib/current-user";
 import { SignedOutScreen } from "../_shell/signed-out";
 import { ListsScreen } from "./lists-screen";
 
+// A tab tapped again within 30 seconds shows the copy the router kept, with no request (issue 294, see ../loading.tsx).
+// The rows come from the ones the screen kept (shown.ts), which every write of the user's own updates or marks stale.
+export const unstable_dynamicStaleTime = 30;
+
 export default async function ListsPage({ searchParams }: PageProps<"/lists">) {
   const user = await getCurrentUserForRequest();
   // Checked here too, not only in the shell layout, which a tab tap does not re-run.
@@ -36,8 +40,8 @@ export default async function ListsPage({ searchParams }: PageProps<"/lists">) {
   return (
     <ListsScreen
       userId={user.id}
-      // New for each server render. Back restores the router's copy of a render, which keeps its id, so the screen
-      // can tell a fresh render from a restored copy (issue 76).
+      // New for each server render. Back, and the tab tapped again within 30 seconds, restore the router's copy of a
+      // render, which keeps its id, so the screen can tell a fresh render from a restored copy (issue 76).
       renderId={crypto.randomUUID()}
       lists={result.value}
       filters={filters}

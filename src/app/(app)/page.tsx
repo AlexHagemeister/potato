@@ -7,6 +7,10 @@ import { Deck } from "./_deck/deck";
 import { deckPageUrl, earlyDeckScript } from "./_deck/early-page";
 import { SignedOutScreen } from "./_shell/signed-out";
 
+// A tab tapped again within 30 seconds shows the copy the router kept, with no request (issue 294, see loading.tsx).
+// The deck keeps its cards itself either way. A saved country or services change refreshes this copy (settings-form).
+export const unstable_dynamicStaleTime = 30;
+
 // Discover: the deck. The app opens here (VISION invariant 8). The page checks
 // the session and reads the user's country, services, and the mode and filters
 // saved to the profile. The deck fetches its cards in the browser (from

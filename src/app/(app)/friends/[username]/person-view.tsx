@@ -86,8 +86,9 @@ function Someone({ initial }: { initial: Person }) {
         setPerson((p) => ({ ...p, relation: r.value.relation }));
         // The dot on the Friends tab: an accept or a decline here answers a waiting request.
         setWaiting(r.value.overview.incoming.length);
-        // Friends now: the page shows their lists instead.
-        if (r.value.relation === "friends") router.refresh();
+        // Friends now: the page shows their lists instead. Any answer also changes the Friends tab, whose copy the
+        // router keeps for 30 seconds (issue 294): the refresh drops it.
+        router.refresh();
       } else {
         setError(r.error);
         // Things may have changed (they renamed, or lost the feature): ask the page again.
