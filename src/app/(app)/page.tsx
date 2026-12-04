@@ -1,8 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { deckSettingsKey } from "@/core/deck-queue";
 import { isFlagOn } from "@/core/flags";
 import { getDeckChoice, getUserSettings } from "@/core/settings/user-settings";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { Deck } from "./_deck/deck";
+import { deckPageUrl, earlyDeckScript } from "./_deck/early-page";
 import { SignedOutScreen } from "./_shell/signed-out";
 
 // Discover: the deck. The app opens here (VISION invariant 8). The page checks
@@ -30,13 +32,24 @@ export default async function DiscoverPage() {
   const choice = await getDeckChoice(user.id);
   if (!choice.ok) return <SignedOutScreen />;
   const extra = await extraRead;
+  // The first deal's seed, and a script that starts that page's request from the HTML, before the app's JavaScript
+  // has loaded (early-page.ts). Only a full load runs it: a tab tap renders it as inert HTML (below), and the deck
+  // it returns to is kept, so the seed goes unused. (Next does not show page code the header that tells the two apart.)
+  const firstSeed = randomBytes(9).toString("base64url");
   return (
-    <Deck
-      userId={user.id}
-      settingsKey={deckSettingsKey(settings.value)}
-      hasServices={settings.value.providerIds.length > 0}
-      savedChoice={choice.value}
-      extra={extra}
-    />
+    <>
+      {/* Inside a hidden element's HTML, not a React <script>: the browser runs it while parsing a full load, and on
+          a client navigation the client renders it as inert HTML (React warns about a <script> element it renders,
+          and never runs it). */}
+      <div hidden dangerouslySetInnerHTML={{ __html: `<script>${earlyDeckScript(deckPageUrl(choice.value, null, firstSeed))}</script>` }} />
+      <Deck
+        userId={user.id}
+        settingsKey={deckSettingsKey(settings.value)}
+        hasServices={settings.value.providerIds.length > 0}
+        savedChoice={choice.value}
+        extra={extra}
+        firstSeed={firstSeed}
+      />
+    </>
   );
 }

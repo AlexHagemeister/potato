@@ -164,12 +164,15 @@ export function Deck({
   hasServices,
   savedChoice,
   extra = false,
+  firstSeed = null,
 }: {
   userId: string;
   settingsKey: string;
   hasServices: boolean;
   savedChoice: DeckChoice;
   extra?: boolean;
+  /** The seed of the first deal, whose page a full load's HTML already asked for (early-page.ts). Used only when the deck starts for a user. */
+  firstSeed?: string | null;
 }) {
   const state = useDeck();
   const view = viewOf(state);
@@ -196,7 +199,9 @@ export function Deck({
   const top = useRef<HTMLDivElement>(null);
   const sheetOpen = seenCard !== null;
 
-  useEffect(() => startDeck(userId, settingsKey, savedChoice), [userId, settingsKey, savedChoice]);
+  // Read when the deck starts, not a reason to start it again: only a deck starting for a user takes it.
+  const firstSeedRef = useRef(firstSeed);
+  useEffect(() => startDeck(userId, settingsKey, savedChoice, firstSeedRef.current), [userId, settingsKey, savedChoice]);
   // Back in the foreground without a remount: what a tab return does (re-check a gated deck, catch sorts made
   // meanwhile on another device, retry a failed fetch).
   useEffect(() => {

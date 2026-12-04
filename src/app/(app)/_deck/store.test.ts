@@ -1218,3 +1218,52 @@ describe("the sort count onboarding reads counts sorts only, not new toasts", ()
     expect(snapshot().sorts).toBe(0);
   });
 });
+
+describe("the first page asked for from the HTML (early-page.ts)", () => {
+  const g = globalThis as unknown as Record<string, unknown>;
+  beforeEach(() => {
+    // The store hooks page exit on its first start in a browser. These fakes take the listeners and drop them.
+    g.document = { addEventListener: () => {} };
+  });
+  afterEach(() => {
+    // Deleted, not set to undefined: other test files tell server from browser by whether `window` exists.
+    delete g.window;
+    delete g.document;
+  });
+
+  test("a deck starting with the page's seed takes the early answer and sends no request of its own", async () => {
+    const early = [{ ...CARDS[1] }];
+    let deckFetches = 0;
+    deckAnswer = async () => {
+      deckFetches++;
+      return Response.json({ ok: true, page: { kind: "cards", cards: CARDS, nextCursor: null } });
+    };
+    g.window = {
+      addEventListener: () => {},
+      __potatoEarlyDeck: { url: "/api/deck?shuffle=seedFromPage", answer: Promise.resolve({ ok: true, page: { kind: "cards", cards: early, nextCursor: null } }) },
+    };
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE, "seedFromPage");
+    await settle();
+    expect(snapshot().queue.shuffleSeed).toBe("seedFromPage");
+    expect(top()).toBe(CARDS[1].tmdbId);
+    expect(deckFetches).toBe(0);
+  });
+
+  test("a failed early request is asked again with the same seed", async () => {
+    const asked: string[] = [];
+    const realDeckFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith("/api/deck?")) asked.push(String(input));
+      return realDeckFetch(input, init);
+    }) as typeof fetch;
+    try {
+      g.window = { addEventListener: () => {}, __potatoEarlyDeck: { url: "/api/deck?shuffle=s2", answer: Promise.resolve(null) } };
+      store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE, "s2");
+      await settle();
+      expect(asked).toEqual(["/api/deck?shuffle=s2"]);
+      expect(top()).toBe(101);
+    } finally {
+      globalThis.fetch = realDeckFetch;
+    }
+  });
+});

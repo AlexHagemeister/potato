@@ -56,7 +56,6 @@ import type { DeckPage, DeckPageCard } from "@/core/deck-service/types";
 import {
   DEFAULT_DECK_CHOICE,
   deckChoiceKey,
-  deckChoiceToParams,
   MIN_RATING_LABELS,
   normalizeDeckChoice,
   type DeckChoice,
@@ -70,6 +69,7 @@ import type { HiddenResponse } from "@/app/api/deck/hidden/route";
 import type { DeckResponse } from "@/app/api/deck/route";
 import { postSave } from "@/lib/post-save";
 import { bounded, deckSort, deckUndo, NO_ANSWER_SAVE, NO_ANSWER_UNDO, seenSheet, type SheetSaves, type TitleSave } from "../title-saves";
+import { deckPageUrl, takeEarlyDeckPage } from "./early-page";
 import type { DeckActionResult, SortKind } from "./saves";
 
 /** How long the Undo toast stays up. An error notice stays until dismissed or the next sort. */
@@ -257,10 +257,10 @@ export function useDeck(): DeckState {
  * rendered while a save is on its way could carry the old one. A choice
  * changed on another device shows after a reload.
  */
-export function startDeck(userId: string, settingsKey: string, savedChoice: DeckChoice) {
+export function startDeck(userId: string, settingsKey: string, savedChoice: DeckChoice, firstSeed: string | null = null) {
   hookPageExit();
   if (state.userId !== userId) {
-    reset(userId, settingsKey, savedChoice);
+    reset(userId, settingsKey, savedChoice, firstSeed);
   } else if (!rebase(settingsKey, state.choice)) {
     // A refresh above already dropped the queued cards, so only a kept queue needs the check.
     recheckKept();
@@ -481,7 +481,7 @@ function rebase(settingsKey: string, choice: DeckChoice): boolean {
   return true;
 }
 
-function reset(userId: string, settingsKey: string, savedChoice: DeckChoice) {
+function reset(userId: string, settingsKey: string, savedChoice: DeckChoice, firstSeed: string | null = null) {
   generation++;
   fetchEpoch++;
   gateRecheck = false;
@@ -494,6 +494,9 @@ function reset(userId: string, settingsKey: string, savedChoice: DeckChoice) {
   preloaded.clear();
   profileChoice = normalizeDeckChoice(savedChoice);
   state = { ...initialState(userId, settingsKey, profileChoice), fetching: filling };
+  // The page's seed for the first deal, so the first page asked for is the one its HTML already asked for
+  // (early-page.ts). Without one, fill makes a seed as for any new deal.
+  if (firstSeed !== null) state = { ...state, queue: withShuffleSeed(state.queue, () => firstSeed) };
   for (const l of listeners) l();
 }
 
@@ -521,20 +524,39 @@ function newShuffleSeed(): string {
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_");
 }
 
-async function fetchPage(queue: DeckQueue, choice: DeckChoice): Promise<DeckResponse> {
-  const params = new URLSearchParams(deckChoiceToParams(choice));
-  if (queue.cursor) params.set("cursor", queue.cursor);
-  // A first page names its deal, so asking again (a retry, a settings refresh) gets the same cards.
-  else if (queue.shuffleSeed) params.set("shuffle", queue.shuffleSeed);
-  let body: unknown;
+/** Stands for an early answer that took longer than a page may. */
+const EARLY_LATE = Symbol("late");
+
+/** The early first page's answer (early-page.ts): its body, null when it failed, or EARLY_LATE after PAGE_TIMEOUT_MS. */
+async function earlyAnswer(answer: Promise<unknown>): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<typeof EARLY_LATE>((resolve) => {
+    timer = setTimeout(() => resolve(EARLY_LATE), PAGE_TIMEOUT_MS);
+  });
   try {
-    const res = await fetch(`/api/deck${params.size ? `?${params}` : ""}`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
-    });
-    body = await res.json();
-  } catch {
-    return { ok: false, error: "unavailable" };
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchPage(queue: DeckQueue, choice: DeckChoice): Promise<DeckResponse> {
+  const url = deckPageUrl(choice, queue.cursor, queue.shuffleSeed);
+  // On a full load the page asked for the first deal already, while this code was loading. A failed early request
+  // is asked again here, as any failed page would be on retry. One that took too long fails like a page that did.
+  const early = takeEarlyDeckPage(url);
+  let body: unknown = early ? await earlyAnswer(early) : null;
+  if (body === EARLY_LATE) return { ok: false, error: "unavailable" };
+  if (body === null) {
+    try {
+      const res = await fetch(url, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+      });
+      body = await res.json();
+    } catch {
+      return { ok: false, error: "unavailable" };
+    }
   }
   // Checked, not cast (issue 129): this client may be older than the server it talks to.
   const read = readDeckResponse(body);
@@ -568,7 +590,8 @@ async function fill() {
   try {
     // A failed fetch doesn't stop later fills: the next sort or tab visit tries again.
     while (state.userId && (!state.gate || gateRecheck) && needsMore(state.queue)) {
-      // A new deal gets its seed here, once. The queue keeps it until the next new deal.
+      // A new deal gets its seed here, once, unless the page gave the first deal's (reset). The queue keeps it until
+      // the next new deal.
       if (state.queue.shuffleSeed === null) set({ queue: withShuffleSeed(state.queue, newShuffleSeed) });
       const epoch = fetchEpoch;
       const body = await fetchPage(state.queue, state.choice);
