@@ -12,6 +12,7 @@ import type { RankerUser } from "../data";
 import { DEALS, FOR_YOU_SEEDS, topRatedSeen, type Deal, type createBenchDeck } from "../deck";
 import type { Dataset } from "../paths";
 import type { BenchTmdb } from "../tmdb";
+import { FOR_YOU_RANKERS } from "./for-you";
 
 export interface RankContext {
   dataset: Dataset;
@@ -109,7 +110,7 @@ export const dummy: Ranker = {
   },
 };
 
-export const RANKERS: Record<string, Ranker> = Object.fromEntries([forYouToday, popular, ease, dummy].map((r) => [r.name, r]));
+export const RANKERS: Record<string, Ranker> = Object.fromEntries([forYouToday, popular, ease, dummy, ...FOR_YOU_RANKERS].map((r) => [r.name, r]));
 
 /** The rankers bench:eval scores by default (the dummy is for the tuning loop only). */
 export const BASELINES = ["for_you_today", "popular", "ease"];
