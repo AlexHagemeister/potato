@@ -10,7 +10,7 @@ import { Screen, ScreenTitle } from "../_shell/screen";
 import { pickFirstUsernameAction } from "../profile/actions";
 import { UsernameForm } from "../profile/username-form";
 import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions";
-import { ExtraShare } from "./extra-share";
+import ShareButton from "./share-button";
 import { FriendsStrip } from "./friends-strip";
 
 /** What a friend can see, in one line (VISION § Friends, and Alex's ruling of 2026-12-02 that friends see reviews: issue 229). */
@@ -263,7 +263,7 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
           )}
           {me.username && (
             <div className="mb-6">
-              <ExtraShare username={me.username} />
+              <ShareButton username={me.username} />
             </div>
           )}
           {outgoing.length > 0 && (
