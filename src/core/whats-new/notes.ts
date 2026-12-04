@@ -73,7 +73,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     id: "pull-search",
     date: "2026-12-03T00:00:00Z",
-    text: "Search went underground. Pull down from the top of any screen to dig up a movie or series. The tab bar has a little more elbow room now.",
+    text: "Search went underground. Pull down from the top of any screen and it pops right up. One less tab, a little more elbow room.",
     flag: "pull-search",
   },
 ];

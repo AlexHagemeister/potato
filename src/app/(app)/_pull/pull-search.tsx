@@ -178,6 +178,12 @@ export default function PullSearch() {
       return result.fire;
     };
     const main = () => document.querySelector("main");
+    // A tap outside the deck's mode menu closes it on pointerdown, which comes before touchstart. So what was open is
+    // read at pointerdown too (capture, ahead of the menu's own listener): a touch that closes a menu is not a pull.
+    let openAtDown = false;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === "touch") openAtDown = somethingOpen();
+    };
     const onStart = (e: TouchEvent) => {
       const scroller = main();
       const touch = e.touches[0];
@@ -186,8 +192,10 @@ export default function PullSearch() {
         openRef.current === null &&
         isMainScreen(window.location.pathname) &&
         scroller.contains(e.target as Node) &&
+        !openAtDown &&
         !somethingOpen() &&
         atTop(e.target, scroller);
+      openAtDown = false;
       step({ kind: "start", x: touch?.clientX ?? 0, y: touch?.clientY ?? 0, canPull, fingers: e.touches.length });
     };
     const onMove = (e: TouchEvent) => {
@@ -205,11 +213,13 @@ export default function PullSearch() {
     const onCancel = () => {
       step({ kind: "cancel" });
     };
+    document.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
     document.addEventListener("touchstart", onStart, { passive: true });
     document.addEventListener("touchmove", onMove, { passive: true });
     document.addEventListener("touchend", onEnd, { passive: true });
     document.addEventListener("touchcancel", onCancel, { passive: true });
     return () => {
+      document.removeEventListener("pointerdown", onPointerDown, { capture: true });
       document.removeEventListener("touchstart", onStart);
       document.removeEventListener("touchmove", onMove);
       document.removeEventListener("touchend", onEnd);
@@ -269,15 +279,17 @@ export default function PullSearch() {
     <>
       {/* The magnifier: in the top corner where there is no touch input, visually hidden (but there) on a touch screen. */}
       {onMain && !showing && (
-        <div className="sr-only shrink-0 justify-end pt-2 pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] [@media(hover:hover)_and_(pointer:fine)]:not-sr-only [@media(hover:hover)_and_(pointer:fine)]:flex">
-          <button
-            type="button"
-            aria-label="Search"
-            onClick={() => openRefFn.current("", true)}
-            className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-surface hover:text-foreground"
-          >
-            <MagnifierIcon size={22} />
-          </button>
+        <div className="sr-only shrink-0 [@media(hover:hover)_and_(pointer:fine)]:not-sr-only">
+          <div className="flex justify-end pt-2 pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)]">
+            <button
+              type="button"
+              aria-label="Search"
+              onClick={() => openRefFn.current("", true)}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-surface hover:text-foreground"
+            >
+              <MagnifierIcon size={22} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -293,12 +305,26 @@ export default function PullSearch() {
       </div>
 
       {onMain && hint.up && !showing && (
-        <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.25rem)] z-30 flex flex-col items-center">
-          {/* The arrow points at the top edge, where the pull starts (hints sit by their element and point at it). */}
-          <svg width="16" height="34" viewBox="0 0 16 34" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-accent" aria-hidden>
-            <path d="M8 33V2M2 8l6-6 6 6" />
+        // Below each screen's top row (the deck's controls, a tab's title), so it covers none of them, with its arrow
+        // running up to the top edge, where the pull starts (hints sit by their element and point at it). The arrow
+        // runs up the gap between a screen's title and the deck's controls, so it reaches the edge without seeming
+        // to point at either.
+        <div className="pointer-events-none fixed inset-x-0 top-[env(safe-area-inset-top)] z-30 flex flex-col items-center px-4">
+          <svg
+            width="16"
+            height="56"
+            viewBox="0 0 16 56"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="mr-[6rem] text-accent"
+            aria-hidden
+          >
+            <path d="M8 55V2M2 8l6-6 6 6" />
           </svg>
-          <div role="status" className="pointer-events-auto mt-1 flex items-center gap-1 rounded-full bg-surface-raised py-1 pr-1 pl-4 shadow-[0_8px_30px_rgba(0,0,0,0.6)] ring-1 ring-hairline">
+          <div role="status" className="pointer-events-auto flex items-center gap-1 rounded-full bg-surface-raised py-1 pr-1 pl-4 shadow-[0_8px_30px_rgba(0,0,0,0.6)] ring-1 ring-hairline">
             <p className="text-sm font-medium">Pull down from the top to dig up any title</p>
             <button type="button" onClick={endHint} aria-label="Got it" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted">
               <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
@@ -314,7 +340,8 @@ export default function PullSearch() {
           role="dialog"
           aria-modal="true"
           aria-label="Search"
-          className="fixed inset-0 z-[45] flex flex-col bg-background"
+          // The top inset is outside the scroller, so rows scrolled up go under the box and never show above it.
+          className="fixed inset-0 z-[45] flex flex-col bg-background pt-[calc(env(safe-area-inset-top)+0.75rem)]"
           onClickCapture={(e) => {
             // A result is about to open its card: mark this entry, so Back brings search back here.
             const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
@@ -327,7 +354,7 @@ export default function PullSearch() {
         >
           <div
             data-search-scroller
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
           >
             <SearchScreen
               key={`${open.on}:${open.query}`}
