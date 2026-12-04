@@ -10,6 +10,7 @@ import { Screen, ScreenTitle } from "../_shell/screen";
 import { pickFirstUsernameAction } from "../profile/actions";
 import { UsernameForm } from "../profile/username-form";
 import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions";
+import { ShareButton } from "./share-button";
 
 /** What a friend can see, in one line (VISION § Friends, and Alex's ruling of 2026-12-02 that friends see reviews: issue 229). */
 const WHAT_FRIENDS_SEE =
@@ -20,8 +21,9 @@ const SEARCH_PAUSE_MS = 250;
 
 /**
  * The Friends tab (issue 224). With no username yet, it asks for one first,
- * offering one made from your name. Then: a search by name or username, your
- * incoming requests, your friends, and the requests you sent.
+ * offering one made from your name. Then: a search by name or username, a
+ * button to share your username in a message (issue 226), your incoming
+ * requests, your friends, and the requests you sent.
  */
 export function FriendsScreen({ initial, suggestion }: { initial: FriendsOverview; suggestion: string | null }) {
   // The page keys this screen by the username, so setting one (a refresh from the server) starts it afresh.
@@ -227,6 +229,11 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
         <SearchResults view={search} busy={busy} onAct={act} />
       ) : (
         <>
+          {me.username && (
+            <div className="mb-6">
+              <ShareButton username={me.username} />
+            </div>
+          )}
           {incoming.length > 0 && (
             <Section title="Requests" count={incoming.length}>
               {incoming.map((p) => (
@@ -263,7 +270,8 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
             <div className="rounded-2xl bg-surface p-4">
               <p className="font-semibold">Find your friends</p>
               <p className="mt-1 text-muted">
-                Search for them by name or username above. When they accept, you can see each other&apos;s lists.
+                Search for them by name or username above, or send them your username with Share. When they accept, you
+                can see each other&apos;s lists.
               </p>
             </div>
           )}

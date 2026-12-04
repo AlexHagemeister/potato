@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { createFlags } from "../flags";
-import { createFriends, type FriendStore, type PairAction, type PairRow } from "./friends";
+import { createFriends, type FriendStore, type PairAction, type PairRow, type Person } from "./friends";
 
 // A test-only flag stands in for `friends`, granted per test, as the
 // feature-flags skill asks: both sides of the flag are tested here.
@@ -487,6 +487,73 @@ describe("findFriend", () => {
   });
 });
 
+describe("findByLink (a shared link, issue 226)", () => {
+  const NOBODY = { ok: false, error: { code: "person_not_found" } } as const;
+  /** What an exact-username search shows for this username, or null. */
+  async function searchFor(friends: ReturnType<typeof setup>["friends"], me: string, username: string) {
+    const r = await friends.searchPeople(me, username);
+    return r.ok ? (r.value.find((p) => p.username === username) ?? null) : r;
+  }
+
+  test("finds a stranger with exactly the fields an exact-username search shows", async () => {
+    const { friends } = setup();
+    const linked = await friends.findByLink("a", "potato_lord");
+    expect(linked).toEqual({ ok: true, value: { kind: "person", person: { ...to("potato_lord"), name: "Blake Moss", relation: "none" } } });
+    expect(linked.ok && linked.value.kind === "person" && linked.value.person).toEqual((await searchFor(friends, "a", "potato_lord")) as Person);
+  });
+  test("finds someone with find-by-name off, as their exact username does", async () => {
+    const { friends } = setup();
+    expect(await friends.findByLink("a", "dana_x")).toEqual({
+      ok: true,
+      value: { kind: "person", person: { ...to("dana_x"), name: "Dana Private", relation: "none" } },
+    });
+  });
+  test("carries each relation: requested, incoming, friends, and a declined request reads the same as for search", async () => {
+    const { friends } = setup();
+    await friends.act("a", to("potato_lord"), "send");
+    const rel = async (me: string, u: string) => {
+      const r = await friends.findByLink(me, u);
+      return r.ok && r.value.kind === "person" ? r.value.person.relation : r;
+    };
+    expect(await rel("a", "potato_lord")).toBe("requested");
+    expect(await rel("b", "alex")).toBe("incoming");
+    await friends.act("b", to("alex"), "decline");
+    // Declining is silent: the sender still sees requested, the decliner sees nothing.
+    expect(await rel("a", "potato_lord")).toBe("requested");
+    expect(await rel("b", "alex")).toBe("none");
+    await friends.act("b", to("alex"), "send");
+    expect(await rel("a", "potato_lord")).toBe("friends");
+    expect(await rel("b", "alex")).toBe("friends");
+  });
+  test("your own username is yourself, with your own name and nothing else", async () => {
+    const { friends } = setup();
+    await friends.setDisplayName("a", "Al");
+    expect(await friends.findByLink("a", "alex")).toEqual({ ok: true, value: { kind: "self", username: "alex", name: "Al" } });
+  });
+  test("nobody, no username, no feature, a name that only starts the same, and non-usernames are all the same nobody", async () => {
+    const { friends } = setup();
+    for (const u of ["nobody_here", "frank", "potato", "casey_", "Potato_Lord", "@casey", "a b", "", 42, null, undefined, "x".repeat(41)]) {
+      expect(await friends.findByLink("a", u)).toEqual(NOBODY);
+    }
+  });
+  test("someone who loses the feature can't be found by their link", async () => {
+    const { friends, granted } = setup();
+    expect((await friends.findByLink("a", "potato_lord")).ok).toBe(true);
+    granted.delete("b");
+    expect(await friends.findByLink("a", "potato_lord")).toEqual(NOBODY);
+  });
+  test("once released, anyone with a username is found", async () => {
+    const { friends, release } = setup();
+    expect(await friends.findByLink("a", "frank")).toEqual(NOBODY);
+    release();
+    expect((await friends.findByLink("a", "frank")).ok).toBe(true);
+  });
+  test("you need a username of your own, as for a search", async () => {
+    const { friends } = setup();
+    expect(await friends.findByLink("e", "alex")).toEqual({ ok: false, error: { code: "username_required" } });
+  });
+});
+
 describe("with the flag off", () => {
   const OFF = { ok: false, error: { code: "feature_off" } } as const;
   test("every function answers feature_off before reading input or the store", async () => {
@@ -497,6 +564,8 @@ describe("with the flag off", () => {
     expect(await friends.getFriends("a")).toEqual(OFF);
     expect(await friends.searchPeople("a", "")).toEqual(OFF);
     expect(await friends.findFriend("a", "potato_lord")).toEqual(OFF);
+    expect(await friends.findByLink("a", "potato_lord")).toEqual(OFF);
+    expect(await friends.findByLink("a", "NOT A NAME")).toEqual(OFF);
     for (const action of ["send", "cancel", "accept", "decline", "unfriend"] as const) {
       expect(await friends.act("a", to("potato_lord"), action)).toEqual(OFF);
     }
