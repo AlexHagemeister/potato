@@ -10,8 +10,9 @@
 // A local production-mode run (`bun run build`, `bun run start`) is checked
 // before Next starts instead (local-production-guard.ts, issue 150).
 
-import { neon, Pool, type PoolClient } from "@neondatabase/serverless";
+import { neon, neonConfig, Pool, type PoolClient } from "@neondatabase/serverless";
 import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
+import { timedWait } from "@/core/timing";
 import { devDatabaseGuardRefusal } from "./dev-guard";
 import * as schema from "./schema";
 
@@ -41,6 +42,9 @@ export function getDb(): Db {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL is not set");
     refuseNonDevDatabaseInDevelopment(url, "DATABASE_URL");
+    // Each HTTP query goes through this fetch, so a request's timing line can count it (src/core/timing, issue 292).
+    // Global fetch is looked up per call, never captured. It does nothing outside a timed request.
+    neonConfig.fetchFunction = (input: RequestInfo | URL, init?: RequestInit) => timedWait("db", () => fetch(input, init));
     db = drizzle({ client: neon(url), schema });
   }
   return db;
