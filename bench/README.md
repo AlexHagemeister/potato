@@ -178,7 +178,8 @@ nothing hidden.
   Its variants run through the same harness: `fy_votes_only`,
   `fy_profile_only`, `fy_recs_only` (no discover), `fy_soft_caps` (no hard
   caps), `fy_fame` (a fame penalty, which the tuner set to 0), `fy_untuned`
-  (the hand-set values before tuning), and ablations `fy_no_against`,
+  (the hand-set values before tuning), and ablations `fy_no_profile` (every
+  detail weight 0), `fy_no_against`,
   `fy_no_watchlist`, `fy_no_quality` and `fy_no_<detail>` for each kind of
   detail. IMDb ratings are
   not in the bench data, so its quality term reads TMDB's vote average and

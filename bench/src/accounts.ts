@@ -1,4 +1,4 @@
-// Today's For You and Popular, scored on real accounts with the same hide-and-find split.
+// Today's For You, Popular and the new For You (issue 284), scored on real accounts with the same hide-and-find split.
 //
 //   bun run bench:accounts         -> potato_dev (reads .env.development.local)
 //   bun run bench:accounts:prod    -> neondb, PRODUCTION (reads .env.local)
