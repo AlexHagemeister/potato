@@ -9,7 +9,7 @@ import { Screen } from "../../_shell/screen";
 import { pickFirstUsernameAction } from "../../profile/actions";
 import { UsernameForm } from "../../profile/username-form";
 import { friendAction } from "../actions";
-import { ShareButton } from "../share-button";
+import ShareButton from "../share-button";
 
 /** What the page hands this view: who the link names, or the step to pick a username first. */
 type Initial = LinkedPerson | { kind: "pick"; name: string; suggestion: string | null };
