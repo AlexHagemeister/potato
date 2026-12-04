@@ -56,7 +56,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       {/* Its magnifier row, where there is no touch input, sits above the screen. The rest of it floats over. */}
       {pullSearch && <ExtraShell />}
       {/* data-slot: what a pull down slides out of the way to show the search bar above it. */}
-      <div data-slot="screen" className="flex min-h-0 flex-1 flex-col">
+      {/* With the pull, the screen's scroller has no bounce at its top, so only the pull moves the screen. */}
+      <div data-slot="screen" className={`flex min-h-0 flex-1 flex-col ${pullSearch ? "[&_main]:overscroll-y-none" : ""}`}>
         {children}
       </div>
       <TabBar extra={friendsTab} noSearch={pullSearch} />

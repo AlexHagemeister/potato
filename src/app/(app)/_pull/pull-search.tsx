@@ -8,7 +8,7 @@ import { useOnboarding } from "../_onboarding/store";
 import { layerPending, useLayerGate } from "../_shell/layer-gate";
 import { useWhatsNew } from "../_whats-new/store";
 import { forgetKeptResults, SearchScreen } from "../search/search-screen";
-import { IDLE, isMainScreen, PULL_SLOP, pullStep, revealFor, type Pull } from "./gesture";
+import { holdsScroll, IDLE, isMainScreen, PULL_SLOP, pullDropped, pullStep, revealFor, type Pull } from "./gesture";
 
 /**
  * Search by pulling down (issue 252), behind the `pull-search` flag. Loaded through _shell/extra-shell.tsx only for
@@ -300,7 +300,13 @@ export default function PullSearch() {
         atTop(e.target, scroller);
       openAtDown = false;
       if (canPull) height = bar.current?.offsetHeight ?? 0;
+      const before = pull;
       pull = pullStep(pull, { kind: "start", x: touch?.clientX ?? 0, y: touch?.clientY ?? 0, canPull, fingers: e.touches.length }).next;
+      // A second finger mid-pull ends it: the screen goes back.
+      if (pullDropped(before, pull)) {
+        dragging.current = false;
+        settleClosed(true);
+      }
     };
     const onMove = (e: TouchEvent) => {
       const touch = e.touches[0];
@@ -311,16 +317,14 @@ export default function PullSearch() {
       if (pull.kind === "pulling") {
         dragging.current = true;
         paint(revealFor(pull, height), false);
-        if (e.cancelable) e.preventDefault();
-      } else if (before.kind === "pulling") {
+      } else if (pullDropped(before, pull)) {
         // The content scrolled after all: the pull is over.
         dragging.current = false;
         settleClosed(true);
-      } else if (pull.kind === "deciding") {
-        // Still deciding, at the top, heading down: nothing can scroll this way, and the bounce would start now.
-        const down = touch.clientY - pull.y;
-        if (down > 0 && down >= Math.abs(touch.clientX - pull.x) && e.cancelable) e.preventDefault();
       }
+      // A pull, or a touch at the top already a few pixels on its way down (nothing can scroll that way, and the bounce
+      // would start now). A smaller move, the jitter of a tap or the start of a flick up, is left to the browser.
+      if (holdsScroll(pull, touch.clientX, touch.clientY) && e.cancelable) e.preventDefault();
     };
     const onEnd = (e: TouchEvent) => {
       const scroller = main();
@@ -394,8 +398,15 @@ export default function PullSearch() {
   const onUpStart = (e: ReactTouchEvent) => {
     const touch = e.touches[0];
     const empty = (inputRef.current?.value ?? "").trim() === "";
-    upHeight.current = bar.current?.offsetHeight ?? 0;
+    const before = upPull.current;
     upPull.current = pullStep(upPull.current, { kind: "start", x: touch?.clientX ?? 0, y: touch?.clientY ?? 0, canPull: empty, fingers: e.touches.length }, "up").next;
+    // A second finger mid-pull ends it: search stays open, and the screen goes back under the bar.
+    if (pullDropped(before, upPull.current)) {
+      dragging.current = false;
+      paint(upHeight.current, true);
+      return;
+    }
+    upHeight.current = bar.current?.offsetHeight ?? 0;
   };
   const onUpMove = (e: ReactTouchEvent) => {
     const touch = e.touches[0];

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { IDLE, isMainScreen, PULL_OPEN, PULL_SLOP, PULL_RESISTANCE, pullStep, revealFor, type Pull, type PullDirection, type PullEvent } from "./gesture";
+import { IDLE, isMainScreen, PULL_OPEN, PULL_SLOP, PULL_HOLD, PULL_RESISTANCE, holdsScroll, pullDropped, pullStep, revealFor, type Pull, type PullDirection, type PullEvent } from "./gesture";
 
 /** Runs the events from idle, and says whether any step fired and where it ended. */
 function run(events: PullEvent[], direction: PullDirection = "down"): { state: Pull; fired: boolean } {
@@ -110,6 +110,44 @@ describe("pull up to close", () => {
 
   test("not where it may (the box has text): nothing", () => {
     expect(run([start(false), move(100 - PULL_OPEN * 2), end()], "up").fired).toBe(false);
+  });
+});
+
+describe("holdsScroll", () => {
+  const deciding: Pull = { kind: "deciding", x: 100, y: 100 };
+  test("a jitter or a slightly dragged tap is left alone", () => {
+    expect(holdsScroll(deciding, 100, 101)).toBe(false);
+    expect(holdsScroll(deciding, 100, 100 + PULL_HOLD - 1)).toBe(false);
+    expect(holdsScroll(deciding, 100, 98)).toBe(false);
+  });
+  test("a touch heading down past the hold is held, and so is a pull", () => {
+    expect(holdsScroll(deciding, 100, 100 + PULL_HOLD)).toBe(true);
+    expect(holdsScroll(deciding, 100 + PULL_HOLD * 2, 100 + PULL_HOLD)).toBe(false);
+    expect(holdsScroll({ kind: "pulling", x: 0, y: 0, distance: 30 }, 0, 0)).toBe(true);
+    expect(holdsScroll(IDLE, 0, 50)).toBe(false);
+    expect(holdsScroll({ kind: "ignored" }, 0, 50)).toBe(false);
+  });
+});
+
+describe("pullDropped", () => {
+  test("a second finger mid-pull drops the pull, so the screen goes back", () => {
+    let state: Pull = IDLE;
+    state = pullStep(state, { kind: "start", x: 0, y: 100, canPull: true, fingers: 1 }).next;
+    state = pullStep(state, { kind: "move", x: 0, y: 100 + PULL_OPEN, atTop: true }).next;
+    const second = pullStep(state, { kind: "start", x: 50, y: 50, canPull: true, fingers: 2 }).next;
+    expect(pullDropped(state, second)).toBe(true);
+  });
+  test("the same for a pull up", () => {
+    let state: Pull = IDLE;
+    state = pullStep(state, { kind: "start", x: 0, y: 300, canPull: true, fingers: 1 }, "up").next;
+    state = pullStep(state, { kind: "move", x: 0, y: 300 - PULL_OPEN, atTop: true }, "up").next;
+    expect(pullDropped(state, pullStep(state, { kind: "start", x: 50, y: 50, canPull: true, fingers: 2 }, "up").next)).toBe(true);
+  });
+  test("a release or a pull still under way is not a drop", () => {
+    const pulling: Pull = { kind: "pulling", x: 0, y: 0, distance: 30 };
+    expect(pullDropped(pulling, IDLE)).toBe(false);
+    expect(pullDropped(pulling, { ...pulling, distance: 40 })).toBe(false);
+    expect(pullDropped({ kind: "deciding", x: 0, y: 0 }, { kind: "ignored" })).toBe(false);
   });
 });
 

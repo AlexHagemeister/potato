@@ -86,6 +86,26 @@ export function pullStep(state: Pull, event: PullEvent, direction: PullDirection
   }
 }
 
+/**
+ * How far a touch at the top must move down, while the gesture is still deciding, before the browser's own scroll is
+ * held back (so its bounce doesn't move the screen a second time). Below this, a jitter at the start of an upward flick
+ * or a slightly dragged tap is left alone.
+ */
+export const PULL_HOLD = 4;
+
+/** Whether a touchmove at this point should hold back the browser's scroll: a pull, or a pull about to be decided. */
+export function holdsScroll(state: Pull, x: number, y: number): boolean {
+  if (state.kind === "pulling") return true;
+  if (state.kind !== "deciding") return false;
+  const down = y - state.y;
+  return down >= PULL_HOLD && down >= Math.abs(x - state.x);
+}
+
+/** Whether this step ended a pull without its release: a second finger, a scroll, a cancel. The screen must go back. */
+export function pullDropped(before: Pull, after: Pull): boolean {
+  return before.kind === "pulling" && after.kind !== "pulling" && after.kind !== "idle";
+}
+
 /** Past the bar's own height, the screen moves this much per pixel of finger: the pull meets some resistance. */
 export const PULL_RESISTANCE = 0.4;
 
