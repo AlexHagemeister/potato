@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Potato",
     short_name: "Potato",
-    description: "Decide what to watch, one card at a time.",
+    description: "Build your watchlist, rate and review.",
     start_url: "/",
     display: "standalone",
     background_color: "#0b0b0c",
