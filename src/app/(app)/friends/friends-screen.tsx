@@ -103,13 +103,11 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
-  // Whether All is open. Kept in the address (?all=1), so coming back from a friend's lists finds it as you left it.
-  const params = useSearchParams();
-  const [allOpen, setAllOpen] = useState(() => params.get("all") === "1");
+  // Whether All is open lives in the address (?all=1) and nowhere else: coming back from a friend's lists finds it as
+  // you left it, and a tap on the Friends tab (the address without it) closes it. The router follows replaceState.
+  const allOpen = useSearchParams().get("all") === "1";
   function toggleAll() {
-    const next = !allOpen;
-    setAllOpen(next);
-    window.history.replaceState(null, "", next ? "?all=1" : window.location.pathname);
+    window.history.replaceState(null, "", allOpen ? window.location.pathname : "?all=1");
   }
 
   const text = query.replace(/\s+/g, " ").trim().replace(/^@/, "").trim();

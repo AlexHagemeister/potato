@@ -206,7 +206,7 @@ export interface Friends {
   setDisplayName(userId: unknown, name: unknown): Promise<Result<FriendSettings>>;
   /** Turns "find me by name" on or off and returns your settings. Errors: `invalid_findable`, `unknown_user`. */
   setFindableByName(userId: unknown, findable: unknown): Promise<Result<FriendSettings>>;
-  /** Your settings, requests, and friends. */
+  /** Your settings, requests, and friends: all of them by name, and the newest few for the Friends tab's strip. */
   getFriends(userId: unknown): Promise<Result<FriendsOverview>>;
   /** People who match the query. Errors: `invalid_people_query`, `username_required`. */
   searchPeople(userId: unknown, query: unknown): Promise<Result<Person[]>>;
