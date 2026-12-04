@@ -21,7 +21,8 @@ export class PostgresCacheStore implements CacheStore {
 
   /**
    * One statement for the whole batch, so a list of titles costs one round trip, not one per title. Picked keys
-   * (CachePick) send only their one field over the wire: jsonb_strip_nulls turns a missing field into `{}`.
+   * (CachePick) send only their one field over the wire, or `{}` when the field is missing or null. The field's value
+   * comes back as stored, nested nulls included.
    */
   async getMany(keys: readonly string[], pick?: CachePick): Promise<Map<string, CacheEntry>> {
     const out = new Map<string, CacheEntry>();
@@ -29,7 +30,7 @@ export class PostgresCacheStore implements CacheStore {
     const picked = pick ? [...new Set(pick.keys)] : [];
     const data =
       pick && picked.length > 0
-        ? sql<unknown>`case when ${inArray(tmdbCache.key, picked)} then jsonb_strip_nulls(jsonb_build_object(${pick.field}::text, ${tmdbCache.data} -> ${pick.field}::text)) else ${tmdbCache.data} end`
+        ? sql<unknown>`case when ${inArray(tmdbCache.key, picked)} then case when jsonb_typeof(${tmdbCache.data} -> ${pick.field}::text) is null or jsonb_typeof(${tmdbCache.data} -> ${pick.field}::text) = 'null' then '{}'::jsonb else jsonb_build_object(${pick.field}::text, ${tmdbCache.data} -> ${pick.field}::text) end else ${tmdbCache.data} end`
         : sql<unknown>`${tmdbCache.data}`;
     const rows = await this.db()
       .select({ key: tmdbCache.key, data, expiresAt: tmdbCache.expiresAt })
