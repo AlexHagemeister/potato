@@ -139,23 +139,43 @@ describe("bootstrap", () => {
     expect(relative.mean).toBeCloseTo(0.1 / 0.45);
   });
 
-  test("the bar needs 25% relative, an interval above zero, and a miss ratio no higher", () => {
+  test("the bar needs 25% relative, an interval above zero, and a pooled miss ratio no higher", () => {
     const base = Array.from({ length: 300 }, (_, i) => (i % 4 === 0 ? 0.4 : 0.2));
     const better = base.map((x) => x * 1.5);
-    const miss = (v: number) => base.map((_, i) => (i % 3 === 0 ? null : v + (i % 2) * 0.1));
-    const bar = (cand: number[], cm: (number | null)[], bm: (number | null)[]) =>
-      clearsBar({ candidateRecall: cand, baselineRecall: base, candidateMissRatio: cm, baselineMissRatio: bm });
-    // Same miss ratio (or lower): clears, whatever the absolute number of against hits.
-    expect(bar(better, miss(0.2), miss(0.2)).clears).toBe(true);
-    expect(bar(better, miss(0.1), miss(0.2)).clears).toBe(true);
-    // A clearly higher miss ratio fails even with the gain.
-    const worse = bar(better, miss(0.4), miss(0.2));
+    // Hits per user, and against-hits giving a pooled ratio of `ratio` (hits * ratio / (1 - ratio)).
+    const hits = (scale: number) => base.map((x) => x * 20 * scale);
+    const passes = (h: number[], ratio: number) => h.map((x) => (x * ratio) / (1 - ratio));
+    const bar = (cand: number[], ch: number[], cp: number[], bh: number[], bp: number[]) =>
+      clearsBar({ candidateRecall: cand, baselineRecall: base, candidateHits: ch, candidatePasses: cp, baselineHits: bh, baselinePasses: bp });
+    const bh = hits(1);
+    const ch = hits(1.5);
+    // Same ratio (or lower): clears, even with more against-hits in absolute terms.
+    expect(bar(better, ch, passes(ch, 0.2), bh, passes(bh, 0.2)).clears).toBe(true);
+    expect(bar(better, ch, passes(ch, 0.1), bh, passes(bh, 0.2)).clears).toBe(true);
+    // A clearly higher pooled ratio fails even with the gain.
+    const worse = bar(better, ch, passes(ch, 0.4), bh, passes(bh, 0.2));
     expect(worse.clears).toBe(false);
     expect(worse.missOk).toBe(false);
-    // No user where both decks hit anything hidden: the miss ratio cannot fail.
-    expect(bar(better, base.map(() => null), miss(0.2)).clears).toBe(true);
+    expect(worse.candidateMiss).toBeCloseTo(0.4);
+    expect(worse.baselineMiss).toBeCloseTo(0.2);
+    // A baseline that hits nothing hidden: the miss ratio cannot fail.
+    const zero = base.map(() => 0);
+    expect(bar(better, ch, passes(ch, 0.4), zero, zero).clears).toBe(true);
     const slightly = base.map((x) => x * 1.1);
-    expect(bar(slightly, miss(0.2), miss(0.2)).clears).toBe(false);
+    expect(bar(slightly, hits(1.1), passes(hits(1.1), 0.2), bh, passes(bh, 0.2)).clears).toBe(false);
+  });
+
+  test("the pooled miss ratio checks users the baseline never hits", () => {
+    // The baseline hits half the users, with a 10% ratio; the candidate keeps that on them, but on the users the
+    // baseline misses it finds only against-signals. A ratio paired over users where both hit would not see it.
+    const n = 200;
+    const bh = Array.from({ length: n }, (_, i) => (i < n / 2 ? 9 : 0));
+    const bp = Array.from({ length: n }, (_, i) => (i < n / 2 ? 1 : 0));
+    const ch = Array.from({ length: n }, (_, i) => (i < n / 2 ? 9 : 0));
+    const cp = Array.from({ length: n }, (_, i) => (i < n / 2 ? 1 : 3));
+    const recall = (v: number) => Array.from({ length: n }, () => v);
+    const r = clearsBar({ candidateRecall: recall(0.5), baselineRecall: recall(0.2), candidateHits: ch, candidatePasses: cp, baselineHits: bh, baselinePasses: bp });
+    expect(r.missOk).toBe(false);
   });
 
   test("miss ratio: against hits over all hidden hits in the deck, null when it hits none", () => {

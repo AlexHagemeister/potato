@@ -3,8 +3,9 @@
     bench/.venv/bin/python -I bench/py/tune.py --ranker dummy --dataset letterboxd --trials 100
 
 It starts one long-lived `bun bench/src/serve.ts` and sends it one trial per line, so data loads once. Each trial
-is scored on the tuning users only. The best params are then rounded to coarse steps and scored once on the
-held-out users, as agreed on issue 284. Trials and results go to <data dir>/tuning/<ranker>-<dataset>-<time>.json.
+is scored on the tuning users only. The best params are then rounded to coarse steps and scored again on the
+tuning users. Held-out users are scored only with --heldout: issue 284's discipline is to look at them once, at the
+end, after the params are chosen (the final look is bench:eval, which also applies the bar). Trials and results go to <data dir>/tuning/<ranker>-<dataset>-<time>.json.
 
 A ranker's search space lives in SPACES below. The dummy ranker's space proves the loop; the real ranker's
 space comes with it in the next PR.
@@ -71,13 +72,16 @@ def main() -> None:
     ap.add_argument("--trials", type=int, default=50)
     ap.add_argument("--view", default="dealt")
     ap.add_argument("--seed", type=int, default=284)
+    ap.add_argument("--heldout", action="store_true", help="also score the rounded params on held-out users (once, at the end)")
+    ap.add_argument("--fixed", default="{}", help="JSON params held fixed in every trial (a variant), merged under the tuned ones")
     a = ap.parse_args()
     space = SPACES[a.ranker]
+    fixed = json.loads(a.fixed)
     server = Server([a.dataset])
     trials = []
 
     def objective(trial: optuna.Trial) -> float:
-        params = {k: trial.suggest_float(k, lo, hi) for k, (lo, hi, _) in space.items()}
+        params = {**fixed, **{k: trial.suggest_float(k, lo, hi) for k, (lo, hi, _) in space.items() if k not in fixed}}
         res = server.score(ranker=a.ranker, params=params, dataset=a.dataset, group="tune", view=a.view)
         trials.append({"params": params, **res})
         print(f"trial {trial.number:>3}: objective {res['objective']:.4f} recall {res['recall']:.4f} "
@@ -88,9 +92,9 @@ def main() -> None:
     study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=a.seed))
     t0 = time.time()
     study.optimize(objective, n_trials=a.trials)
-    rounded = {k: round_to(v, space[k][2]) for k, v in study.best_params.items()}
+    rounded = {**fixed, **{k: round_to(v, space[k][2]) for k, v in study.best_params.items()}}
     tune_rounded = server.score(ranker=a.ranker, params=rounded, dataset=a.dataset, group="tune", view=a.view)
-    heldout = server.score(ranker=a.ranker, params=rounded, dataset=a.dataset, group="heldout", view=a.view)
+    heldout = server.score(ranker=a.ranker, params=rounded, dataset=a.dataset, group="heldout", view=a.view) if a.heldout else None
     server.close()
     out = {
         "ranker": a.ranker, "dataset": a.dataset, "view": a.view, "trials": trials,
@@ -102,8 +106,9 @@ def main() -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json(path, out)
     print(f"\nbest (tuning) {study.best_value:.4f} at {study.best_params}")
-    print(f"rounded {rounded}: tuning {tune_rounded['objective']:.4f}, held-out {heldout['objective']:.4f} "
-          f"(recall {heldout['recall']:.4f}, pass rate {heldout['passRate']:.4f})")
+    print(f"rounded {rounded}: tuning {tune_rounded['objective']:.4f} (recall {tune_rounded['recall']:.4f})")
+    if heldout:
+        print(f"held-out {heldout['objective']:.4f} (recall {heldout['recall']:.4f}, pass rate {heldout['passRate']:.4f})")
     print(f"{a.trials} trials in {time.time() - t0:.0f}s. Written to {path}")
 
 

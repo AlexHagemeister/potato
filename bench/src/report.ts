@@ -26,9 +26,11 @@ export interface BarVerdict {
   recall: number;
   /** Absolute pass rate, reported only: the bar reads the miss ratio. */
   passRate: number;
-  /** Mean miss ratio over users whose deck hit a hidden title. */
+  /** Pooled miss ratio: against-hits over all hidden hits, summed over the paired users. */
   missRatio: number;
-  /** Candidate minus baseline miss ratio, paired over users where both decks hit a hidden title. */
+  /** The baseline's pooled miss ratio over the same users. */
+  baselineMissRatio: number;
+  /** Candidate minus baseline pooled miss ratio, bootstrapped by user over every paired user. */
   missDiff: Estimate;
   /** Mean recall over the baseline's, minus 1. */
   relative: number;
@@ -43,6 +45,8 @@ export interface BarVerdict {
 }
 
 export interface BarReport {
+  /** The users the check ran on: held-out for the bar itself, tuning for a development run. */
+  group: Group;
   /** The better of today's For You and Popular on held-out recall@20, in the dealt view. */
   baseline: string;
   baselineRecall: number;
@@ -74,6 +78,18 @@ const meanOf = (rows: readonly UserRow[], m: MetricName) => {
   return xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
 };
 
+/** Against-hits over all hidden hits, summed over users (the bar's pooled miss ratio). */
+function pooledMiss(rows: readonly UserRow[]): number {
+  let passes = 0;
+  let hidden = 0;
+  for (const x of rows) {
+    const p = x.metrics.dealt.passes ?? 0;
+    passes += p;
+    hidden += p + (x.metrics.dealt.hits ?? 0);
+  }
+  return hidden > 0 ? passes / hidden : Number.NaN;
+}
+
 /** What makes a comparison untrustworthy: a deal that failed (it scores pass rate 0) or a tape miss. */
 function problems(rows: readonly UserRow[]): string[] {
   const failed = rows.filter((x) => x.error).length;
@@ -85,9 +101,12 @@ function problems(rows: readonly UserRow[]): string[] {
  * The bar, applied. Picks the baseline (the better of today's For You and Popular on held-out recall@20, as dealt),
  * then holds every other ranker against it with `clearsBar`, pairing users by id. Any failed deal or tape miss, in
  * the candidate, the baseline, or anywhere in the run (`runTapeMisses`), means no verdict.
+ *
+ * `group` is "heldout" for the real bar. A development run (`bench:eval --groups=tune`) applies the same check to
+ * the tuning users, so variants can be compared without looking at held-out users; that is not the bar.
  */
-export function evaluateBar(r: DatasetReport, runTapeMisses = 0): BarReport | null {
-  const heldout = (name: string) => r.rows[name]?.filter((x) => x.group === "heldout");
+export function evaluateBar(r: DatasetReport, runTapeMisses = 0, group: Group = "heldout"): BarReport | null {
+  const heldout = (name: string) => r.rows[name]?.filter((x) => x.group === group);
   const fy = heldout("for_you_today");
   const pop = heldout("popular");
   if (!fy || !pop) return null;
@@ -106,11 +125,14 @@ export function evaluateBar(r: DatasetReport, runTapeMisses = 0): BarReport | nu
     if (BAR_BASELINES.includes(name)) continue;
     const cand = (heldout(name) ?? []).filter((x) => baseById.has(x.userId));
     const base = cand.map((x) => baseById.get(x.userId)!);
+    const count = (rows: UserRow[], m: "hits" | "passes") => rows.map((x) => x.metrics.dealt[m] ?? 0);
     const result = clearsBar({
       candidateRecall: cand.map((x) => x.metrics.dealt.recall),
       baselineRecall: base.map((x) => x.metrics.dealt.recall),
-      candidateMissRatio: cand.map((x) => x.metrics.dealt.missRatio),
-      baselineMissRatio: base.map((x) => x.metrics.dealt.missRatio),
+      candidateHits: count(cand, "hits"),
+      candidatePasses: count(cand, "passes"),
+      baselineHits: count(base, "hits"),
+      baselinePasses: count(base, "passes"),
     });
     const why = [
       ...problems(cand).map((p) => `${name}: ${p}`),
@@ -130,7 +152,8 @@ export function evaluateBar(r: DatasetReport, runTapeMisses = 0): BarReport | nu
       users: cand.length,
       recall: meanOf(cand, "recall"),
       passRate: meanOf(cand, "passRate"),
-      missRatio: meanOf(cand, "missRatio"),
+      missRatio: result.candidateMiss,
+      baselineMissRatio: result.baselineMiss,
       missDiff: result.missDiff,
       relative: result.relative,
       diff: result.diff,
@@ -140,10 +163,11 @@ export function evaluateBar(r: DatasetReport, runTapeMisses = 0): BarReport | nu
     });
   }
   return {
+    group,
     baseline: better.name,
     baselineRecall,
     baselinePassRate: meanOf(better.rows, "passRate"),
-    baselineMissRatio: meanOf(better.rows, "missRatio"),
+    baselineMissRatio: pooledMiss(better.rows),
     target: baselineRecall * (1 + BAR.minRelativeGain),
     forYouMinusPopular: diff,
     verdicts,
@@ -170,7 +194,8 @@ export function renderReport(reports: DatasetReport[], meta: { generatedAt: stri
       out.push(`|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|`);
       for (const k of r.rankers) {
         for (const group of ["heldout", "tune"] as Group[]) {
-          const s = k.summaries[group][view];
+          const s = k.summaries[group]?.[view];
+          if (!s || s.users === 0) continue;
           const m = s.metrics;
           out.push(
             `| ${k.name} (${group === "heldout" ? "held-out" : "tuning"}) | ${s.users}${s.errors ? ` (${s.errors} failed)` : ""}${s.thinned ? ` (${s.thinned} with tape misses)` : ""} | ${ci(m.recall)} | ${ci(m.ndcg)} | ${ci(m.passRate)} | ${ci(m.missRatio)} | ${ci(m.tailRecall)} | ${pct(m.maxCollectionShare?.mean)} | ${pct(m.maxGenreShare?.mean)} | ${num(m.ild?.mean)} | ${num(m.meanLogPop?.mean)} | ${pct(m.headShare?.mean)} | ${pct(m.infoShare?.mean)} | ${pct(m.varietyFailRate?.mean)} | ${s.coverage.distinct.toLocaleString("en-US")} (${pct(s.coverage.share)}) |`,
@@ -179,7 +204,8 @@ export function renderReport(reports: DatasetReport[], meta: { generatedAt: stri
       }
       out.push(``);
     }
-    out.push(`### By profile size (held-out, as dealt)`, ``);
+    const g = r.bar?.group === "tune" ? "tuning" : "held-out";
+    out.push(`### By profile size (${g}, as dealt)`, ``);
     out.push(`| ranker | 10-20 recall@20 | 20-50 recall@20 | 50+ recall@20 | 10-20 NDCG | 20-50 NDCG | 50+ NDCG |`);
     out.push(`|---|---|---|---|---|---|---|`);
     for (const k of r.rankers) {
@@ -193,13 +219,13 @@ export function renderReport(reports: DatasetReport[], meta: { generatedAt: stri
     if (r.bar) {
       const d = r.bar.forYouMinusPopular;
       out.push(
-        `**Bar.** Baseline: ${r.bar.baseline}, held-out recall@20 ${pct(r.bar.baselineRecall)}, miss ratio ${pct(r.bar.baselineMissRatio)}, pass rate ${pct(r.bar.baselinePassRate)}. A new For You needs held-out recall@20 of at least ${pct(r.bar.target)} (+${BAR.minRelativeGain * 100}%), a paired interval above zero, and a miss ratio no higher (its paired interval not wholly above zero). Today's For You minus Popular: ${ci(d, pts)}.`,
+        `**${r.bar.group === "tune" ? "Bar check on TUNING users (development run, not the bar)" : "Bar"}.** Baseline: ${r.bar.baseline}, ${g} recall@20 ${pct(r.bar.baselineRecall)}, pooled miss ratio ${pct(r.bar.baselineMissRatio)}, pass rate ${pct(r.bar.baselinePassRate)}. A new For You needs ${g} recall@20 of at least ${pct(r.bar.target)} (+${BAR.minRelativeGain * 100}%), a paired interval above zero, and a pooled miss ratio no higher (the interval of the difference, bootstrapped by user, not wholly above zero). Today's For You minus Popular: ${ci(d, pts)}.`,
         ``,
       );
       if (r.bar.verdicts.length === 0) out.push(`**Bar verdict: none.** No ranker other than the two baselines ran.`, ``);
       for (const v of r.bar.verdicts) {
         out.push(
-          `**Bar verdict, ${v.ranker}${v.ceiling ? " (ceiling, never shipped)" : ""}: ${v.verdict}.** Held-out recall@20 ${pct(v.recall)} (${v.relative >= 0 ? "+" : ""}${(v.relative * 100).toFixed(0)}% on ${r.bar.baseline}), minus ${r.bar.baseline} ${ci(v.diff, pts)}, miss ratio ${pct(v.missRatio)} (minus ${r.bar.baseline} ${ci(v.missDiff, pts)}, n=${v.missDiff.n}), pass rate ${pct(v.passRate)}, ${v.users} paired users.${v.missed ? ` Fails on: ${v.missed.join("; ")}.` : ""}${v.reason ? ` No verdict: ${v.reason}.` : ""}`,
+          `**Bar verdict, ${v.ranker}${v.ceiling ? " (ceiling, never shipped)" : ""}: ${v.verdict}.** ${g} recall@20 ${pct(v.recall)} (${v.relative >= 0 ? "+" : ""}${(v.relative * 100).toFixed(0)}% on ${r.bar.baseline}), minus ${r.bar.baseline} ${ci(v.diff, pts)}, pooled miss ratio ${pct(v.missRatio)} vs ${pct(v.baselineMissRatio)} (minus ${r.bar.baseline} ${ci(v.missDiff, pts)}, n=${v.missDiff.n}), pass rate ${pct(v.passRate)}, ${v.users} paired users.${v.missed ? ` Fails on: ${v.missed.join("; ")}.` : ""}${v.reason ? ` No verdict: ${v.reason}.` : ""}`,
           ``,
         );
       }

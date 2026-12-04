@@ -105,7 +105,12 @@ for (const dataset of datasets) {
     let failedPages = 0;
     await mapWithConcurrency(users, USER_CONCURRENCY, async (user) => {
       // Each page and each deal is tried on its own: one failure is logged and the rest of the user still records.
-      for (const id of seedTitles(user, ctx)) failedPages += await recommendationPages(id, user.id);
+      // Await first, then add: `failedPages += await ...` reads the total before the await, so concurrent users
+      // would overwrite each other's counts.
+      for (const id of seedTitles(user, ctx)) {
+        const n = await recommendationPages(id, user.id);
+        failedPages += n;
+      }
       let userFailed = false;
       for (let d = 0; d < DEALS; d++) {
         for (const r of [forYouToday, popular]) {

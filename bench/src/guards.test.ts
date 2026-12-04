@@ -55,8 +55,11 @@ describe("a ranker cannot see hidden titles", () => {
   });
 });
 
+// A user row with `recall`, 10 hidden hits per unit of recall, and against-hits giving that row a miss ratio of `missRatio`.
 const row = (userId: string, recall: number, missRatio: number | null, extra: Partial<UserRow> = {}): UserRow => {
-  const m = { recall, missRatio, passRate: missRatio } as Record<MetricName, number | null>;
+  const hits = recall * 10;
+  const passes = missRatio === null || missRatio >= 1 ? 0 : (hits * missRatio) / (1 - missRatio);
+  const m = { recall, missRatio, passRate: missRatio, hits, passes } as Record<MetricName, number | null>;
   return {
     userId,
     group: "heldout",
@@ -102,7 +105,7 @@ describe("the bar, applied to every candidate", () => {
     const bar = evaluateBar(report({ ...baseRows, strong: ids.map((id, i) => row(id, i % 2 ? 0.3 : 0.2, 0.3)) }))!;
     expect(bar.verdicts[0].verdict).toBe("FAIL");
     expect(bar.verdicts[0].missed?.join(" ")).toContain("miss ratio");
-    const found = ids.map((id, i) => ({ ...row(id, i % 2 ? 0.3 : 0.2, 0.0), metrics: { dealt: { recall: i % 2 ? 0.3 : 0.2, missRatio: 0.0, passRate: 0.2 }, catalogue: { recall: 0, missRatio: null, passRate: null } } as UserRow["metrics"] }));
+    const found = ids.map((id, i) => ({ ...row(id, i % 2 ? 0.3 : 0.2, 0.0), metrics: { dealt: { recall: i % 2 ? 0.3 : 0.2, missRatio: 0.0, passRate: 0.2, hits: (i % 2 ? 0.3 : 0.2) * 10, passes: 0 }, catalogue: { recall: 0, missRatio: null, passRate: null, hits: 0, passes: 0 } } as UserRow["metrics"] }));
     expect(evaluateBar(report({ ...baseRows, strong: found }))!.verdicts[0].verdict).toBe("PASS");
   });
 
