@@ -63,10 +63,13 @@ const ART: Record<PosterArt, ReactNode> = {
   ),
 };
 
-/** One drawn poster, 2:3, filling its box. */
-export function DrawnPoster({ art, className = "" }: { art: PosterArt; className?: string }) {
+/**
+ * One drawn poster, 2:3, filling its box. `width` and `height` are for the link preview image
+ * (src/app/opengraph-image.tsx), whose renderer sizes an svg only by its attributes.
+ */
+export function DrawnPoster({ art, className, width, height }: { art: PosterArt; className?: string; width?: number; height?: number }) {
   return (
-    <svg viewBox="0 0 200 300" preserveAspectRatio="xMidYMid slice" aria-hidden className={className}>
+    <svg viewBox="0 0 200 300" preserveAspectRatio="xMidYMid slice" aria-hidden className={className} width={width} height={height}>
       {ART[art]}
     </svg>
   );

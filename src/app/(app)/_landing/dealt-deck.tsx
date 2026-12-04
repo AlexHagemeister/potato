@@ -61,6 +61,7 @@ function DealtCard({
   transform,
   up,
   out,
+  exit,
   arriving,
 }: {
   index: number;
@@ -68,6 +69,7 @@ function DealtCard({
   transform: string;
   up: boolean;
   out: boolean;
+  exit?: ChoiceKind;
   arriving: boolean;
 }) {
   // A card dealt onto the bottom of the stack starts a little lower with its faces clear, then settles in on the next
@@ -92,14 +94,15 @@ function DealtCard({
       className="landing-card"
       data-up={up && settled ? "" : undefined}
       data-clear={out || !settled ? "" : undefined}
+      data-exit={out ? exit : undefined}
       style={{ transform: settled ? transform : place(x, y + 12, tilt, 1, false) }}
     >
       <CardBack id={id} className="landing-face landing-back" />
-      <div className="landing-face landing-front">
+      <div className="landing-face landing-front @container">
         <DrawnPoster art={title.art} className="absolute inset-0 block size-full" />
-        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-b from-transparent to-[rgb(8_8_9/0.92)] to-55% px-3 pt-11 pb-3">
-          <p className="text-[1.0625rem] leading-tight font-semibold tracking-tight">{title.title}</p>
-          <p className="mt-0.5 flex items-center gap-1.5 text-xs whitespace-nowrap text-[#b3b3b8]">
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-b from-transparent to-[rgb(8_8_9/0.92)] to-55% px-3 pt-11 pb-3 @max-[90px]:hidden">
+          <p className="text-[length:min(1.0625rem,9cqw)] leading-tight font-semibold tracking-tight">{title.title}</p>
+          <p className="mt-0.5 flex items-center gap-1.5 text-[length:min(0.75rem,6.5cqw)] whitespace-nowrap text-[#b3b3b8]">
             {title.meta}
             {/* Where a real card shows the IMDb rating, but a plain star: the score is invented. */}
             <span className="inline-flex items-center gap-1 font-semibold text-foreground">
@@ -129,7 +132,11 @@ export function DealtDeck() {
     if (!node) return;
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
     let onScreen = false;
-    const update = () => setActive(onScreen && document.visibilityState === "visible" && !reduce.matches);
+    const update = () => {
+      // Reduced motion turned on mid-loop goes back to the still frame, not whatever frame was showing.
+      if (reduce.matches) setStep({ n: 0, phase: "lit" });
+      setActive(onScreen && document.visibilityState === "visible" && !reduce.matches);
+    };
     const observer = new IntersectionObserver(([entry]) => {
       onScreen = entry.isIntersecting;
       update();
@@ -160,7 +167,7 @@ export function DealtDeck() {
   }, [active, n, phase]);
 
   const faceUp = phase === "flip" || phase === "lit";
-  const cards: { index: number; transform: string; up: boolean; out: boolean; arriving: boolean }[] = [];
+  const cards: { index: number; transform: string; up: boolean; out: boolean; exit?: ChoiceKind; arriving: boolean }[] = [];
   for (let k = 2; k >= 0; k--) {
     const [x, y, tilt] = REST[k];
     const up = k === 0 && faceUp;
@@ -169,7 +176,7 @@ export function DealtDeck() {
   // The card that just left stays on top while it flies out and fades.
   if (phase === "leave" && n > 0) {
     const [x, y, tilt, scale] = EXIT[verdictOf(n - 1)];
-    cards.push({ index: n - 1, transform: place(x, y, tilt, scale, true), up: true, out: true, arriving: false });
+    cards.push({ index: n - 1, transform: place(x, y, tilt, scale, true), up: true, out: true, exit: verdictOf(n - 1), arriving: false });
   }
   // The button lit while its card is face up and on its way out; the line keeps the last verdict until the next one.
   const lit = phase === "lit" ? verdictOf(n) : phase === "leave" ? verdictOf(n - 1) : null;
@@ -179,7 +186,7 @@ export function DealtDeck() {
     <div>
       <div ref={table} aria-hidden className="landing-table">
         {cards.map((c) => (
-          <DealtCard key={c.index} index={c.index} id={`${ids}-${c.index}`} transform={c.transform} up={c.up} out={c.out} arriving={c.arriving} />
+          <DealtCard key={c.index} index={c.index} id={`${ids}-${c.index}`} transform={c.transform} up={c.up} out={c.out} exit={c.exit} arriving={c.arriving} />
         ))}
       </div>
 
@@ -208,7 +215,7 @@ export function DealtDeck() {
           </span>
         )}
       </p>
-      <ul className="sr-only text-center text-[0.8125rem] leading-relaxed text-muted motion-reduce:not-sr-only motion-reduce:mt-3">
+      <ul className="sr-only text-center text-[0.8125rem] leading-relaxed text-muted motion-reduce:not-sr-only motion-reduce:mt-3 [@media(max-height:600px)_and_(max-width:47.99rem)]:leading-snug motion-reduce:[@media(max-height:600px)_and_(max-width:47.99rem)]:mt-2">
         {CHOICES.map((c) => (
           <li key={c.kind}>{choiceLine(c)}</li>
         ))}

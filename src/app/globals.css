@@ -380,17 +380,44 @@ img {
 .landing-table {
   --ease-lift: cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
-  /* The prototype's 196 by 294 card on a phone 844 tall. A shorter screen (an iPhone SE, Safari with its bars)
-   * gets a smaller card, so the buttons and their line stay above the sign-in bar. */
-  --deck-height: clamp(260px, calc(100svh - 370px), 330px);
+  /*
+   * The prototype's 196 by 294 card on a phone 844 tall. A shorter screen (an iPhone SE, Safari with its bars) gets a
+   * smaller card, so the buttons and the words under them stay above the sign-in bar. The deck takes the screen's
+   * height less what the rest of the first screen needs: the page above it, the buttons, their line and the bar
+   * (--deck-reserve), the invite line on a shared link (--deck-invite), and under reduced motion the four lines in
+   * place of one (--deck-reduce). The floor only keeps the card legible.
+   */
+  --deck-reserve: 370px;
+  --deck-invite: 0px;
+  --deck-reduce: 0px;
+  --deck-height: clamp(
+    120px,
+    calc(100svh - var(--deck-reserve) - var(--deck-invite) - var(--deck-reduce)),
+    330px
+  );
   --card-height: calc(var(--deck-height) - 36px);
   height: var(--deck-height);
   perspective: 1100px;
 }
 
-/* A friend's shared link adds the invite line at the top, so the deck gives up that much height. */
 [data-landing]:has([data-slot="invite"]) .landing-table {
-  --deck-height: clamp(250px, calc(100svh - 426px), 330px);
+  --deck-invite: 56px;
+}
+
+/* On a short screen the page above the deck tightens (landing.tsx), so less is reserved for it. */
+@media (max-height: 600px) {
+  .landing-table {
+    --deck-reserve: 326px;
+  }
+  [data-landing]:has([data-slot="invite"]) .landing-table {
+    --deck-invite: 50px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-table {
+    --deck-reduce: 68px;
+  }
 }
 
 /* A warm pool of light on the table, the page's one glow. A gradient, not a blur, which WebKit can draw as a block. */
@@ -470,6 +497,13 @@ img {
 .landing-card[data-clear] .landing-face {
   opacity: 0;
   transition: opacity 0.5s ease;
+}
+
+/* Seen it flies up across the headline, and Pass, on a wide window, across the Friends panel: their faces clear sooner,
+ * so no title is read over other text. */
+.landing-card[data-exit="seen"] .landing-face,
+.landing-card[data-exit="pass"] .landing-face {
+  transition-duration: 0.3s;
 }
 
 /* The deck's four buttons, drawn. The lit one lifts a little and a gold layer fades in over it. */
