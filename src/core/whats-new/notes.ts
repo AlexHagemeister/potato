@@ -17,7 +17,8 @@
 //   - `date` is the moment the note went out, as an ISO time with an explicit
 //     offset ("2026-12-02T18:00:00Z"). An account created at or after it never
 //     sees the note.
-//   - `text` is short and plain.
+//   - `text` is short and plain. A line break (\\n) starts a new line in the
+//     sheet, so a note can be a few short lines or bullets ("• ").
 //   - `button`, when present, opens a place inside the app: `path` starts with
 //     one "/" and is never a full URL (the rule is isInAppPath, in
 //     ../in-app-path.ts).
@@ -62,11 +63,19 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     id: "friends",
     date: "2026-12-02T00:00:00Z",
-    text: "Friends has sprouted. Pick a username, then dig up your people by name or username and add each other. Friends see your Watchlist, your Seen list with your ratings and reviews, and your Passed list.",
+    text: [
+      "Friends has sprouted!",
+      "• Pick a username and add your people",
+      "• Send them your link",
+      "• Add a photo",
+      "• Peek at each other's lists",
+      "• See what's on both your Watchlists for couch night",
+      "Friends see your Watchlist, your Seen list with your ratings and reviews, and your Passed list.",
+    ].join("\n"),
     button: { label: "Set your username", path: "/friends" },
     flag: "friends",
   },
-  // Search by pulling down (issue 252). DRAFT: Alex approves this text before the PR that carries it merges.
+  // Search by pulling down (issue 252). Alex approved this text on 2026-12-03 (PR #295).
   //
   // Flagged like Friends: an account with early access sees it once at its grant, everyone else once at the
   // release. The date is the day it was drafted, no later than any release.

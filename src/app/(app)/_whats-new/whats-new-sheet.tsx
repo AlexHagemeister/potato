@@ -57,7 +57,7 @@ function WhatsNewSheet({ notes }: { notes: readonly ShownNote[] }) {
           <ul className="mt-4 overflow-hidden rounded-2xl bg-surface-raised">
             {notes.map((note) => (
               <li key={note.id} data-note={note.id} className="border-b border-hairline px-4 py-3.5 last:border-b-0">
-                <p className="text-[0.9375rem] leading-snug">{note.text}</p>
+                <p className="text-[0.9375rem] leading-snug whitespace-pre-line">{note.text}</p>
                 {note.button && (
                   // Closing and going there is the one tap. The path is one core has checked stays inside the app.
                   <Link
