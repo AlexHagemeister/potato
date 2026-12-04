@@ -4,7 +4,7 @@ import { SessionRefresher } from "./session-refresher";
 
 export const metadata: Metadata = {
   title: "Potato",
-  description: "Decide what to watch, one card at a time.",
+  description: "Build your watchlist, rate and review.",
   appleWebApp: {
     capable: true,
     title: "Potato",

@@ -151,11 +151,13 @@ img {
   margin-top: -28px;
 }
 
-/* The card back: a raised face, a hairline edge, an inset gold frame, and the gold film reel. */
-.loading-back {
-  position: absolute;
-  inset: 0;
-  border-radius: 12px;
+/*
+ * A card back (src/app/(app)/_components/card-back.tsx): a raised face, a hairline edge, an inset gold frame, and the
+ * gold film reel. Shared by the loading card and the landing's dealt deck. It sets no position: each caller places it.
+ * The three variables size the corner, the frame's inset and the reel; the defaults are the loading card's.
+ */
+.card-back {
+  border-radius: var(--card-back-radius, 12px);
   background:
     radial-gradient(120% 80% at 30% 15%, rgb(255 255 255 / 0.06), transparent 60%),
     linear-gradient(165deg, #26262b 0%, #1a1a1e 55%, #141417 100%);
@@ -164,24 +166,30 @@ img {
     0 1px 0 rgb(255 255 255 / 0.05) inset,
     0 14px 28px -10px rgb(0 0 0 / 0.75),
     0 2px 6px rgb(0 0 0 / 0.4);
-  will-change: transform;
 }
 
-.loading-back::before {
+.card-back::before {
   content: "";
   position: absolute;
-  inset: 7px;
+  inset: var(--card-back-frame, 7px);
   border-radius: 7px;
   border: 1px solid rgb(245 196 81 / 0.22);
 }
 
-.loading-back svg {
+.card-back svg {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 62%;
+  width: var(--card-back-reel, 62%);
   filter: drop-shadow(0 3px 6px rgb(0 0 0 / 0.45));
   transform: translate(-50%, -50%);
+}
+
+/* The loading card's backs sit on top of each other in the stage. */
+.loading-back {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
 }
 
 /*
@@ -359,5 +367,212 @@ img {
   }
   .loading-stage .loading-back:nth-child(3) {
     transform: translate(10%, -6%) rotate(6deg);
+  }
+}
+
+/*
+ * The landing's dealt deck (src/app/(app)/_landing/dealt-deck.tsx), from the prototype Alex approved: the loading
+ * card's backs, stacked, dealing themselves one at a time. Only transform and opacity move. A card turning in 3D
+ * would flatten if it faded as a whole, so `data-clear` fades its two faces instead. Each card is its own 3D context
+ * inside a flat stage, so cards stack by document order (the one leaving is last, on top), WebKit included. The
+ * buttons come later in the page and are positioned, so a card leaving down for Skip passes under its lit button.
+ */
+.landing-table {
+  --ease-lift: cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  /*
+   * The prototype's 196 by 294 card on a phone 844 tall. A shorter screen (an iPhone SE, Safari with its bars) gets a
+   * smaller card, so the buttons and the words under them stay above the sign-in bar. The deck takes the screen's
+   * height less what the rest of the first screen needs: the page above it, the buttons, their line and the bar
+   * (--deck-reserve), the invite line on a shared link (--deck-invite), and under reduced motion the four lines in
+   * place of one (--deck-reduce). The floor only keeps the card legible.
+   */
+  --deck-reserve: 370px;
+  --deck-invite: 0px;
+  --deck-reduce: 0px;
+  --deck-height: clamp(
+    120px,
+    calc(100svh - var(--deck-reserve) - var(--deck-invite) - var(--deck-reduce)),
+    330px
+  );
+  --card-height: calc(var(--deck-height) - 36px);
+  height: var(--deck-height);
+  perspective: 1100px;
+}
+
+[data-landing]:has([data-slot="invite"]) .landing-table {
+  --deck-invite: 56px;
+}
+
+/* On a short screen the page above the deck tightens (landing.tsx), so less is reserved for it. */
+@media (max-height: 600px) {
+  .landing-table {
+    --deck-reserve: 326px;
+  }
+  [data-landing]:has([data-slot="invite"]) .landing-table {
+    --deck-invite: 50px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-table {
+    --deck-reduce: 68px;
+  }
+}
+
+/* A warm pool of light on the table, the page's one glow. A gradient, not a blur, which WebKit can draw as a block. */
+.landing-table::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 360px;
+  max-width: 100vw;
+  height: 260px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, rgb(245 196 81 / 0.1), transparent);
+  pointer-events: none;
+}
+
+.landing-card {
+  --card-back-radius: 14px;
+  --card-back-frame: 9px;
+  --card-back-reel: 58%;
+  position: absolute;
+  left: 50%;
+  top: 22px;
+  width: calc(var(--card-height) * 2 / 3);
+  aspect-ratio: 2 / 3;
+  margin-left: calc(var(--card-height) / -3);
+  transform-style: preserve-3d;
+  transition: transform 0.75s var(--ease-lift);
+  will-change: transform;
+}
+
+.landing-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  transition: opacity 0.5s ease;
+}
+
+/* WebKit hides a back face reliably only on a face that has a transform of its own. */
+.landing-back {
+  transform: rotateY(0deg);
+}
+
+.landing-front {
+  overflow: hidden;
+  background: #111;
+  transform: rotateY(180deg);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.08),
+    0 24px 40px -16px rgb(0 0 0 / 0.85);
+}
+
+/*
+ * Which face shows is also set by opacity, switched at the half-turn (the 0.75s ease-lift reaches 90 degrees at about
+ * 0.1s). backface-visibility alone hides the far face in Safari and Chrome, but an engine without 3D (Playwright's
+ * WebKit draws both faces flat) would show the poster mirrored on a face-down card. With the switch it never does.
+ */
+.landing-front {
+  opacity: 0;
+}
+
+.landing-card[data-up] .landing-face {
+  transition: opacity 0s linear 0.1s;
+}
+
+.landing-card[data-up] .landing-front {
+  opacity: 1;
+}
+
+.landing-card[data-up] .landing-back {
+  opacity: 0;
+}
+
+/* A card leaving or arriving fades both faces (never the card, which would flatten its turn). */
+.landing-card[data-clear] .landing-face {
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+
+/* Seen it flies up across the headline, and Pass, on a wide window, across the Friends panel: their faces clear sooner,
+ * so no title is read over other text. */
+.landing-card[data-exit="seen"] .landing-face,
+.landing-card[data-exit="pass"] .landing-face {
+  transition-duration: 0.3s;
+}
+
+/* The deck's four buttons, drawn. The lit one lifts a little and a gold layer fades in over it. */
+.landing-choice {
+  position: relative;
+  display: flex;
+  height: 3.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 1rem;
+  background: var(--surface-raised);
+  font-size: 0.75rem;
+  font-weight: 500;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.landing-choice-lit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  border-radius: inherit;
+  background: #2a2414;
+  box-shadow: 0 0 0 1px rgb(245 196 81 / 0.55);
+  color: var(--accent);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+.landing-choice[data-on] {
+  transform: translateY(-1px) scale(1.03);
+}
+
+.landing-choice[data-on] .landing-choice-lit {
+  opacity: 1;
+}
+
+.landing-line-words {
+  display: inline-block;
+  animation: landing-line-in 0.3s ease both;
+}
+
+@keyframes landing-line-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Reduced motion: the deck sits still with the top card face up, no button lit, and a line for each of the four. */
+@media (prefers-reduced-motion: reduce) {
+  .landing-card,
+  .landing-face,
+  .landing-choice,
+  .landing-choice-lit {
+    transition: none !important;
+  }
+  .landing-choice[data-on] {
+    transform: none;
+  }
+  .landing-choice[data-on] .landing-choice-lit {
+    opacity: 0;
+  }
+  .landing-line {
+    display: none;
   }
 }
