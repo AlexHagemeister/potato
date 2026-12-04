@@ -5,8 +5,8 @@
 // and hydrated, which on a phone is most of a second after the HTML arrives. The store takes that answer for its
 // first page when it asks for exactly the same URL (takeEarlyDeckPage), and otherwise fetches as before.
 //
-// The script runs only on a full load: the page leaves it out of a client navigation (React never runs a script it
-// renders on the client anyway), and the store takes the answer at most once.
+// The script runs only on a full load: the page leaves it out of a client navigation, the copy the router keeps
+// from the full load is inert HTML when shown again (page.tsx), and the store takes the answer at most once.
 
 import { deckChoiceToParams, type DeckChoice } from "@/core/filters";
 

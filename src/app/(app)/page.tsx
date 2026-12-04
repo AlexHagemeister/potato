@@ -40,8 +40,11 @@ export default async function DiscoverPage() {
   const firstSeed = fullLoad ? randomBytes(9).toString("base64url") : null;
   return (
     <>
+      {/* Inside a hidden element's HTML, not a React <script>: the browser runs it while parsing the full load, and
+          when the router later shows this page again from its cache, the client renders it as inert HTML (React
+          warns about a <script> element it renders, and never runs it). */}
       {firstSeed !== null && (
-        <script dangerouslySetInnerHTML={{ __html: earlyDeckScript(deckPageUrl(choice.value, null, firstSeed)) }} />
+        <div hidden dangerouslySetInnerHTML={{ __html: `<script>${earlyDeckScript(deckPageUrl(choice.value, null, firstSeed))}</script>` }} />
       )}
       <Deck
         userId={user.id}
