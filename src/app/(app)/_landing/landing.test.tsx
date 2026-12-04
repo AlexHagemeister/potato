@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CHOICES, EXAMPLE_CARD } from "./copy";
+import { CHOICES, EXAMPLE_CARD, FRIENDS, FRIENDS_HEADING } from "./copy";
 import { Landing } from "./landing";
 
 const html = renderToStaticMarkup(<Landing signIn={<button type="button">Sign in with Google</button>} />);
@@ -22,9 +22,9 @@ describe("landing page (issue 145)", () => {
     }
   });
 
-  test("says what builds up: a watchlist, and what you've seen with ratings and reviews", () => {
-    expect(text).toContain("Watchlist");
-    expect(text).toMatch(/ratings and reviews/);
+  test("highlights Friends", () => {
+    expect(text).toContain(FRIENDS_HEADING);
+    expect(text).toContain(FRIENDS);
   });
 
   test("shows an example card with a generic star score", () => {
