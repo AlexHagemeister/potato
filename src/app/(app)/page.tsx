@@ -1,8 +1,11 @@
+import { randomBytes } from "node:crypto";
+import { headers } from "next/headers";
 import { deckSettingsKey } from "@/core/deck-queue";
 import { isFlagOn } from "@/core/flags";
 import { getDeckChoice, getUserSettings } from "@/core/settings/user-settings";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { Deck } from "./_deck/deck";
+import { deckPageUrl, earlyDeckScript } from "./_deck/early-page";
 import { SignedOutScreen } from "./_shell/signed-out";
 
 // Discover: the deck. The app opens here (VISION invariant 8). The page checks
@@ -30,13 +33,24 @@ export default async function DiscoverPage() {
   const choice = await getDeckChoice(user.id);
   if (!choice.ok) return <SignedOutScreen />;
   const extra = await extraRead;
+  // A full load (not a tap from another tab, which asks with the RSC header) starts the first deal's request from
+  // the HTML, before the app's JavaScript has loaded (early-page.ts). The seed names that deal, so the deck asks for
+  // the same URL and takes the answer. A client navigation gets no script and no seed: the deck it returns to is kept.
+  const fullLoad = (await headers()).get("rsc") === null;
+  const firstSeed = fullLoad ? randomBytes(9).toString("base64url") : null;
   return (
-    <Deck
-      userId={user.id}
-      settingsKey={deckSettingsKey(settings.value)}
-      hasServices={settings.value.providerIds.length > 0}
-      savedChoice={choice.value}
-      extra={extra}
-    />
+    <>
+      {firstSeed !== null && (
+        <script dangerouslySetInnerHTML={{ __html: earlyDeckScript(deckPageUrl(choice.value, null, firstSeed)) }} />
+      )}
+      <Deck
+        userId={user.id}
+        settingsKey={deckSettingsKey(settings.value)}
+        hasServices={settings.value.providerIds.length > 0}
+        savedChoice={choice.value}
+        extra={extra}
+        firstSeed={firstSeed}
+      />
+    </>
   );
 }
