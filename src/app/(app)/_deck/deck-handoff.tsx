@@ -10,7 +10,8 @@ import { useLayoutEffect, useState, type RefObject } from "react";
  *   up from where the front card back sat (a Y-flip from 90 degrees, with a slight rise), and the rest of the card fades
  *   in under it. If the poster isn't decoded yet, the stack keeps moving for up to HOLD_MS while it decodes, so the
  *   card never turns over onto a blank poster.
- * - The load was fast (still in the quiet first second): no flip and no hold, the card fades in quickly.
+ * - The load was fast (still in the quiet first second, or the stack less than half faded in): no flip and no hold,
+ *   the card fades in quickly, crossfading with whatever of the stack had shown.
  * - Reduced motion: a short crossfade.
  *
  * Only the arrival after a wait changes. A card after a sort, an error, and the end states cut as before.
@@ -74,10 +75,11 @@ export function useDeckHandoff(stage: RefObject<HTMLDivElement | null>, loading:
     const opacity = shown === null ? 0 : Number(getComputedStyle(shown).opacity);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     // The flip only from a stack that is mostly in. A load that ends as the stack starts to fade in, just past the quiet
-    // second, has shown next to nothing, so its card fades in at once, with no hold for the poster.
+    // second, has shown next to nothing, so its card comes in at once, with no hold for the poster: a fade, or a
+    // crossfade when some of the stack is on screen, so the stack doesn't blink out.
     if (opacity < FLIP_FROM_OPACITY || reduced) {
       // Before paint, from what is on screen now (only the DOM knows whether the motion had shown).
-      const next: Step = reduced && opacity > 0.05 ? "cross" : "fade";
+      const next: Step = opacity > 0.05 ? "cross" : "fade";
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setHand(() => ({ key: active.key, step: next }));
       return;
