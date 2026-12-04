@@ -5,10 +5,11 @@
 //   bun run bench:serve [--datasets=letterboxd]
 //
 // Request:  {"id": 1, "ranker": "dummy", "params": {"decay": 0.9}, "dataset": "letterboxd", "group": "tune", "view": "dealt"}
-// Response: {"id": 1, "objective": 0.031, "recall": 0.034, "ndcg": ..., "passRate": ..., "varietyFailRate": ..., "users": 300, "errors": 0, "seconds": 1.2}
+// Response: {"id": 1, "objective": 0.031, "recall": 0.034, "ndcg": ..., "passRate": ..., "varietyFailRate": ..., "users": 300, "errors": 0, "tapeMisses": 0, "seconds": 1.2}
 //
 // The objective is mean recall@20 over the group's users, with a deck that fails the variety checks scoring 0
-// (metrics.ts, averageDeals). Logs go to stderr; stdout carries only responses.
+// (metrics.ts, averageDeals). tapeMisses counts TMDB requests the trial asked for that the tape lacks: a ranker
+// that reaches past the recorded fixtures is scored on less than it wanted. Logs go to stderr; stdout carries only responses.
 
 import { createInterface } from "node:readline";
 import { openDataset, openTmdbFor, type OpenDataset } from "./context";
@@ -55,6 +56,7 @@ async function handle(line: string): Promise<void> {
     return;
   }
   const started = Date.now();
+  const missesBefore = tmdb.tape.stats.misses;
   try {
     const dataset = req.dataset ?? datasets[0];
     if (!isDataset(dataset) || !opened.has(dataset)) throw new Error(`dataset ${dataset} is not loaded`);
@@ -75,6 +77,7 @@ async function handle(line: string): Promise<void> {
         varietyFailRate: mean("varietyFailRate"),
         users: rows.length,
         errors: rows.filter((r) => r.error).length,
+        tapeMisses: tmdb.tape.stats.misses - missesBefore,
         seconds: (Date.now() - started) / 1000,
       }) + "\n",
     );

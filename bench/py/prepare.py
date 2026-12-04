@@ -215,6 +215,14 @@ def prepare(name: str) -> None:
             size = LB_INPUT_SIZES[b]
             if size is not None and len(inp) > size:
                 inp = inp.sample(n=size, random_state=rng)
+                # Everything the cut left out is hidden too: a loved film the user has not told Potato about is a
+                # hit if dealt, and a disliked one a miss. (No extra random draws, so the users and inputs are
+                # the same as without this step.)
+                kept = set(inp.key)
+                rest = u.drop_duplicates("key")
+                rest = rest[~rest.key.isin(kept)]
+                targets = sorted(set(rest[rest.r >= POSITIVE].key))
+                against = sorted(set(rest[rest.r < AGAINST].key))
             rated_in = int((inp.kind == "rating").sum())
         if b is None or len(picked[b]) >= PER_BUCKET or rated_in < MIN_RATED_INPUT or len(targets) == 0:
             continue
@@ -236,7 +244,7 @@ def prepare(name: str) -> None:
     write_json(prepared_dir() / f"{name}.users.json", {
         "dataset": name,
         "seed": SEED,
-        "split": f"global time cutoff {CUTOFFS[name]}" if cutoff is not None else f"random, {int(HIDE_SHARE * 100)}% of positives and against-signals hidden; input cut to {LB_INPUT_SIZES} by bucket",
+        "split": f"global time cutoff {CUTOFFS[name]}" if cutoff is not None else f"random, {int(HIDE_SHARE * 100)}% of positives and against-signals hidden; in the 10-20 and 20-50 buckets the input is cut to 15 or 35 signals and everything cut is hidden too",
         "preparedAt": datetime.now(timezone.utc).isoformat(),
         "gitHead": git_head(),
         "users": users,

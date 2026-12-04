@@ -77,14 +77,14 @@ export function renderReport(reports: DatasetReport[], meta: { generatedAt: stri
     out.push(`## ${r.dataset}`, ``, `${r.users} users, catalogue ${r.catalogueSize.toLocaleString("en-US")} titles. Split: ${r.split}.`, ``);
     for (const view of ["dealt", "catalogue"] as View[]) {
       out.push(`### ${view === "dealt" ? "As dealt" : "Catalogue only"}`, ``);
-      out.push(`| ranker | users | recall@20 | NDCG@20 | pass rate@20 | tail recall@20 | max collection | max genre | ILD | mean ln pop | head share | variety fails | coverage |`);
-      out.push(`|---|---|---|---|---|---|---|---|---|---|---|---|---|`);
+      out.push(`| ranker | users | recall@20 | NDCG@20 | pass rate@20 | tail recall@20 | max collection | max genre | ILD | mean ln pop | head share | with record | variety fails | coverage |`);
+      out.push(`|---|---|---|---|---|---|---|---|---|---|---|---|---|---|`);
       for (const k of r.rankers) {
         for (const group of ["heldout", "tune"] as Group[]) {
           const s = k.summaries[group][view];
           const m = s.metrics;
           out.push(
-            `| ${k.name} (${group === "heldout" ? "held-out" : "tuning"}) | ${s.users}${s.errors ? ` (${s.errors} failed)` : ""} | ${ci(m.recall)} | ${ci(m.ndcg)} | ${ci(m.passRate)} | ${ci(m.tailRecall)} | ${pct(m.maxCollectionShare?.mean)} | ${pct(m.maxGenreShare?.mean)} | ${num(m.ild?.mean)} | ${num(m.meanLogPop?.mean)} | ${pct(m.headShare?.mean)} | ${pct(m.varietyFailRate?.mean)} | ${s.coverage.distinct.toLocaleString("en-US")} (${pct(s.coverage.share)}) |`,
+            `| ${k.name} (${group === "heldout" ? "held-out" : "tuning"}) | ${s.users}${s.errors ? ` (${s.errors} failed)` : ""} | ${ci(m.recall)} | ${ci(m.ndcg)} | ${ci(m.passRate)} | ${ci(m.tailRecall)} | ${pct(m.maxCollectionShare?.mean)} | ${pct(m.maxGenreShare?.mean)} | ${num(m.ild?.mean)} | ${num(m.meanLogPop?.mean)} | ${pct(m.headShare?.mean)} | ${pct(m.infoShare?.mean)} | ${pct(m.varietyFailRate?.mean)} | ${s.coverage.distinct.toLocaleString("en-US")} (${pct(s.coverage.share)}) |`,
           );
         }
       }

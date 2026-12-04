@@ -95,7 +95,12 @@ recording date, and the bench refuses a tape older than 170 days. Delete
   tuning or held-out up front, alternately within its bucket.
 - **Small profiles on Letterboxd.** Its users all have 60+ ratings, so a user
   in the 10-20 or 20-50 bucket has its input cut to 15 or 35 signals (a seeded
-  random subset). Small profiles are what Potato accounts look like.
+  random subset). Small profiles are what Potato accounts look like. The
+  positives and against-signals the cut leaves out are hidden too, so a small
+  profile has more to find than a large one.
+- **Trakt time split caveat.** Some Trakt users imported their history in bulk:
+  17% of sampled-eligible users have over half their post-cutoff events on one
+  day. Their split is closer to random than to time.
 - **Simulated Potato rows.** A rating becomes a Seen row with that rating, a
   Watchlist add a Watchlist row. Datasets have no Passes; rankers that read
   Passes treat ratings under 5 as their stand-in.
@@ -115,7 +120,8 @@ context and a params object to a deck. They live in `src/rankers/index.ts`.
   trained on the dataset's own ratings only, no TMDB data, never shipped. It
   trains on other users' interactions (before the cutoff, where there is one)
   and the sampled users' input, over the 12,000 to 15,000 most-rated titles.
-  Its L2 weight is picked on the tuning users.
+  Its L2 weight is picked on the tuning users from 300 to 300,000. In the
+  first runs its top 20 were all head titles, so its tail recall is 0.
 - `dummy`: a stand-in with two settings that proves the tuning loop. Not a
   candidate.
 
@@ -152,10 +158,13 @@ are paired: both are resampled on the same users.
   intra-list diversity (mean pairwise genre Jaccard distance), mean ln(1 + TMDB
   popularity), share in the dataset's head, catalogue coverage (distinct titles
   dealt across users).
-- **Variety checks** (orchestrator's call, `VARIETY` in `src/metrics.ts`): a deck
-  of 10 or more titles fails if more than 3 come from one collection, more than
-  80% share a genre, or 90% or more are in the head. The tuning objective is
-  recall@20 with a failing deck scoring 0.
+- **Variety checks** (the builder's call, `VARIETY` in `src/metrics.ts`; issue
+  #284 asks for checks but sets no thresholds): a deck of 10 or more titles
+  fails if more than 3 come from one collection, more than 80% share a genre,
+  or 90% or more are in the head. The tuning objective is recall@20 with a
+  failing deck scoring 0. The head check is the strict one: Popular fails it on
+  most Letterboxd decks, and EASE fails it on every deck because it only ranks
+  the most-rated titles. That is fine for a ceiling, which is read on recall.
 
 ## Tuning
 

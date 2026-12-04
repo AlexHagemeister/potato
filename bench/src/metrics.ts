@@ -53,6 +53,8 @@ export interface UserMetrics {
   meanLogPop: number | null;
   /** Share of the deck in the dataset's head. */
   headShare: number;
+  /** Share of the deck with a TMDB record on tape, so the variety and popularity numbers can be trusted. */
+  infoShare: number;
   /** Titles dealt (at most K). */
   dealt: number;
   /** The deck fails a variety check. */
@@ -115,6 +117,7 @@ export function scoreUser(
     ild: intraListDistance(infos.map((i) => i?.genres ?? [])),
     meanLogPop: pops.length ? pops.reduce((a, b) => a + b, 0) / pops.length : null,
     headShare,
+    infoShare: n ? infos.filter(Boolean).length / n : 0,
     dealt: n,
     varietyFail,
   };

@@ -26,7 +26,7 @@ from common import prepared_dir, read_json, write_json, git_head
 
 MAX_ITEMS = {"letterboxd": 15_000, "movielens": 15_000, "trakt": 12_000}
 MIN_COUNT = 5
-LAMBDAS = [300.0, 1000.0, 3000.0, 10000.0, 30000.0]
+LAMBDAS = [300.0, 1000.0, 3000.0, 10000.0, 30000.0, 100000.0, 300000.0]
 TOP_N = 100
 K = 20
 

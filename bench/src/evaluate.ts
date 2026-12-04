@@ -75,6 +75,7 @@ export const REPORTED: MetricName[] = [
   "ild",
   "meanLogPop",
   "headShare",
+  "infoShare",
   "varietyFailRate",
   "dealt",
   "objective",

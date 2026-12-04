@@ -81,7 +81,7 @@ def main() -> None:
         res = server.score(ranker=a.ranker, params=params, dataset=a.dataset, group="tune", view=a.view)
         trials.append({"params": params, **res})
         print(f"trial {trial.number:>3}: objective {res['objective']:.4f} recall {res['recall']:.4f} "
-              f"variety fails {res['varietyFailRate']:.1%} ({res['seconds']:.1f}s) {params}", flush=True)
+              f"variety fails {res['varietyFailRate']:.1%} tape misses {res.get('tapeMisses', 0)} ({res['seconds']:.1f}s) {params}", flush=True)
         return res["objective"]
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
