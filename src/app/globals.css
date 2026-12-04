@@ -431,10 +431,12 @@ img {
 }
 
 /*
- * On a short screen the page above the deck tightens (landing.tsx), so less is reserved for it. The tier starts at
+ * On a short phone the page above the deck tightens (landing.tsx), so less is reserved for it. The tier starts at
  * 680px, not 600px as it did before the note: Safari's 640 and 664 need it to keep a card worth seeing with the note.
+ * It stops at the phone layout's width: a laptop 601 to 680 tall keeps the full reserve, or the deck grows and pushes
+ * the code for opening Potato on a phone off its first screen.
  */
-@media (max-height: 680px) {
+@media (max-width: 47.99rem) and (max-height: 680px) {
   .landing-table {
     --deck-reserve: 326px;
     --deck-note: 74px;
@@ -445,7 +447,7 @@ img {
 }
 
 /* An iPhone SE with Safari's bars: the card may go smaller, poster only, so the buttons stay above the sign-in bar. */
-@media (max-height: 600px) {
+@media (max-width: 47.99rem) and (max-height: 600px) {
   .landing-table {
     --deck-floor: 88px;
   }
