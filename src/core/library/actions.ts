@@ -256,6 +256,13 @@ function logDeckSort(deck: DeckSortContext): SQL {
  * `current`, so the Undo's compare-and-set would have refused. One gap, of the kind issue 22 names: when two writes
  * on one title land in the same millisecond (two devices at once) and the second is undone, the window is empty and
  * the undone sort stays logged.
+ *
+ * A second gap, for a caller no screen is today: a redo (an Undo's own result passed back as an Undo) of the Undo of
+ * a removal. The removal's Undo puts the row back with its old created_at, so the redo arrives as `previous: null`
+ * and that row, which is the same data, byte for byte, as the Undo of a Discover sort that created the row. The redo
+ * then deletes the row's standing sort, while the removal itself left it logged. Matching created_at can't tell the
+ * two apart, and telling them apart would take a marker on title_status for this one case. Should a screen ever offer
+ * a redo, give the log its own Undo token rather than this window.
  */
 function unlogDeckSorts(userId: string, ref: TitleId, previous: TitleRecord | null, current: TitleRecord): SQL {
   const from = previous
@@ -277,11 +284,13 @@ async function cardAction(
   const now = options?.now ?? new Date();
   const columns = columnsFor(intent, now);
   if (!columns.ok) return columns;
+  // A bad deck context never costs the user their save (issue 284): the sort saves with no log entry, and the reason
+  // goes to the server log so a client sending bad contexts shows up there.
   const deck = validateDeckContext(options?.deck);
-  if (!deck.ok) return deck;
+  if (!deck.ok) console.error("library: deck context ignored, the sort saves with no log entry:", deck.problem);
   const { userId: u, ref: r } = ids.value;
   const guard = cardGuardFor(intent, options?.shownOnNoList);
-  const log = deck.value === null ? null : logDeckSort(deck.value);
+  const log = deck.ok && deck.value !== null ? logDeckSort(deck.value) : null;
   return guardUser(async () => {
     const { before, written } = await withPrevious(u, r, upsertWrite(u, r, columns.value, now, guard), log);
     if (written) return ok({ previous: before, current: written });

@@ -54,12 +54,16 @@ export function validateReview(review: unknown): Result<string | null> {
 /**
  * A save's deck context (issue 284). Undefined or null means none: the save logs nothing. Anything else must be a discovery
  * mode and the pool that dealt the card, the pool being the mode itself unless the mode is blend. The
- * deck_sort_events checks hold the same rule. Checking here first makes a bad context a typed refusal before anything
- * is written, never a constraint violation that fails the save.
+ * deck_sort_events checks hold the same rule, and this is the one place in code that states it. A bad context is never
+ * the user's problem: the log is for measuring, so the caller saves without logging and reports the problem (`problem`)
+ * to the server log. Checking here first keeps a bad context from reaching the insert, where a check violation would
+ * fail the whole statement and with it the save.
  */
-export function validateDeckContext(deck: unknown): Result<DeckSortContext | null> {
-  if (deck === undefined || deck === null) return ok(null);
-  const bad = (message: string) => fail<DeckSortContext | null>({ code: "invalid_deck_context", message });
+export function validateDeckContext(
+  deck: unknown,
+): { ok: true; value: DeckSortContext | null } | { ok: false; problem: string } {
+  if (deck === undefined || deck === null) return { ok: true, value: null };
+  const bad = (problem: string) => ({ ok: false as const, problem });
   if (typeof deck !== "object" || deck === null) return bad("deck must be an object with mode and source");
   const { mode, source } = deck as Record<string, unknown>;
   const modes: readonly unknown[] = DISCOVERY_MODES;
@@ -67,7 +71,7 @@ export function validateDeckContext(deck: unknown): Result<DeckSortContext | nul
   if (source === "blend" || !modes.includes(source)) return bad("deck.source is not a pool");
   if (mode !== "blend" && source !== mode) return bad("deck.source must be deck.mode unless the mode is blend");
   // A fresh object, so nothing else the caller passed rides along into SQL.
-  return ok({ mode, source } as DeckSortContext);
+  return { ok: true, value: { mode, source } as DeckSortContext };
 }
 
 /** titleIdError's rules (the one statement of them), returned as a typed error instead of thrown. */

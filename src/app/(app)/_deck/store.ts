@@ -92,13 +92,13 @@ const PRELOAD_AHEAD = 2;
 const dealtInMode = new WeakMap<DeckPageCard, DiscoveryMode>();
 
 /**
- * The deck context a sort from this card is logged with: the mode it was dealt in and the pool that dealt it. None
- * when they don't fit together (a pool that isn't the mode, outside the blend), which a page can't send but a
- * client must not turn into a refused save: the sort then saves with nothing logged.
+ * The deck context a sort from this card is logged with: the mode it was dealt in and the pool that dealt it. Whether
+ * the two fit together is core's rule (library/validate.ts validateDeckContext), not this screen's: core saves a sort
+ * whose context doesn't fit and logs nothing.
  */
 function deckContextOf(card: DeckPageCard): DeckSortContext | undefined {
   const mode = dealtInMode.get(card);
-  if (mode === undefined || (mode !== "blend" && card.source !== mode)) return undefined;
+  if (mode === undefined) return undefined;
   return { mode, source: card.source };
 }
 

@@ -129,13 +129,41 @@ try {
   }
   check("saves with no deck context (a title card, Lists, the AI connection) log nothing");
 
-  // 3. Refused saves log nothing: a bad rating, a bad deck context, a title already on a list, a Seen title.
+  // 3. A bad deck context never costs the save: Pass, Skip, Watchlist, and Seen it all land and log nothing.
+  {
+    const bad: unknown[] = [{ mode: "for_you", source: "popular" }, { mode: "box_office", source: "popular" }, "for_you", {}];
+    const kinds = ["pass", "skip", "watchlist", "seen"] as const;
+    const quiet = console.error;
+    console.error = () => {}; // core reports each bad context to the server log; keep the run's output readable
+    try {
+      for (const deck of bad) {
+        for (const kind of kinds) {
+          const ref = title();
+          const opts = { shownOnNoList: true, deck: deck as never };
+          const saved =
+            kind === "pass"
+              ? await library.passTitle(U.id, ref, opts)
+              : kind === "skip"
+                ? await library.skipTitle(U.id, ref, opts)
+                : kind === "watchlist"
+                  ? await library.watchlistTitle(U.id, ref, opts)
+                  : await library.markSeen(U.id, ref, { rating: 8 }, { deck: deck as never });
+          assert.ok(saved.ok, `${kind} with deck ${JSON.stringify(deck)} saves`);
+          assert.notEqual(await rowOf(U.id, ref), null);
+          assert.equal((await eventsOf(U.id, ref)).length, 0);
+        }
+      }
+    } finally {
+      console.error = quiet;
+    }
+  }
+  check("a bad deck context saves the sort (Pass, Skip, Watchlist, Seen it) and logs nothing");
+
+  // 3b. Refused saves log nothing: a bad rating, a title already on a list, a Seen title.
   {
     const ref = title();
     const badRating = await library.markSeen(U.id, ref, { rating: 11 }, { deck: FOR_YOU });
     assert.equal(!badRating.ok && badRating.error.code, "invalid_rating");
-    const badDeck = await library.passTitle(U.id, ref, { shownOnNoList: true, deck: { mode: "for_you", source: "popular" } as never });
-    assert.equal(!badDeck.ok && badDeck.error.code, "invalid_deck_context");
     assert.equal(await rowOf(U.id, ref), null);
     assert.equal((await eventsOf(U.id, ref)).length, 0);
 
@@ -149,7 +177,7 @@ try {
     assert.equal((await eventsOf(U.id, ref)).length, 0);
     assert.equal((await eventsOf(U.id, seenRef)).length, 0);
   }
-  check("a bad rating, a bad deck context, a stale Discover card, and a second Seen it log nothing");
+  check("a bad rating, a stale Discover card, and a second Seen it log nothing");
 
   // 4. A retry of a landed sort is refused by the deck's guard and logs no second row.
   {

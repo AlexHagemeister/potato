@@ -97,8 +97,8 @@ export interface DeckOptions {
   /**
    * The card was on the Discover deck, dealt from this deck and pool. The write then also logs the sort to
    * deck_sort_events, in the same statement, so the log holds a row exactly when the write landed. Left out (Search,
-   * Lists, a title card, the AI connection), nothing is logged. A context that is not a mode and its pool is refused
-   * (invalid_deck_context) before anything is written.
+   * Lists, a title card, the AI connection), nothing is logged. A context that is not a mode and its pool counts as
+   * left out: the write still goes through, nothing is logged, and the reason goes to the server log.
    */
   deck?: DeckSortContext;
 }

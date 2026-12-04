@@ -318,18 +318,16 @@ describe("a save's deck context (issue 284)", () => {
     });
   });
 
-  test("refuses anything else, naming the part that is wrong", () => {
-    const refused = (deck: unknown) => {
+  test("anything else is not a context, and the problem names the part that is wrong", () => {
+    const problem = (deck: unknown) => {
       const r = validateDeckContext(deck);
-      return r.ok ? null : r.error;
+      return r.ok ? null : r.problem;
     };
-    expect(refused("for_you")).toMatchObject({ code: "invalid_deck_context" });
-    expect(refused({})).toMatchObject({ code: "invalid_deck_context", message: "deck.mode is not a discovery mode" });
-    expect(refused({ mode: "box_office", source: "popular" })).toMatchObject({ message: "deck.mode is not a discovery mode" });
-    expect(refused({ mode: "blend", source: "blend" })).toMatchObject({ message: "deck.source is not a pool" });
-    expect(refused({ mode: "blend" })).toMatchObject({ message: "deck.source is not a pool" });
-    expect(refused({ mode: "for_you", source: "popular" })).toMatchObject({
-      message: "deck.source must be deck.mode unless the mode is blend",
-    });
+    expect(problem("for_you")).toBe("deck must be an object with mode and source");
+    expect(problem({})).toBe("deck.mode is not a discovery mode");
+    expect(problem({ mode: "box_office", source: "popular" })).toBe("deck.mode is not a discovery mode");
+    expect(problem({ mode: "blend", source: "blend" })).toBe("deck.source is not a pool");
+    expect(problem({ mode: "blend" })).toBe("deck.source is not a pool");
+    expect(problem({ mode: "for_you", source: "popular" })).toBe("deck.source must be deck.mode unless the mode is blend");
   });
 });

@@ -237,12 +237,16 @@ describe("a sort is sent with the deck its card was dealt from (issue 284)", () 
     await settle();
   });
 
-  test("a card whose pool doesn't fit the mode it was dealt in is sent with no deck rather than refused", async () => {
+  test("a card whose pool doesn't fit the mode it was dealt in is still sent as dealt: whether it fits is core's call", async () => {
     store.chooseDeck({ ...DEFAULT_DECK_CHOICE, mode: "top_rated" });
     await settle();
-    // The page stub deals CARDS, all from popular, so none fits top_rated.
+    // The page stub deals CARDS, all from popular, so none fits top_rated. Core saves such a sort and logs nothing.
     store.sortCard("pass", onScreen());
-    expect(sortRequests[0].body).toEqual({ kind: "pass", title: { mediaType: "movie", tmdbId: 101 } });
+    expect(sortRequests[0].body).toEqual({
+      kind: "pass",
+      title: { mediaType: "movie", tmdbId: 101 },
+      deck: { mode: "top_rated", source: "popular" },
+    });
     answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
     await settle();
   });
