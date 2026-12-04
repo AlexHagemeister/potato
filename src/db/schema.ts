@@ -417,3 +417,65 @@ export const profilePhotos = pgTable(
     check("profile_photos_uploads_check", sql`${t.uploadsInWindow} >= 0`),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// Feedback (issue 255): what people send from the app, a bug, a snag, or a
+// wish. Only accounts with the `feedback-inbox` flag can read it
+// (core/feedback), and it never goes into GitHub: the repo is public.
+// ---------------------------------------------------------------------------
+
+/**
+ * One row per report. core/feedback owns it.
+ *
+ * text is trimmed and 1 to 2000 characters, counted as char_length counts
+ * them (code points), the same count as core/feedback/rule.ts. screen is the
+ * path of the screen the form was opened on, with no query string, or null.
+ * version is the commit the server that took the report was running
+ * (VERCEL_GIT_COMMIT_SHA), or null locally.
+ *
+ * Deleting the user deletes its reports (cascade): a report can hold personal
+ * things, and they leave with the account.
+ */
+export const feedback = pgTable(
+  "feedback",
+  {
+    id: text("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()::text`),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    screen: text("screen"),
+    version: text("version"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("feedback_created_at_idx").on(t.createdAt),
+    index("feedback_user_id_idx").on(t.userId),
+    check("feedback_text_check", sql`char_length(${t.text}) between 1 and 2000`),
+    check("feedback_screen_check", sql`${t.screen} is null or (char_length(${t.screen}) <= 200 and left(${t.screen}, 1) = '/')`),
+    check("feedback_version_check", sql`${t.version} is null or char_length(${t.version}) <= 64`),
+  ],
+);
+
+/**
+ * One row per user who has ever sent feedback: how many reports it has sent
+ * in its current day (sent_in_window since window_started_at). core/feedback
+ * owns it. It caps the reports one account sends in a day, so a stuck button
+ * can't fill the table. The count is a row of its own, raised with ON
+ * CONFLICT in the same statement that stores the report, so two sends at once
+ * can't both slip under the cap: the second waits for the first's row lock
+ * and then sees its count.
+ */
+export const feedbackQuota = pgTable(
+  "feedback_quota",
+  {
+    userId: text("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull().defaultNow(),
+    sentInWindow: integer("sent_in_window").notNull().default(0),
+  },
+  (t) => [check("feedback_quota_sent_check", sql`${t.sentInWindow} >= 0`)],
+);
