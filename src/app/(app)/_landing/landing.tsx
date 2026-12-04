@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ChoiceIcon, choiceTone } from "./choice-icon";
-import { CHOICES, CHOICES_HEADING, FRIENDS, FRIENDS_HEADING, LEAD, TAGLINE } from "./copy";
+import { CHOICES, CHOICES_HEADING, FRIENDS, FRIENDS_HEADING, inviteLine, LEAD, TAGLINE } from "./copy";
 import { ExampleCard } from "./example-card";
 
 function SectionHeading({ id, children }: { id: string; children: ReactNode }) {
@@ -22,10 +22,15 @@ function SectionHeading({ id, children }: { id: string; children: ReactNode }) {
  * bottom of the screen, outside the scroll area, so it is always on screen and
  * in thumb reach; on a wide window it sits under the tagline.
  *
+ * `inviter` is the username a friend's shared link names, for a visitor who
+ * opened that link: a line at the top says who invited them. Passed in as
+ * text the caller has already checked against the username rule (the shell
+ * reads it from the address), and shown as text. Null shows nothing.
+ *
  * It covers the whole screen, tab bar included, and scrolls inside itself
  * because the page body never scrolls (globals.css).
  */
-export function Landing({ signIn }: { signIn: ReactNode }) {
+export function Landing({ signIn, inviter = null }: { signIn: ReactNode; inviter?: string | null }) {
   return (
     <main
       data-landing
@@ -34,6 +39,14 @@ export function Landing({ signIn }: { signIn: ReactNode }) {
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="mx-auto grid w-full max-w-md grid-cols-1 gap-x-16 px-5 pt-[calc(env(safe-area-inset-top)+1.75rem)] pb-10 md:min-h-full md:max-w-5xl md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:content-center md:px-10 md:py-16">
           <header className="md:col-start-1">
+            {inviter && (
+              <p
+                data-slot="invite"
+                className="mb-5 inline-flex max-w-full items-center rounded-full bg-surface px-3.5 py-1.5 text-sm font-semibold ring-1 ring-hairline"
+              >
+                <span className="truncate">{inviteLine(inviter)}</span>
+              </p>
+            )}
             <div className="flex items-center gap-3">
               {/* The app's own icon, the same one on the home screen. */}
               {/* eslint-disable-next-line @next/next/no-img-element -- a 192px local icon; next/image adds nothing */}

@@ -208,6 +208,11 @@ export interface Friends {
   setFindableByName(userId: unknown, findable: unknown): Promise<Result<FriendSettings>>;
   /** Your settings, requests, and friends: all of them by name, and the newest few for the Friends tab's strip. */
   getFriends(userId: unknown): Promise<Result<FriendsOverview>>;
+  /**
+   * How many requests are waiting for your answer: the same people getFriends lists as `incoming`, counted, so
+   * the dot on the Friends tab (and the requests on the screen) always agree. Never your own outgoing requests.
+   */
+  countWaitingRequests(userId: unknown): Promise<Result<number>>;
   /** People who match the query. Errors: `invalid_people_query`, `username_required`. */
   searchPeople(userId: unknown, query: unknown): Promise<Result<Person[]>>;
   /**
@@ -344,6 +349,13 @@ export function createFriends(deps: {
     return ok({ me: me.value, incoming, outgoing, friends, recent });
   }
 
+  async function countWaitingRequests(userId: unknown): Promise<Result<number>> {
+    const u = await gate(userId);
+    if (!u.ok) return u;
+    const rows = await store.list(u.value, await isReleased());
+    return ok(rows.filter((r) => relationOf(r) === "incoming").length);
+  }
+
   /** The user's username, or `username_required` when they have none. */
   async function requireOwnUsername(userId: string): Promise<Result<string>> {
     const read = await store.readSettings(userId);
@@ -419,5 +431,5 @@ export function createFriends(deps: {
     });
   }
 
-  return { getFriendSettings, setDisplayName, setFindableByName, getFriends, searchPeople, act, findFriend, findByLink };
+  return { getFriendSettings, setDisplayName, setFindableByName, getFriends, countWaitingRequests, searchPeople, act, findFriend, findByLink };
 }

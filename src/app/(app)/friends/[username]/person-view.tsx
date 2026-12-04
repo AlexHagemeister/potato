@@ -10,6 +10,7 @@ import { pickFirstUsernameAction } from "../../profile/actions";
 import { UsernameForm } from "../../profile/username-form";
 import { friendAction } from "../actions";
 import ShareButton from "../share-button";
+import { setWaiting } from "../waiting";
 
 /** What the page hands this view: who the link names, or the step to pick a username first. */
 type Initial = LinkedPerson | { kind: "pick"; name: string; suggestion: string | null };
@@ -83,6 +84,8 @@ function Someone({ initial }: { initial: Person }) {
       const r = await friendAction({ username: person.username, key: person.key }, action);
       if (r.ok) {
         setPerson((p) => ({ ...p, relation: r.value.relation }));
+        // The dot on the Friends tab: an accept or a decline here answers a waiting request.
+        setWaiting(r.value.overview.incoming.length);
         // Friends now: the page shows their lists instead.
         if (r.value.relation === "friends") router.refresh();
       } else {
@@ -98,9 +101,11 @@ function Someone({ initial }: { initial: Person }) {
   }
 
   const byRelation: Record<Person["relation"], ReactNode> = {
+    // The question a shared link asks: the one thing to do here, with the one button that does it.
     none: (
       <>
-        <p className="text-muted">Not friends yet. Add them, and once they say yes you can peek at each other&apos;s lists and reviews.</p>
+        <h2 className="text-lg font-semibold">Send {person.name} a friend request?</h2>
+        <p className="mt-1 text-muted">Once they say yes, you can peek at each other&apos;s lists and reviews.</p>
         <div className="mt-4">
           <BigButton primary onClick={() => act("send")} disabled={busy}>
             Add friend

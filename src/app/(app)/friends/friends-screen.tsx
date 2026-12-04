@@ -13,6 +13,7 @@ import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions
 import ShareButton from "./share-button";
 import { FriendsStrip } from "./friends-strip";
 import TogetherList from "./together-list";
+import { refreshWaiting, setWaiting } from "./waiting";
 
 /** What a friend can see, in one line (VISION § Friends, and Alex's ruling of 2026-12-02 that friends see reviews: issue 229). */
 const WHAT_FRIENDS_SEE =
@@ -35,6 +36,14 @@ const SEARCH_PAUSE_MS = 250;
 export default function FriendsScreen({ initial, suggestion }: { initial: FriendsOverview; suggestion: string | null }) {
   // The page keys this screen by the username, so setting one (a refresh from the server) starts it afresh.
   const [overview, setOverview] = useState(initial);
+
+  // The dot on the Friends tab: this screen's requests are the same count. The overview the screen mounts with may be
+  // an old copy (Back restores this screen from the router's cache), so for that one ask the server instead; every
+  // overview this screen sets afterwards was just read, so its count goes straight to the dot.
+  useEffect(() => {
+    if (overview === initial) void refreshWaiting();
+    else setWaiting(overview.incoming.length);
+  }, [overview, initial]);
 
   // Coming back to the app: someone may have answered while it was away.
   useEffect(() => {
