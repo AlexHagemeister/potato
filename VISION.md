@@ -69,7 +69,7 @@ You can search for any title at any time. A search result opens the same card yo
 - popular
 - deep cuts (good titles fewer people know)
 - top rated
-- for you (based on your own ratings)
+- for you (based on how you've sorted and rated titles)
 
 Each new deck is a fresh deal: choosing a mode or filters does not give the same stack of cards each time.
 
@@ -148,7 +148,6 @@ Nothing in this part is built or committed. When it is time for one of these, it
 - **Swipe gestures.** Left to pass and right to watchlist, alongside or instead of the buttons, once real use shows how the buttons feel.
 - **A native mobile app,** with the web app as its spec.
 - **Richer onboarding.** A first run that asks for favorite genres or has you rate a few favorites, so "for you" works sooner.
-- **Smarter "for you."** The first version can be simple. It could grow into a real taste model.
 - **A box office mode.** Dropped for the first version because Alex does not care about it, but it could return.
 - **Per-season ratings** for series.
 
