@@ -51,7 +51,10 @@ export interface ForYouParams {
  *   deal should lean.
  * - watchlist: hand-set. Trakt's tuning users (the one dataset with watchlists) scored best at 0 and worst at 1, by a
  *   small margin, so it is halved from 0.6 to 0.3 rather than dropped.
- * - against, passed, skipped, hardCaps, draw: hand-set, as before tuning.
+ * - against, passed, skipped, hardCaps: hand-set, as before tuning.
+ * - draw: hand-set after tuning, for freshness (architecture rule 5). At 0.03 two deals shared 87% of their first 20
+ *   cards; at 0.2 they share about 48% (19% of the first 5), for about 2.5 points of recall on Letterboxd's tuning
+ *   users (15.8% to 13.4%). 0.3 shares 39% for 3.9 points.
  */
 export const FOR_YOU_PARAMS: ForYouParams = {
   creator: 0.75,
@@ -71,7 +74,7 @@ export const FOR_YOU_PARAMS: ForYouParams = {
   passed: -0.6,
   skipped: -0.15,
   hardCaps: 1,
-  draw: 0.03,
+  draw: 0.2,
 };
 
 /**

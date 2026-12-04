@@ -133,6 +133,9 @@ export async function prepare(src: Source, user: RankerUser, ctx: Pick<RankConte
   for (const s of sorted) {
     const f = await facts(src, s.key);
     if (f) factMap.set(s.key, f);
+    // Missing from the tape (TMDB's 404s are stored as null): the profile would thin out unseen, so it counts as a
+    // miss and any miss makes the bar's verdict INVALID, the same threshold as every other tape miss.
+    else if (f === undefined) misses++;
   }
   const recMap = new Map<string, PoolTitle[]>();
   for (const v of chooseVoters(sorted)) {

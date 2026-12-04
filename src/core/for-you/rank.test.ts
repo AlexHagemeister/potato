@@ -187,4 +187,35 @@ describe("what a deal fetches", () => {
     const tv = plan.filter((q) => q.kind === "credits" || q.mediaType === "tv").length;
     expect(tv).toBe(FRESH_LOOKUPS / 2);
   });
+
+  test("a media type with few rows still gets a lookup when it has one to make", () => {
+    // 30 movies (20 liked in French, 10 disliked in English, so French qualifies) and 2 series. Movies alone could
+    // fill all 8 lookups, and by share the series would get none.
+    const sorted = [
+      ...Array.from({ length: 30 }, (_, i) => seen(i + 1, i < 20 ? 10 : 1)),
+      { key: "tv:1", status: "seen" as const, rating: 10 },
+      { key: "tv:2", status: "seen" as const, rating: 10 },
+    ];
+    const f = new Map<string, TitleFacts>(
+      sorted.map((s, i) => {
+        const tv = s.key.startsWith("tv");
+        const movie = { keywords: [i % 4, 20 + (i % 3)], cast: [i % 3], directors: [i % 2], companies: [i % 2], language: i < 20 ? "fr" : "en" };
+        return [s.key, facts(tv ? { mediaType: "tv", keywords: [500], networks: [7] } : movie)];
+      }),
+    );
+    const plan = planDiscover(sorted, f, ["movie", "tv"]);
+    expect(plan.length).toBe(FRESH_LOOKUPS);
+    expect(plan.filter((q) => q.kind === "credits" || q.mediaType === "tv").length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("lookups past FRESH_LOOKUPS are ignored, whoever made them", () => {
+    const extra = Array.from({ length: FRESH_LOOKUPS + 1 }, (_, i) => ({
+      query: { mediaType: "movie" as const, kind: "keyword" as const, id: i },
+      // Only the lookup past the budget finds title 9000.
+      results: i === FRESH_LOOKUPS ? [title(9000, { voteAverage: 9.5, voteCount: 50000 })] : [title(8000 + i)],
+    }));
+    const keys = shortlistFor(input({ discovered: extra }));
+    expect(keys).not.toContain("movie:9000");
+    expect(keys).toContain("movie:8000");
+  });
 });

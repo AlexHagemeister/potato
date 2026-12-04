@@ -89,6 +89,14 @@ export function planDiscover(
     quota[i]++;
     left--;
   }
+  // A type with rows and lookups to make gets at least one slot, taken from the type with the most.
+  mediaTypes.forEach((mt, i) => {
+    if (quota[i] > 0 || counts[i] === 0 || perType.get(mt)!.length === 0) return;
+    const richest = quota.indexOf(Math.max(...quota));
+    if (quota[richest] <= 1) return;
+    quota[richest]--;
+    quota[i]++;
+  });
   const out: DiscoverQuery[] = [];
   mediaTypes.forEach((mt, i) => out.push(...perType.get(mt)!.slice(0, quota[i])));
   // Give unused slots to whichever type has lookups left.
@@ -169,7 +177,8 @@ export function buildPool(input: ForYouInput, voters: readonly SortedTitle[]): P
       entry(t)?.votes.push({ voter: v.key, place });
     });
   }
-  input.discovered.forEach((d, query) => {
+  // The lookup budget is core's: past FRESH_LOOKUPS, a caller's extra lookups are ignored.
+  input.discovered.slice(0, FRESH_LOOKUPS).forEach((d, query) => {
     const known = provenance(d.query);
     d.results.forEach((t, place) => {
       const e = entry(t);
