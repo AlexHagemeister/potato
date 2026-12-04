@@ -1,20 +1,15 @@
 import type { ReactNode } from "react";
-import { ChoiceIcon, choiceTone } from "./choice-icon";
-import { CHOICES, CHOICES_HEADING, FRIENDS, FRIENDS_HEADING, inviteLine, LEAD, TAGLINE } from "./copy";
-import { ExampleCard } from "./example-card";
-
-function SectionHeading({ id, children }: { id: string; children: ReactNode }) {
-  return (
-    <h2 id={id} className="mb-3 text-xs font-semibold tracking-wide text-muted uppercase">
-      {children}
-    </h2>
-  );
-}
+import { CHOICES_HEADING, FRIENDS, FRIENDS_HEADING, inviteLine, LEAD, TAGLINE } from "./copy";
+import { ExampleCard, ExampleChoices } from "./example-card";
+import { FriendsExample } from "./friends-example";
 
 /**
- * What a signed-out visitor sees: what Potato is, an example card, Friends as
- * the one highlight, and the four choices, with sign-in as the one action
- * (issue 145). Static: no database, no TMDB, no images but the app's own icon.
+ * What a signed-out visitor sees: what Potato is, an example card with the
+ * deck's four buttons under it, and Friends as the one highlight, with sign-in
+ * as the one action (issue 145). Static: no database, no TMDB, no images but
+ * the app's own icon. It is drawn with the app's own colors and shapes (the
+ * deck's card and buttons, the Friends tab's rows), so it looks like the app
+ * it describes.
  *
  * `signIn` is the sign-in button. It is passed in, not imported, so this page
  * stays presentation only and renders in a test without the auth client. It
@@ -25,72 +20,82 @@ function SectionHeading({ id, children }: { id: string; children: ReactNode }) {
  * `inviter` is the username a friend's shared link names, for a visitor who
  * opened that link: a line at the top says who invited them. Passed in as
  * text the caller has already checked against the username rule (the shell
- * reads it from the address), and shown as text. Null shows nothing.
+ * reads it from the address), and shown as text, with the letter its circle
+ * shows (the caller takes it from the app's avatar rule, so it matches the
+ * inviter's face in the app). Null shows nothing.
  *
  * It covers the whole screen, tab bar included, and scrolls inside itself
  * because the page body never scrolls (globals.css).
  */
-export function Landing({ signIn, inviter = null }: { signIn: ReactNode; inviter?: string | null }) {
+export function Landing({
+  signIn,
+  inviter = null,
+}: {
+  signIn: ReactNode;
+  inviter?: { username: string; letter: string } | null;
+}) {
   return (
-    <main
-      data-landing
-      className="fixed inset-0 z-50 flex flex-col bg-background"
-    >
+    <main data-landing className="fixed inset-0 z-50 flex flex-col bg-background">
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="mx-auto grid w-full max-w-md grid-cols-1 gap-x-16 px-5 pt-[calc(env(safe-area-inset-top)+1.75rem)] pb-10 md:min-h-full md:max-w-5xl md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:content-center md:px-10 md:py-16">
+        <div className="mx-auto grid w-full max-w-md grid-cols-1 gap-x-16 px-5 pt-[calc(env(safe-area-inset-top)+1.25rem)] pb-10 md:min-h-full md:max-w-5xl md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:grid-rows-[auto_auto_1fr] md:content-center md:px-10 md:py-6">
           <header className="md:col-start-1">
             {inviter && (
               <p
                 data-slot="invite"
-                className="mb-5 inline-flex max-w-full items-center rounded-full bg-surface px-3.5 py-1.5 text-sm font-semibold ring-1 ring-hairline"
+                className="mb-6 inline-flex max-w-full items-center gap-2.5 rounded-3xl bg-accent/10 py-1.5 pr-4 pl-1.5 text-sm leading-snug font-semibold ring-1 ring-accent/30"
               >
-                <span className="truncate">{inviteLine(inviter)}</span>
+                {/* The username's avatar letter, on the accent: no photo or color looked up. */}
+                <span
+                  aria-hidden
+                  className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-sm font-bold text-black uppercase"
+                >
+                  {inviter.letter}
+                </span>
+                {/* Wraps rather than cuts off: the whole sentence always shows. */}
+                <span className="min-w-0 text-balance break-words">{inviteLine(inviter.username)}</span>
               </p>
             )}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               {/* The app's own icon, the same one on the home screen. */}
               {/* eslint-disable-next-line @next/next/no-img-element -- a 192px local icon; next/image adds nothing */}
-              <img src="/icons/icon-192.png" alt="" width={44} height={44} className="size-11 rounded-xl ring-1 ring-hairline" />
-              <h1 className="text-[2.5rem] leading-none font-bold tracking-tight md:text-5xl">Potato</h1>
+              <img src="/icons/icon-192.png" alt="" width={36} height={36} className="size-9 rounded-[0.6rem] ring-1 ring-hairline" />
+              <h1 className="text-2xl leading-none font-bold tracking-tight">Potato</h1>
             </div>
-            <p className="mt-5 text-[1.375rem] leading-snug font-semibold tracking-tight text-balance md:text-3xl">{TAGLINE}</p>
-            <p className="mt-3 leading-relaxed text-pretty text-muted md:text-lg">{LEAD}</p>
+            <p className="mt-6 text-[2rem] leading-[1.1] font-bold tracking-tight text-balance md:text-5xl md:leading-[1.05]">
+              {TAGLINE}
+            </p>
+            <p className="mt-3 leading-relaxed text-pretty text-muted md:mt-4 md:text-lg">{LEAD}</p>
           </header>
 
           <div className="hidden md:col-start-1 md:mt-8 md:flex md:flex-col md:items-start md:gap-2">{signIn}</div>
 
-          <div className="mt-10 mb-4 md:col-start-2 md:row-span-4 md:row-start-1 md:my-0 md:self-center">
+          <div className="mt-8 md:col-start-2 md:row-span-3 md:row-start-1 md:mt-0 md:self-center">
             <ExampleCard />
+            <section aria-labelledby="landing-choices" className="mt-8">
+              <h2 id="landing-choices" className="mb-3 text-center text-xs font-semibold tracking-wide text-muted uppercase">
+                {CHOICES_HEADING}
+              </h2>
+              <ExampleChoices />
+            </section>
           </div>
 
           <section
             aria-labelledby="landing-friends"
-            className="mt-6 rounded-2xl bg-surface p-4 ring-1 ring-hairline md:col-start-1 md:mt-10"
+            className="relative mt-12 overflow-hidden rounded-3xl bg-surface p-5 ring-1 ring-hairline md:col-start-1 md:mt-12 md:self-start"
           >
-            <h2 id="landing-friends" className="text-lg font-semibold tracking-tight">
+            {/* A faint warm light from the top corner: the page's one highlight. */}
+            {/* A radial gradient, not a blurred circle: WebKit drew a filter blur here as a white block at narrow widths. */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -top-40 -right-32 size-88 bg-[radial-gradient(closest-side,var(--color-accent)_25%,transparent)] opacity-15"
+            />
+            <h2 id="landing-friends" className="relative text-xl font-bold tracking-tight">
               {FRIENDS_HEADING}
             </h2>
-            <p className="mt-1 text-sm leading-snug text-pretty text-muted">{FRIENDS}</p>
-          </section>
-
-          <section aria-labelledby="landing-choices" className="mt-10 md:col-start-1">
-            <SectionHeading id="landing-choices">{CHOICES_HEADING}</SectionHeading>
-            <ul className="grid gap-3 md:grid-cols-2 md:gap-x-6">
-              {CHOICES.map((c) => (
-                <li key={c.kind} className="flex items-center gap-3.5">
-                  <span
-                    aria-hidden
-                    className={`flex size-12 shrink-0 items-center justify-center rounded-2xl bg-surface-raised ${choiceTone(c.kind)}`}
-                  >
-                    <ChoiceIcon kind={c.kind} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block font-semibold">{c.label}</span>
-                    <span className="block text-sm leading-snug text-muted">{c.words}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <p className="relative mt-1.5 text-[0.9375rem] leading-snug text-pretty text-muted">{FRIENDS}</p>
+            <div className="relative mt-4">
+              <FriendsExample />
+            </div>
           </section>
         </div>
       </div>

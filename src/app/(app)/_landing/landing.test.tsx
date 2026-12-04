@@ -58,7 +58,7 @@ describe("landing page (issue 145)", () => {
 });
 
 describe("a friend's shared link (the inviter line)", () => {
-  const invited = renderToStaticMarkup(<Landing signIn={<button type="button">Sign in with Google</button>} inviter="potato_lord" />);
+  const invited = renderToStaticMarkup(<Landing signIn={<button type="button">Sign in with Google</button>} inviter={{ username: "potato_lord", letter: "p" }} />);
 
   test("names the username it is given, above the pitch", () => {
     expect(invited).toContain("@potato_lord invited you to Potato");
@@ -77,7 +77,7 @@ describe("a friend's shared link (the inviter line)", () => {
   });
 
   test("whatever it is given is text, never markup", () => {
-    const odd = renderToStaticMarkup(<Landing signIn={null} inviter={"<b>x</b>"} />);
+    const odd = renderToStaticMarkup(<Landing signIn={null} inviter={{ username: "<b>x</b>", letter: "<" }} />);
     expect(odd).not.toContain("<b>x</b>");
   });
 });
