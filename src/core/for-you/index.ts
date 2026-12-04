@@ -15,4 +15,4 @@ export * from "./types";
 export { buildProfile, detailValues, profileScore, profileStats, signalWeight, DETAIL_KINDS, type DetailKind, type Profile } from "./profile";
 export { buildPool, chooseVoters, planDiscover, queryKey, shortlistPool, type Pool, type PoolEntry } from "./pool";
 export { dealForYou, rankForYou, scoreCandidates, shortlistFor } from "./rank";
-export { anchorQueries, tasteScores, type TasteCandidate } from "./similar";
+export { tasteScores, type TasteCandidate } from "./similar";

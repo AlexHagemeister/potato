@@ -209,7 +209,7 @@ export const tmdbCache = pgTable(
  * Nothing here is about a user: one row per title, shared by every account, and no taste or score derived from
  * anyone's rows is stored (each deal computes its profile). TMDB's terms cap caching at six months, so a row is
  * never read past FACTS_MAX_AGE_MS, and the daily cron refreshes the titles someone has sorted and deletes the rest
- * before then (src/core/tmdb/facts-maintenance.ts).
+ * before then (maintainTitleFacts in src/core/title-facts/index.ts).
  *
  * Person, keyword, network and company values are TMDB ids. cast_ids holds the top-billed cast in billing order.
  */

@@ -68,7 +68,6 @@ export const TASTE_WEIGHT = 1;
 
 /**
  * The taste profile's TMDB budget per row, on a cold cache (a warm one sends none): facts for the user's sorted
- * titles (strongest first) and the viewed title, the widening lookups (anchorQueries: a director or creator, a
- * keyword), and facts for the shortlist. No new request starts after `gatherMs`.
+ * titles (strongest first) and facts for the shortlist. No new request starts after `gatherMs`.
  */
-export const TASTE_BUDGET = { sortedFacts: 8, anchorLookups: 2, shortlistFacts: DETAILS_CAP, concurrency: 8, gatherMs: 3000 } as const;
+export const TASTE_BUDGET = { sortedFacts: 8, shortlistFacts: DETAILS_CAP, concurrency: 8, gatherMs: 3000 } as const;

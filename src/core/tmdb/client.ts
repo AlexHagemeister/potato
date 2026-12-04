@@ -4,7 +4,7 @@
 
 import type { CacheEntry, CachePick, CacheStore } from "../cache/cache-store";
 import { mapWithConcurrency } from "../concurrency";
-import { queryKey, type DiscoverQuery } from "../for-you";
+import type { DiscoverQuery } from "../for-you/types";
 import { formatTitleKey } from "../title-id";
 import type { Candidate, MediaType, TitleId } from "../types";
 import {
@@ -17,7 +17,7 @@ import {
   TMDB_TTL_MS,
   TMDB_YEAR_RANGE,
 } from "./constants";
-import { compactFacts, discoverByPath, discoverResults, factsPath, personCreditsPath, personCreditsResults, type StoredFacts } from "./facts";
+import { compactFacts, discoverByPath, discoverResults, factsPath, personCreditsPath, personCreditsResults, type StoredFacts, queryKey } from "./facts";
 import { MemoryTitleFactsStore, type TitleFactsStore } from "./facts-store";
 import { buildPath, tmdbGet, type FetchFn, type Params, type SleepFn } from "./http";
 import {
@@ -556,7 +556,8 @@ export function createTmdbClient(options: TmdbClientOptions) {
    * Titles' facts (the For You ranker's raw details, issue 284), keyed by formatTitleKey: the stored row when it is
    * younger than FACTS_MAX_AGE_MS (TMDB's six-month cap), else fetched within `budget`, in the order given (put the
    * titles that matter most first), and stored. A title TMDB doesn't know, or whose lookup failed or was not
-   * reached, is absent. A failing store is a miss: TMDB still answers, and nothing is stored.
+   * reached, is absent. One TMDB answered 404 for is remembered for TMDB_TTL_MS.factsMissing and not asked again
+   * until then. A failing store is a miss: TMDB still answers, and nothing is stored.
    */
   async function titleFacts(ids: readonly TitleId[], budget: FetchBudget): Promise<BatchRead<StoredFacts>> {
     const unique = [...new Map(ids.map((id) => [formatTitleKey(id), id])).values()];
@@ -575,8 +576,28 @@ export function createTmdbClient(options: TmdbClientOptions) {
       if (row && row.fetchedAt.getTime() > oldest) found.set(formatTitleKey(id), row.facts);
       else misses.push(id);
     }
-    const fetched = await fetchAndStoreFacts(misses, budget, found);
+    const unknown = await knownMissing(misses);
+    const fetched = await fetchAndStoreFacts(
+      misses.filter((id) => !unknown.has(formatTitleKey(id))),
+      budget,
+      found,
+    );
     return { found, fetched };
+  }
+
+  const missingKey = (id: TitleId) => cacheKey("facts-missing", factsPath(id));
+
+  /** Which of these titles TMDB answered 404 for lately (TMDB_TTL_MS.factsMissing), by title key. */
+  async function knownMissing(ids: readonly TitleId[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    if (ids.length === 0) return out;
+    const keys = ids.map(missingKey);
+    const many = await readCacheEntries(keys);
+    for (const [i, id] of ids.entries()) {
+      const entry = many ? many.get(keys[i]) : await readCacheEntry<boolean>(keys[i]);
+      if (entry?.fresh) out.add(formatTitleKey(id));
+    }
+    return out;
   }
 
   /** Fetches and stores these titles' facts within `budget`, adding each to `into`. Returns how many requests it sent. */
@@ -585,7 +606,10 @@ export function createTmdbClient(options: TmdbClientOptions) {
     const sent = await withinBudget(ids, budget, async (id) => {
       try {
         const facts = await fetchFacts(id);
-        if (!facts) return;
+        if (!facts) {
+          await writeCache(missingKey(id), true, TMDB_TTL_MS.factsMissing);
+          return;
+        }
         into.set(formatTitleKey(id), facts);
         fresh.push({ id, row: { facts, fetchedAt: now() } });
       } catch (err) {

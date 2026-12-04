@@ -1,7 +1,6 @@
 // The For You taste profile on the "You might also like" row (for-you-v2, issue 284).
 
 import { describe, expect, test } from "bun:test";
-import { queryKey, type DiscoverQuery } from "../for-you";
 import { detailsFor, NOW, summary } from "../deck-service/test-fakes";
 import { MemoryRatingsStore } from "../imdb/ratings";
 import type { TasteRow } from "../library/queries";
@@ -47,13 +46,14 @@ interface TasteWorld {
   recs: TitleSummary[];
   facts: Record<string, StoredFacts>;
   rows: TasteRow[];
-  discover?: Record<string, TitleSummary[]>;
   rowsThrow?: boolean;
+  /** The facts read that throws (1 is the profile's, 2 the re-rank's). */
+  factsThrowOn?: number;
 }
 
 function service(w: TasteWorld) {
-  const calls = { facts: 0, discover: [] as string[] };
-  const all = [...w.recs, ...Object.values(w.discover ?? {}).flat()];
+  const calls = { facts: 0 };
+  const all = w.recs;
   const ratings = new Map(all.map((t) => [detailsFor(t).imdbId!, { rating: 7.5, votes: 20_000 }]));
   const svc = createSimilarService({
     now: () => NOW,
@@ -85,13 +85,10 @@ function service(w: TasteWorld) {
       tmdb: {
         titleFacts: async (ids) => {
           calls.facts++;
+          if (calls.facts === w.factsThrowOn) throw new Error("facts store down");
           const found = new Map<string, StoredFacts>();
           for (const id of ids) if (w.facts[formatTitleKey(id)]) found.set(formatTitleKey(id), w.facts[formatTitleKey(id)]);
           return { found, fetched: 0 };
-        },
-        discoverLists: async (queries: readonly DiscoverQuery[]) => {
-          calls.discover.push(...queries.map(queryKey));
-          return { found: new Map(queries.map((q) => [queryKey(q), w.discover?.[queryKey(q)] ?? []])), fetched: 0 };
         },
       },
     },
@@ -131,16 +128,11 @@ describe("similarTitles with the taste profile", () => {
     const r = await svc.similarTitles(USER, VIEWED);
     expect(r.ok && r.value.map(formatTitleKey)).toEqual(["movie:20", "movie:21"]);
     expect(calls.facts).toBe(0);
-    expect(calls.discover).toEqual([]);
   });
 
-  test("widened by the viewed title's director the user loves most and a keyword they like", async () => {
-    const w = base(true);
-    w.discover = { "movie:crew:500": [summary("movie", 30, { tmdbVoteCount: 500 })], "movie:keyword:900": [] };
-    const { svc, calls } = service(w);
-    const r = await svc.similarTitles(USER, VIEWED);
-    expect(calls.discover).toEqual(["movie:crew:500", "movie:keyword:900"]);
-    expect(r.ok && r.value.map(formatTitleKey)).toContain("movie:30");
+  test("flag on: the row holds only TMDB's recommendations for the title, re-ranked", async () => {
+    const titles = await row_(base(true));
+    expect([...titles].sort()).toEqual(["movie:20", "movie:21"]);
   });
 
   test("a failing taste read leaves the row as it is without it", async () => {
@@ -148,6 +140,16 @@ describe("similarTitles with the taste profile", () => {
     console.warn = () => {};
     try {
       expect(await row_({ ...base(true), rowsThrow: true })).toEqual(["movie:20", "movie:21"]);
+    } finally {
+      console.warn = warn;
+    }
+  });
+
+  test("a failing re-rank leaves the row as it is without it", async () => {
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      expect(await row_({ ...base(true), factsThrowOn: 2 })).toEqual(["movie:20", "movie:21"]);
     } finally {
       console.warn = warn;
     }

@@ -9,7 +9,7 @@ import { isAuthorizedCronRequest } from "@/core/cron-auth";
 import { createPostgresRatingsLoadTarget, loadImdbRatings } from "@/core/imdb";
 import { runDailyJob } from "@/core/imdb/daily-job";
 import { sweepLeftoverPhotos } from "@/core/photos";
-import { FACTS_UPKEEP, maintainAppTitleFacts } from "@/core/title-facts";
+import { maintainAppTitleFacts } from "@/core/title-facts";
 
 export const runtime = "nodejs";
 // Run on every invocation; never serve a cached response to the cron.
@@ -28,7 +28,7 @@ export async function GET(request: Request) {
     loadRatings: () => loadImdbRatings({ target: createPostgresRatingsLoadTarget() }),
     cacheStore: new PostgresCacheStore(),
     sweepPhotos: sweepLeftoverPhotos,
-    maintainFacts: async (timeoutMs) => ({ ...(await maintainAppTitleFacts(Math.min(timeoutMs, FACTS_UPKEEP.timeoutMs))) }),
+    maintainFacts: async (stopStartingAfterMs) => ({ ...(await maintainAppTitleFacts(stopStartingAfterMs)) }),
     budgetMs: maxDuration * 1000,
   });
   return Response.json(body, { status });

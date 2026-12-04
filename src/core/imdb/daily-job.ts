@@ -19,8 +19,13 @@ export const DAILY_JOB_MIN_PURGE_MS = 1_000;
 /** The longest the photo sweep may take. */
 export const PHOTO_SWEEP_TIMEOUT_MS = 30_000;
 
-/** The longest the title_facts upkeep may take. Its own bound (FACTS_UPKEEP.timeoutMs) is passed in by the route. */
-export const FACTS_UPKEEP_TIMEOUT_MS = 90_000;
+/**
+ * The longest the title_facts upkeep may take, a hard cap (a timer, as for the photo sweep). It starts no TMDB
+ * request after this less FACTS_UPKEEP_WRAP_UP_MS, which leaves time for requests in flight (3.5 s each at most)
+ * and the final write.
+ */
+export const FACTS_UPKEEP_TIMEOUT_MS = 60_000;
+export const FACTS_UPKEEP_WRAP_UP_MS = 10_000;
 
 /** What the title_facts upkeep did, or why it failed. */
 export type FactsUpkeepResult = ({ ok: true } & Record<string, number | boolean>) | { ok: false; error: string };
@@ -34,10 +39,10 @@ export interface DailyJobDeps {
   /** Deletes photo blobs no row names and returns how many (core/photos sweepLeftoverPhotos). Left out: no sweep. */
   sweepPhotos?: () => Promise<number>;
   /**
-   * The title_facts upkeep (core/title-facts maintainAppTitleFacts), given the time it may take; it starts no TMDB
-   * request after that. Left out: no upkeep.
+   * The title_facts upkeep (core/title-facts maintainAppTitleFacts), given how long it may keep starting TMDB
+   * requests. The job stops waiting for it at its hard cap. Left out: no upkeep.
    */
-  maintainFacts?: (timeoutMs: number) => Promise<Record<string, number>>;
+  maintainFacts?: (stopStartingAfterMs: number) => Promise<Record<string, number>>;
   /** The function's whole time budget (the route's maxDuration), in ms. */
   budgetMs: number;
   now?: () => number;
@@ -66,15 +71,21 @@ async function runPhotoSweep(sweep: () => Promise<number>, timeoutMs: number): P
   }
 }
 
-async function runFactsUpkeep(maintain: (timeoutMs: number) => Promise<Record<string, number>>, timeoutMs: number): Promise<FactsUpkeepResult> {
+async function runFactsUpkeep(maintain: (stopStartingAfterMs: number) => Promise<Record<string, number>>, timeoutMs: number): Promise<FactsUpkeepResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
+  });
   try {
-    const outcome = await maintain(timeoutMs);
+    const outcome = await Promise.race([maintain(Math.max(0, timeoutMs - FACTS_UPKEEP_WRAP_UP_MS)), timeout]);
     console.log("title facts upkeep", outcome);
     return { ok: true, ...outcome };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     console.error(`TITLE FACTS UPKEEP FAILED: ${error}`, err);
     return { ok: false, error };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -121,7 +132,7 @@ export async function runDailyJob({ loadRatings, cacheStore, sweepPhotos, mainta
       out.titleFacts = { ok: false, error: `skipped: only ${Math.max(0, leftForFacts)} ms left in the budget` };
       console.error(`TITLE FACTS UPKEEP FAILED: ${out.titleFacts.error}`);
     } else {
-      // The upkeep stops starting requests at its timeout; one in flight finishes by its own deadline (3.5 s).
+      // A hard cap: the upkeep stops starting requests FACTS_UPKEEP_WRAP_UP_MS before it, and the job stops waiting at it.
       out.titleFacts = await runFactsUpkeep(maintainFacts, Math.min(FACTS_UPKEEP_TIMEOUT_MS, leftForFacts));
     }
   }

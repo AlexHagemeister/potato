@@ -37,6 +37,11 @@ export const TMDB_TTL_MS = {
   recommendationLists: 7 * DAY_MS,
   /** Discover by one detail value and a person's combined credits, for the For You ranker and the similar row. */
   discoverBy: 3 * DAY_MS,
+  /**
+   * A title TMDB answered 404 for when its facts were asked (issue 284): remembered, so a deal or a row does not ask
+   * again on every call. A day, since a title TMDB has removed rarely comes back, and the nightly backfill retries it.
+   */
+  factsMissing: 1 * DAY_MS,
 } as const;
 
 /**

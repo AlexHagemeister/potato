@@ -15,16 +15,17 @@
 // one-row probe of the ratings table when it finds nothing).
 //
 // For accounts with the for-you-v2 flag (issue 284), the For You taste profile
-// re-ranks the row (TASTE_WEIGHT), and widens it with up to two lookups by what
-// the viewed title shares with the user's taste (anchorQueries): within
-// TASTE_BUDGET, so at most 8 + 1 + 2 + 40 = 51 more on a cold cache, none
-// started after TASTE_BUDGET.gatherMs.
+// re-ranks the row's shortlist (TASTE_WEIGHT): within TASTE_BUDGET, so at most
+// 8 + 40 = 48 more facts lookups on a cold cache, none started after
+// TASTE_BUDGET.gatherMs. The row takes no candidates from outside TMDB's
+// recommendations for the title: the shortlist is cut by closeness to the
+// title, which only TMDB's order defines.
 //
 // Dependencies are injected, so tests run with fakes. index.ts wires the real ones.
 
 import { createVisibilityCheck } from "../deck/build-deck";
 import { toSorted } from "../deck-service/for-you";
-import { anchorQueries, buildProfile, chooseVoters, FOR_YOU_PARAMS, tasteScores, type SortedTitle } from "../for-you";
+import { buildProfile, chooseVoters, FOR_YOU_PARAMS, tasteScores, type SortedTitle } from "../for-you";
 import type { TasteRow } from "../library/queries";
 import { getRatingsForFilter, type RatingsDatasetProbe, type RatingsStore } from "../imdb/ratings";
 import { fail, ok, validateUserId, type Result } from "../result";
@@ -59,7 +60,7 @@ export interface SimilarServiceDeps {
    */
   taste?: {
     isOn(userId: string): Promise<boolean>;
-    tmdb: Pick<TmdbClient, "titleFacts" | "discoverLists">;
+    tmdb: Pick<TmdbClient, "titleFacts">;
     getUserTasteRows(userId: string): Promise<Result<TasteRow[]>>;
     /** Milliseconds, for the time limit. */
     clock?: () => number;
@@ -93,7 +94,7 @@ export function createSimilarService(deps: SimilarServiceDeps) {
 
     const pages = Array.from({ length: SIMILAR_REC_PAGES }, (_, i) => i + 1);
     // Read alongside the rest. Failing only leaves the row as it is without the taste profile.
-    const tasteRead = (deps.taste ? readTaste(deps.taste, u.value, viewed) : Promise.resolve(null)).catch((err: unknown) => {
+    const tasteRead = (deps.taste ? readTaste(deps.taste, u.value) : Promise.resolve(null)).catch((err: unknown) => {
       console.warn("similar: the taste profile failed, ranking without it:", err);
       return null;
     });
@@ -116,9 +117,7 @@ export function createSimilarService(deps: SimilarServiceDeps) {
       .slice(0, Math.max(1, first.totalPages))
       .flatMap((p) => p?.results ?? []);
     if (fromTmdb.length === 0) return ok([]);
-    const taste = await tasteRead;
-    // The taste lookups' titles follow TMDB's own, so they count as less close.
-    const recommendations = taste ? [...fromTmdb, ...taste.widened] : fromTmdb;
+    const recommendations = fromTmdb;
 
     const favoriteRefs = liked.value.filter((f) => formatTitleKey(f) !== viewedKey).slice(0, FAVORITE_COUNT);
     // Details through lookupTitles, which reads the 7-day details cache and never refreshes streaming
@@ -141,7 +140,15 @@ export function createSimilarService(deps: SimilarServiceDeps) {
     });
 
     let candidates = shortlist({ viewed, recommendations, favorites, visible: createVisibilityCheck(states.value, clock()) });
-    if (taste) candidates = await taste.rerank(candidates);
+    const taste = await tasteRead;
+    if (taste) {
+      const plain = candidates;
+      // Failing only leaves the row ranked without the taste profile.
+      candidates = await taste.rerank(plain).catch((err: unknown) => {
+        console.warn("similar: the taste re-rank failed, ranking without it:", err);
+        return plain;
+      });
+    }
 
     const found = await tmdb.lookupTitles(candidates.map((c) => c.summary));
     const details = new Map<string, FoundDetails>();
@@ -160,10 +167,10 @@ export function createSimilarService(deps: SimilarServiceDeps) {
   }
 
   /**
-   * The taste profile for this row, or null when the flag is off or the user has no rows: the titles that widen the
-   * row, and a re-rank of its shortlist. Any lookup failing only leaves out what it would have added.
+   * The taste profile for this row, or null when the flag is off or the user has no rows: a re-rank of its
+   * shortlist. Any lookup failing only leaves out what it would have added.
    */
-  async function readTaste(taste: NonNullable<SimilarServiceDeps["taste"]>, userId: string, viewed: TitleId) {
+  async function readTaste(taste: NonNullable<SimilarServiceDeps["taste"]>, userId: string) {
     if (!(await taste.isOn(userId))) return null;
     const rows = await taste.getUserTasteRows(userId);
     if (!rows.ok || rows.value.length === 0) return null;
@@ -171,18 +178,12 @@ export function createSimilarService(deps: SimilarServiceDeps) {
     const deadlineAt = clockMs() + TASTE_BUDGET.gatherMs;
     const budget = (limit: number): FetchBudget => ({ limit, concurrency: TASTE_BUDGET.concurrency, deadlineAt, clock: clockMs });
     const sorted: SortedTitle[] = toSorted(rows.value);
-    const viewedKey = formatTitleKey(viewed);
-    // The viewed title first, then the strongest signals.
+    // The strongest signals first.
     const strongest = chooseVoters(sorted).map((s) => parseTitleKey(s.key)!);
-    const read = await taste.tmdb.titleFacts([viewed, ...strongest], budget(1 + TASTE_BUDGET.sortedFacts));
+    const read = await taste.tmdb.titleFacts(strongest, budget(TASTE_BUDGET.sortedFacts));
     const facts = new Map<string, StoredFacts>(read.found);
     const profile = buildProfile(sorted, facts, FOR_YOU_PARAMS);
-    const viewedFacts = facts.get(viewedKey);
-    const queries = viewedFacts ? anchorQueries(viewedKey, viewedFacts, profile).slice(0, TASTE_BUDGET.anchorLookups) : [];
-    const lists = queries.length > 0 ? await taste.tmdb.discoverLists(queries, budget(queries.length)) : null;
-    const widened = lists ? [...lists.found.values()].flat() : [];
     return {
-      widened,
       rerank: async (candidates: Shortlisted[]): Promise<Shortlisted[]> => {
         const more = await taste.tmdb.titleFacts(candidates.map((c) => c.summary), budget(TASTE_BUDGET.shortlistFacts));
         for (const [key, f] of more.found) facts.set(key, f);

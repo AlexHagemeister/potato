@@ -20,10 +20,11 @@ import { PostgresTitleFactsStore } from "../tmdb/postgres-facts-store";
 import type { TitleId } from "../types";
 
 /**
- * The nightly upkeep's bounds: titles fetched per night (refreshes first, then backfill), requests in flight at
- * once (gentle on TMDB, which publishes no rate limit), and the longest it may run.
+ * The nightly upkeep's bounds: titles fetched per night (refreshes first, then backfill) and requests in flight at
+ * once (gentle on TMDB, which publishes no rate limit). How long it may run is the daily job's
+ * FACTS_UPKEEP_TIMEOUT_MS.
  */
-export const FACTS_UPKEEP = { perNight: 400, concurrency: 4, timeoutMs: 60_000 } as const;
+export const FACTS_UPKEEP = { perNight: 400, concurrency: 4 } as const;
 
 /** Fetches this title's facts when the account has the for-you-v2 flag and none are stored. Never throws. */
 export async function noteSortedTitle(userId: string, ref: TitleId): Promise<void> {

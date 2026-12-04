@@ -59,15 +59,17 @@ export interface RankedDealInput {
   now: Date;
   /** The deck's shuffle seed, or null for the ranked order with no draw (tests). */
   shuffleSeed: string | null;
-  /** Whether this deck has already dealt the title (by key). */
+  /** Whether this deck has already dealt the title, or passed it over (by key). */
   dealtBefore: (key: string) => boolean;
   stats: DeckStats;
 }
 
 export interface RankedDeal {
   cards: DeckPageCard[];
-  /** Keys of the titles this page dealt, in order. */
+  /** Keys of the titles this page dealt as cards, in order. */
   dealt: string[];
+  /** Keys of the titles this page passed over (details failed, or a filter only details can check refused them). */
+  passed: string[];
   /** True when the deal has no title left to deal after this page. */
   done: boolean;
 }
@@ -206,6 +208,19 @@ export async function dealRanked(deps: RankedDealDeps, input: RankedDealInput): 
   if (failures >= DETAILS_OUTAGE_MIN_FAILURES && failures * 2 > tried.length) {
     throw new Error(`getDeck: ${failures} of ${tried.length} TMDB details lookups failed, so the deck cannot move forward`);
   }
+  // "On my services" leaves out a title whose availability is unknown (its providers lookup failed with nothing
+  // cached). When that is most of the page, together with details failures, it is a providers outage: throw before
+  // the cursor moves, as the stream path does, so the client retries rather than passing over titles that are fine.
+  if (filters.onMyServices) {
+    let unknownProviders = 0;
+    for (const d of details.values()) if (d.providersByCountry === null) unknownProviders++;
+    const unplaceable = failures + unknownProviders;
+    if (unknownProviders > 0 && unplaceable >= DETAILS_OUTAGE_MIN_FAILURES && unplaceable * 2 > tried.length) {
+      throw new Error(
+        `getDeck: streaming availability is unknown for ${unknownProviders} of ${tried.length} titles and ${failures} details lookups failed, so "on my services" can't be applied`,
+      );
+    }
+  }
   const cardImdbIds = [...details.values()].flatMap((d) => (d.imdbId ? [d.imdbId] : []));
   const ratingMap = cardImdbIds.length > 0 ? await deps.lookupRatings(cardImdbIds) : new Map<string, ImdbRating>();
   if (ratingMap === "unavailable" && typeof filters.minImdbRating === "number") {
@@ -214,18 +229,23 @@ export async function dealRanked(deps: RankedDealDeps, input: RankedDealInput): 
   const fullMatch = createFilterMatcher(filters, providerIds);
   const cards: DeckPageCard[] = [];
   const dealt: string[] = [];
+  const passed: string[] = [];
   let used = 0;
   for (const key of tried) {
     if (cards.length === FOR_YOU_V2.batch) break;
     used++;
-    // Passed over on this page (failed details or a filter): remembered as dealt, so later pages move past it.
-    dealt.push(key);
     const d = details.get(key);
-    if (!d || !fullMatch(toCandidate(d, d, ratingMap, country))) continue;
+    // Passed over on this page (failed details or a filter): remembered apart from the cards, so later pages look
+    // further down the deal.
+    if (!d || !fullMatch(toCandidate(d, d, ratingMap, country))) {
+      passed.push(key);
+      continue;
+    }
+    dealt.push(key);
     const card = buildCard({ details: d, imdb: imdbState(d.imdbId, ratingMap), country, userProviderIds: providerIds, userState: null });
     cards.push({ ...card, source: "for_you" });
   }
   stats.pools.for_you = { taken: shortlist.length, enriched: details.size, dealt: cards.length };
   // The shortlist is the best DETAILS_CAP of the pool. When it was full, the next call's holds the next titles.
-  return { cards, dealt, done: used >= order.length && shortlist.length < DETAILS_CAP };
+  return { cards, dealt, passed, done: used >= order.length && shortlist.length < DETAILS_CAP };
 }

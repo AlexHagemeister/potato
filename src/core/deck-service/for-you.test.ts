@@ -95,6 +95,25 @@ async function page(w: FakeWorld, request: Parameters<typeof rankedDeck>[1] = {}
   return { page: result.value, calls };
 }
 
+/** Every page of a deck until it ends (or `limit` pages), with how many pages in a row came back empty at most. */
+async function drain(make: () => FakeWorld, request: Parameters<typeof rankedDeck>[1] = {}, limit = 40) {
+  const keys: string[] = [];
+  let cursor: string | null | undefined = undefined;
+  let emptyRun = 0;
+  let longestEmptyRun = 0;
+  let pages = 0;
+  do {
+    const next = await page(make(), { ...request, ...(cursor ? { cursor } : {}) });
+    const p = next.page as Extract<DeckPage, { kind: "cards" }>;
+    const cards = cardsOf(p);
+    keys.push(...keysOf(cards));
+    emptyRun = cards.length === 0 ? emptyRun + 1 : 0;
+    longestEmptyRun = Math.max(longestEmptyRun, emptyRun);
+    cursor = p.nextCursor;
+  } while (cursor && ++pages < limit);
+  return { keys, longestEmptyRun, ended: !cursor };
+}
+
 describe("getDeck, For You by the new ranker", () => {
   test("deals a small batch of For You cards, led by titles like the ones the user loved", async () => {
     const { page: p, calls } = await page(world({ ranked: rankedWorld() }));
@@ -203,12 +222,59 @@ describe("getDeck, For You by the new ranker", () => {
     expect(calls.stats[0].detailLookups).toBeLessThanOrEqual(FOR_YOU_V2.cardLookups);
   });
 
+  test("an expired Skip comes back into the deal; one not yet expired stays hidden", async () => {
+    const make = (skipUntil: Date) => () => {
+      const rw = rankedWorld();
+      rw.rows.push(row(101, "skipped", null, { skipUntil, updatedAt: NOW }));
+      return world({ ranked: rw, shuffleSeed: "seedA" });
+    };
+    const expired = await drain(make(new Date(NOW.getTime() - 24 * 60 * 60 * 1000)));
+    expect(expired.ended).toBe(true);
+    expect(expired.keys).toContain("movie:101");
+    const active = await drain(make(new Date(NOW.getTime() + 24 * 60 * 60 * 1000)));
+    expect(active.ended).toBe(true);
+    expect(active.keys.length).toBeGreaterThan(0);
+    expect(active.keys).not.toContain("movie:101");
+  });
+
+  test("a sparse filter only details can check reaches every match across many pages, never stalling or repeating", async () => {
+    // 200 titles the user would like; only every twelfth has an IMDb rating over the minimum.
+    const titles = range("movie", 1001, 200);
+    const make = () => {
+      const rw = rankedWorld();
+      for (const id of [1, 2, 3, 4, 5, 6]) rw.recs[`movie:${id}`] = titles;
+      for (const t of titles) rw.facts[formatTitleKey(t)] = facts("movie", { directors: [500], keywords: [900], imdbId: `tt${t.tmdbId}` });
+      const w = world({ ranked: rw, shuffleSeed: "seedA" });
+      const ratings = new Map([["tt9999999", { rating: 5, votes: 10 }]]);
+      for (const t of titles) {
+        w.details[formatTitleKey(t)] = detailsFor(t, { imdbId: `tt${t.tmdbId}` });
+        ratings.set(`tt${t.tmdbId}`, { rating: t.tmdbId % 12 === 0 ? 8 : 6, votes: 5000 });
+      }
+      w.ratings = ratings;
+      return w;
+    };
+    const matches = titles.filter((t) => t.tmdbId % 12 === 0).map(formatTitleKey);
+    const { keys, longestEmptyRun } = await drain(make, { filters: { minImdbRating: 7.5 } });
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const k of keys) expect(matches).toContain(k);
+    expect([...keys].sort()).toEqual([...matches].sort());
+    // The Discover screen gives up after six empty pages in a row (MAX_EMPTY_PAGES).
+    expect(longestEmptyRun).toBeLessThan(6);
+  });
+
   describe("failures", () => {
     muteWarnings();
 
     test("every list lookup failing throws, so the client retries instead of reading an empty deck", async () => {
       const { service } = fakeService(world({ ranked: rankedWorld({ listsDown: true }) }));
       await expect(service.getDeck(USER, { mode: "for_you" })).rejects.toThrow("every For You list lookup failed");
+    });
+
+    test("on my services, availability unknown for most of a page throws, so the client retries", async () => {
+      const w = world({ ranked: rankedWorld(), settings: { country: "US", providerIds: [8] } });
+      for (const t of range("movie", 101, 40)) w.details[formatTitleKey(t)] = detailsFor(t, { providersByCountry: null });
+      const { service } = fakeService(w);
+      await expect(service.getDeck(USER, { mode: "for_you", filters: { onMyServices: true } })).rejects.toThrow("streaming availability is unknown");
     });
 
     test("a cursor from the other path is refused, so a flag change restarts the deck once", async () => {
@@ -226,13 +292,17 @@ describe("getDeck, For You by the new ranker", () => {
       if (!flipped.result.ok) expect(flipped.result.error.code).toBe("invalid_deck_query");
     });
 
-    test("a tampered dealt list is refused", async () => {
-      const bad = Buffer.from(JSON.stringify({ v: 3, m: "for_you", f: "{}", c: "abc", s: [], d: ["not a hash!"] })).toString("base64url");
+    test("a tampered dealt or passed-over list is refused", async () => {
+      const cursor = (o: object) => Buffer.from(JSON.stringify({ v: 3, m: "for_you", f: "{}", c: "abc", s: [], d: [], p: "", ...o })).toString("base64url");
+      expect(typeof decodeCursor(cursor({}))).toBe("object");
+      const bad = cursor({ d: ["not a hash!"] });
       expect(typeof decodeCursor(bad)).toBe("string");
-      const tooMany = Buffer.from(
-        JSON.stringify({ v: 3, m: "for_you", f: "{}", c: "abc", s: [], d: Array.from({ length: FOR_YOU_V2.dealtMemory + 1 }, () => "abcdefghij") }),
-      ).toString("base64url");
+      const tooMany = cursor({ d: Array.from({ length: FOR_YOU_V2.dealtMemory + 1 }, () => "abcdefghij") });
       expect(typeof decodeCursor(tooMany)).toBe("string");
+      expect(typeof decodeCursor(cursor({ p: "abcde" }))).toBe("string");
+      expect(typeof decodeCursor(cursor({ p: "abc!ef" }))).toBe("string");
+      expect(typeof decodeCursor(cursor({ p: "abcdef".repeat(FOR_YOU_V2.passedMemory + 1) }))).toBe("string");
+      expect(typeof decodeCursor(cursor({ p: undefined }))).toBe("string");
     });
   });
 });

@@ -81,6 +81,7 @@ import {
   decodeCursor,
   encodeCursor,
   dealtHash,
+  passedHash,
   fingerprint,
   seedStreamHash,
   streamId,
@@ -450,8 +451,9 @@ export function createDeckService(deps: DeckServiceDeps) {
 
     const shuffleSeed = cursor ? cursor.shuffleSeed : (askedSeed ?? newShuffleSeed());
     if (shuffleSeed !== null && !isShuffleSeed(shuffleSeed)) throw new Error("getDeck: newShuffleSeed returned a bad shuffle seed");
-    const before = cursor?.ranked?.dealt ?? [];
-    const dealtSet = new Set(before);
+    const before = cursor?.ranked ?? { dealt: [], passed: [] };
+    const dealtSet = new Set(before.dealt);
+    const passedSet = new Set(before.passed);
     const stats: DeckStats = { listLookups: 0, detailLookups: 0, pools: {} };
     const deal = await dealRanked(
       { tmdb: ranked.tmdb, lookupRatings },
@@ -463,7 +465,7 @@ export function createDeckService(deps: DeckServiceDeps) {
         country,
         now,
         shuffleSeed,
-        dealtBefore: (key) => dealtSet.has(dealtHash(userId, key)),
+        dealtBefore: (key) => dealtSet.has(dealtHash(userId, key)) || passedSet.has(passedHash(userId, key)),
         stats,
       },
     );
@@ -475,7 +477,10 @@ export function createDeckService(deps: DeckServiceDeps) {
           context,
           shuffleSeed,
           positions: new Map(),
-          ranked: { dealt: [...before, ...deal.dealt.map((key) => dealtHash(userId, key))].slice(-FOR_YOU_V2.dealtMemory) },
+          ranked: {
+            dealt: [...before.dealt, ...deal.dealt.map((key) => dealtHash(userId, key))].slice(-FOR_YOU_V2.dealtMemory),
+            passed: [...before.passed, ...deal.passed.map((key) => passedHash(userId, key))].slice(-FOR_YOU_V2.passedMemory),
+          },
         });
     deps.onStats?.(stats);
     return ok({ kind: "cards", cards: deal.cards, nextCursor });

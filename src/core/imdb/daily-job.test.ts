@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { CACHE_PURGE_GRACE_MS } from "../cache";
-import { DAILY_JOB_RESPONSE_MARGIN_MS, FACTS_UPKEEP_TIMEOUT_MS, runDailyJob } from "./daily-job";
+import { DAILY_JOB_RESPONSE_MARGIN_MS, FACTS_UPKEEP_TIMEOUT_MS, FACTS_UPKEEP_WRAP_UP_MS, runDailyJob } from "./daily-job";
 import { ImdbLoadGuardError, type LoadImdbRatingsResult } from "./loader";
 
 const LOAD = { linesRead: 5, rowsKept: 4, belowMinVotes: 1, malformed: 0, rowsWritten: 4, durationMs: 12 } as LoadImdbRatingsResult;
@@ -142,7 +142,7 @@ describe("runDailyJob", () => {
     });
     expect(ran.status).toBe(200);
     expect(ran.body.titleFacts).toEqual({ ok: true, expired: 1, unsorted: 0, refreshed: 4, backfilled: 2 });
-    expect(given).toBe(FACTS_UPKEEP_TIMEOUT_MS);
+    expect(given).toBe(FACTS_UPKEEP_TIMEOUT_MS - FACTS_UPKEEP_WRAP_UP_MS);
 
     const failed = await runDailyJob({
       loadRatings: async () => LOAD,
@@ -155,5 +155,23 @@ describe("runDailyJob", () => {
     expect(failed.status).toBe(200);
     expect(failed.body.titleFacts).toEqual({ ok: false, error: "tmdb down" });
     expect(errors).toEqual(["TITLE FACTS UPKEEP FAILED: tmdb down"]);
+  });
+
+  test("a title facts upkeep that stalls is cut off at its cap (here the time left), and the 200 is still sent", async () => {
+    const store = recordingStore(async () => 0);
+    // Every step after the load "starts" 1200 ms over the response margin, so the upkeep gets 1200 ms.
+    let t = 0;
+    const now = () => (t++ === 0 ? 0 : BUDGET - DAILY_JOB_RESPONSE_MARGIN_MS - 1_200);
+    const start = Date.now();
+    const ran = await runDailyJob({
+      loadRatings: async () => LOAD,
+      cacheStore: store,
+      maintainFacts: () => new Promise(() => {}), // never settles
+      budgetMs: BUDGET,
+      now,
+    });
+    expect(Date.now() - start).toBeLessThan(5_000);
+    expect(ran.status).toBe(200);
+    expect(ran.body.titleFacts).toEqual({ ok: false, error: "timed out after 1200 ms" });
   });
 });

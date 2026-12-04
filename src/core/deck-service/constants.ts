@@ -116,8 +116,12 @@ export const MAX_HIDDEN_CHECK = 100;
  *   about this plus one request deadline (3.5 s) plus the cards' details, well inside the client's 30 s page timeout.
  * - cardLookups: details lookups for one page's cards. With "on my services" or a minimum IMDb rating, which need
  *   the details, a page takes up to this many from the deal to find `batch` that pass.
- * - dealtMemory: titles a deck remembers having dealt (in its cursor), so a later page never repeats them. Sorted
- *   titles leave the pool anyway; this covers the ones still queued on the screen.
+ * - dealtMemory: cards a deck remembers having dealt (in its cursor), so a later page never repeats them. Sorted
+ *   titles leave the pool anyway; this covers the ones still queued on the screen, a few pages at most.
+ * - passedMemory: titles a deck remembers having passed over (their details failed, or a filter only details can
+ *   check refused them), so a later page looks further down the deal instead of looking them up again. Kept apart
+ *   from dealtMemory and larger, since a sparse filter passes over up to cardLookups titles a page: 300 is twenty
+ *   such pages, deeper than most pools. Stored as short hashes in one string, about 2.4 KB of cursor when full.
  */
 export const FOR_YOU_V2 = {
   batch: 5,
@@ -128,4 +132,5 @@ export const FOR_YOU_V2 = {
   gatherMs: 4000,
   cardLookups: 15,
   dealtMemory: 60,
+  passedMemory: 300,
 } as const;

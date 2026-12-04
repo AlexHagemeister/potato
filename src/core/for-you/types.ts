@@ -90,7 +90,8 @@ export interface ForYouInput {
   /**
    * Which candidates may be dealt, besides "not sorted, of a dealt media type, MIN_VOTES or more". The app passes
    * the deck's filters (genre, era) and the titles already dealt in this deck, so the shortlist fills with titles
-   * that can be dealt. Defaults to every candidate.
+   * that can be dealt. Defaults to every candidate. When set, it also decides whether a skipped title comes back
+   * (without it, every sorted title is left out).
    */
   dealable?: (t: PoolTitle) => boolean;
 }

@@ -10,7 +10,8 @@
 // - A person's combined credits: the route to series by a person, which TV
 //   discover lacks.
 
-import { PROFILE_CAST, type DiscoverQuery, type TitleFacts } from "../for-you";
+// Types only: the TMDB module depends on no ranker code.
+import type { DiscoverQuery, TitleFacts } from "../for-you/types";
 import { formatTitleKey } from "../title-id";
 import type { MediaType, TitleId } from "../types";
 import { TMDB_LANGUAGE } from "./constants";
@@ -41,13 +42,23 @@ type Raw = Record<string, unknown>;
 const arr = (v: unknown): Raw[] => (Array.isArray(v) ? (v.filter((x) => typeof x === "object" && x !== null) as Raw[]) : []);
 const posInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 const ids = (v: unknown): number[] => [...new Set(arr(v).flatMap((x) => (posInt(x.id) ? [x.id] : [])))];
+/** Top-billed cast kept in a title's facts: at least what the ranker's profile reads (for-you's PROFILE_CAST). */
+export const FACTS_CAST_KEPT = 8;
+
+/** A stable string for a discover lookup: its cache key here, and its key for the ranker and the bench. */
+export function queryKey(q: DiscoverQuery): string {
+  if (q.kind === "credits") return `credits:${q.person}`;
+  if (q.kind === "language") return `${q.mediaType}:language:${q.code}`;
+  return `${q.mediaType}:${q.kind}:${q.id}`;
+}
+
 const codes = (v: unknown[]): string[] => [...new Set(v.filter((c): c is string => typeof c === "string" && /^[A-Z]{2}$/.test(c)))];
 
 /**
  * A title's facts from its details answer (factsPath). Movies: directors from the crew. Series: the creators.
  * Writers are the crew credited as Screenplay, Writer or Novel. Cast keeps the first `castKept` in billing order.
  */
-export function compactFacts(id: TitleId, raw: Raw, castKept: number = PROFILE_CAST): StoredFacts {
+export function compactFacts(id: TitleId, raw: Raw, castKept: number = FACTS_CAST_KEPT): StoredFacts {
   const movie = id.mediaType === "movie";
   const credits = (movie ? raw.credits : raw.aggregate_credits) as Raw | undefined;
   const crew = arr(credits?.crew);

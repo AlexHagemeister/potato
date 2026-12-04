@@ -1,5 +1,5 @@
 // The TitleFactsStore backed by the title_facts table (issue 284), plus the
-// reads and deletes the daily cron's upkeep needs (facts-maintenance.ts).
+// reads and deletes the daily cron's upkeep needs (maintainTitleFacts in src/core/title-facts/index.ts).
 // Single statements over the HTTP driver.
 
 import { and, asc, eq, inArray, lt, or, sql } from "drizzle-orm";

@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { MemoryCacheStore } from "../cache/cache-store";
 import { createTmdbClient, type FetchBudget } from "./client";
 import { FACTS_MAX_AGE_MS, TMDB_TTL_MS } from "./constants";
-import { compactFacts, discoverByPath, FACTS_KEYWORDS_MAX, personCreditsResults } from "./facts";
+import { PROFILE_CAST } from "../for-you";
+import { compactFacts, discoverByPath, FACTS_CAST_KEPT, FACTS_KEYWORDS_MAX, personCreditsResults } from "./facts";
 import { MemoryTitleFactsStore } from "./facts-store";
 import { json, notFound, scriptedFetch, status } from "./test-fixtures";
 
@@ -73,6 +74,10 @@ function setup(routes: Parameters<typeof scriptedFetch>[0]) {
 }
 
 describe("compactFacts", () => {
+  test("keeps at least the cast the ranker's profile reads", () => {
+    expect(FACTS_CAST_KEPT).toBeGreaterThanOrEqual(PROFILE_CAST);
+  });
+
   test("a movie: directors from the crew, writers by job, capped cast and keywords, collection and IMDb id", () => {
     const f = compactFacts({ mediaType: "movie", tmdbId: 603 }, movieRaw(603));
     expect(f.directors).toEqual([9339]);
@@ -168,6 +173,19 @@ describe("titleFacts", () => {
     const { client } = setup({ "/movie/1": notFound, "/movie/2": status(500) });
     const read = await quietly(() => client.titleFacts([{ mediaType: "movie", tmdbId: 1 }, { mediaType: "movie", tmdbId: 2 }], WIDE));
     expect(read.found.size).toBe(0);
+  });
+
+  test("a title TMDB answered 404 for is not asked again for a day; the nightly refresh still asks", async () => {
+    const { client, calls, advance } = setup({ "/movie/1": notFound });
+    const id = [{ mediaType: "movie" as const, tmdbId: 1 }];
+    await client.titleFacts(id, WIDE);
+    const again = await client.titleFacts(id, WIDE);
+    expect(again.fetched).toBe(0);
+    expect(calls).toHaveLength(1);
+    advance(DAY + 1);
+    expect((await client.titleFacts(id, WIDE)).fetched).toBe(1);
+    expect(await client.refreshTitleFacts(id, WIDE)).toBe(0);
+    expect(calls).toHaveLength(3);
   });
 
   test("refreshTitleFacts fetches again whatever is stored", async () => {
