@@ -102,6 +102,11 @@ export interface SearchOverlayParts {
   inputRef: RefObject<HTMLInputElement | null>;
   /** In the box's row, after the box: the overlay's way out. */
   trailing: ReactNode;
+  /**
+   * Places the two parts: the box's row, and what answers it. `results` is null while the box is empty, so the screen
+   * search was pulled down over shows instead of a prompt to search.
+   */
+  frame: (box: ReactNode, results: ReactNode | null) => ReactNode;
 }
 
 /** The kept results, if they answer the query this screen arrived with and their statuses can be brought up to date. */
@@ -441,47 +446,49 @@ export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; 
     }
   }
 
-  const body = (
-    <>
-      <form
-        role="search"
-        onSubmit={(e) => {
-          e.preventDefault();
-          (document.activeElement as HTMLElement | null)?.blur();
-        }}
-        className="sticky top-0 z-10 -mx-4 flex items-center gap-2 bg-background px-4 pb-3"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl bg-surface px-3">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-muted" aria-hidden>
-            <circle cx="11" cy="11" r="6.5" />
-            <path d="m20 20-4.2-4.2" />
-          </svg>
-          <input
-            type="search"
-            inputMode="search"
-            enterKeyHint="search"
-            aria-label="Search movies and series"
-            placeholder="Movies and series"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            maxLength={SEARCH_QUERY_MAX_LENGTH}
-            value={query}
-            onChange={(e) => edit(e.target.value)}
-            className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
-            ref={overlay?.inputRef}
-          />
-          {query && (
-            <button type="button" aria-label="Clear search" onClick={() => edit("")} className="-mr-1 h-11 px-2 text-muted">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
-                <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-              </svg>
-            </button>
-          )}
-        </div>
-        {overlay?.trailing}
-      </form>
+  const box = (
+    <form
+      role="search"
+      onSubmit={(e) => {
+        e.preventDefault();
+        (document.activeElement as HTMLElement | null)?.blur();
+      }}
+      className="sticky top-0 z-10 -mx-4 flex items-center gap-2 bg-background px-4 pb-3"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl bg-surface px-3">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-muted" aria-hidden>
+          <circle cx="11" cy="11" r="6.5" />
+          <path d="m20 20-4.2-4.2" />
+        </svg>
+        <input
+          type="search"
+          inputMode="search"
+          enterKeyHint="search"
+          aria-label="Search movies and series"
+          placeholder="Movies and series"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          maxLength={SEARCH_QUERY_MAX_LENGTH}
+          value={query}
+          onChange={(e) => edit(e.target.value)}
+          className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
+          ref={overlay?.inputRef}
+        />
+        {query && (
+          <button type="button" aria-label="Clear search" onClick={() => edit("")} className="-mr-1 h-11 px-2 text-muted">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
+              <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+            </svg>
+          </button>
+        )}
+      </div>
+      {overlay?.trailing}
+    </form>
+  );
 
+  const results = (
+    <>
       {view.kind === "idle" && <Message title="Find any movie or series">Add it to your Watchlist, or rate something you just watched.</Message>}
       {view.kind === "loading" && <RowsSkeleton />}
       {view.kind === "error" && view.reason === "invalid" && (
@@ -534,11 +541,12 @@ export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; 
     </>
   );
 
-  if (overlay) return body;
+  if (overlay) return overlay.frame(box, view.kind === "idle" ? null : results);
   return (
     <Screen>
       <ScreenTitle>Search</ScreenTitle>
-      {body}
+      {box}
+      {results}
     </Screen>
   );
 }

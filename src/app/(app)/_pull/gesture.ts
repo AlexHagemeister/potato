@@ -1,8 +1,9 @@
 // The pull that opens search (issue 252), as a pure step function: the
 // browser's touch events go in, and out comes the pull's state and whether a
-// release opens (or closes) search. The listener in pull-search.tsx only
-// measures the screen and feeds this, so every rule of the gesture is here
-// and unit-tested.
+// release opens (or closes) search. revealFor turns a pull into how far the
+// screen slides down to show the search bar above it. The listener in
+// pull-search.tsx only measures the screen and feeds this, so every rule of
+// the gesture is here and unit-tested.
 //
 // The same steps run both ways: down on a main screen opens search, and up on
 // search's empty box closes it.
@@ -85,9 +86,18 @@ export function pullStep(state: Pull, event: PullEvent, direction: PullDirection
   }
 }
 
-/** How far along a pull is, from 0 to 1, for the indicator that follows the finger. */
-export function pullProgress(state: Pull): number {
-  return state.kind === "pulling" ? Math.min(1, state.distance / PULL_OPEN) : 0;
+/** Past the bar's own height, the screen moves this much per pixel of finger: the pull meets some resistance. */
+export const PULL_RESISTANCE = 0.4;
+
+/**
+ * How far down the screen sits for a pull, in pixels, with `bar` the height of the search bar it reveals. The finger
+ * leads by PULL_SLOP (the gesture waits that long to decide what it is), then the screen follows it one to one until
+ * the bar is fully out, and moves slower past that.
+ */
+export function revealFor(state: Pull, bar: number): number {
+  if (state.kind !== "pulling") return 0;
+  const followed = Math.max(0, state.distance - PULL_SLOP);
+  return followed <= bar ? followed : bar + (followed - bar) * PULL_RESISTANCE;
 }
 
 /** The four tab screens answer the pull (issue 252). A title card, a friend's lists, and the Search page do not. */

@@ -55,7 +55,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       <RefreshPrompt version={deployedVersion(process.env)} />
       {/* Its magnifier row, where there is no touch input, sits above the screen. The rest of it floats over. */}
       {pullSearch && <ExtraShell />}
-      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+      {/* data-slot: what a pull down slides out of the way to show the search bar above it. */}
+      <div data-slot="screen" className="flex min-h-0 flex-1 flex-col">
+        {children}
+      </div>
       <TabBar extra={friendsTab} noSearch={pullSearch} />
       {/* Signed in only. Each layers over the tab, which loads underneath as usual, and only one shows at a time:
           the home-screen prompt (issue 138) opens first, What's new (issue 231) waits until it is closed, and

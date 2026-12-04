@@ -87,7 +87,8 @@ export function TabBar({ extra = false, noSearch = false }: { extra?: boolean; n
     <nav
       aria-label="Main"
       inert={covered}
-      className="shrink-0 border-t border-hairline bg-bar pb-[env(safe-area-inset-bottom)]"
+      // Where search opens by a pull, the screen slides down under the bar, so the bar sits above it.
+      className={`shrink-0 border-t border-hairline bg-bar pb-[env(safe-area-inset-bottom)] ${noSearch ? "relative z-10" : ""}`}
     >
       <ul className="flex h-[var(--tab-bar-height)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
         {TABS.filter((tab) => !(noSearch && tab.href === "/search")).map((tab) => {
