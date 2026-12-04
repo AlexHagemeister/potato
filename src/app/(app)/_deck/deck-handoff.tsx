@@ -27,26 +27,39 @@ const POSTER = '[data-slot="card-frame"] article > :first-child';
 
 /** How long the stack may keep moving while the poster decodes, before the flip goes ahead anyway. */
 export const HOLD_MS = 400;
+/** How far the stack must have faded in for the card to flip out of it. Below this the card just fades in. */
+export const FLIP_FROM_OPACITY = 0.5;
 /** How long each kind of handoff runs, matching its CSS in globals.css (the flip's delay plus its turn). */
 const RUN_MS = { flip: 140 + 380 + 40, fade: 150 + 40, cross: 180 + 40 } as const;
 
 type Step = "hold" | keyof typeof RUN_MS;
 export type Handoff = { key: string; step: Step };
 
-export function useDeckHandoff(stage: RefObject<HTMLDivElement | null>, loading: boolean, cardKey: string | null) {
-  const [run, setRun] = useState(0);
-  const [wasLoading, setWasLoading] = useState(loading);
-  const [hand, setHand] = useState<Handoff | null>(null);
-  // Adjusted while rendering, so the frame where the card first shows already holds the handoff.
-  if (loading !== wasLoading) {
-    setWasLoading(loading);
-    if (loading) {
-      setRun((r) => r + 1);
-      setHand(null);
-    } else if (cardKey) setHand({ key: cardKey, step: "hold" });
+/** What the handoff remembers between renders: whether the deck was waiting, which wait this is, and the handoff. */
+export type HandoffState = { wasLoading: boolean; run: number; hand: Handoff | null };
+
+/**
+ * The handoff's state for this render, from the last one: a wait ending on a card starts a handoff for that card, a new
+ * wait drops it and counts a new run, and a handoff whose card is no longer on top is dropped for good. So a sort
+ * during the handoff shows the next card with the usual cut, and that card coming back (an Undo, a failed save) cuts
+ * too, instead of replaying the handoff. Returns `prev` itself when nothing changes.
+ */
+export function adjustHandoff(prev: HandoffState, loading: boolean, cardKey: string | null): HandoffState {
+  if (loading !== prev.wasLoading) {
+    if (loading) return { wasLoading: true, run: prev.run + 1, hand: null };
+    return { wasLoading: false, run: prev.run, hand: cardKey ? { key: cardKey, step: "hold" } : null };
   }
-  // Bound to the card it delivered: a sort during the handoff shows the next card with the usual cut.
-  const active = hand && hand.key === cardKey ? hand : null;
+  if (prev.hand && prev.hand.key !== cardKey) return { ...prev, hand: null };
+  return prev;
+}
+
+export function useDeckHandoff(stage: RefObject<HTMLDivElement | null>, loading: boolean, cardKey: string | null) {
+  const [state, setState] = useState<HandoffState>(() => ({ wasLoading: loading, run: 0, hand: null }));
+  // Adjusted while rendering, so the frame where the card first shows already holds the handoff.
+  const next = adjustHandoff(state, loading, cardKey);
+  if (next !== state) setState(next);
+  const { run, hand: active } = next;
+  const setHand = (update: (h: Handoff | null) => Handoff | null) => setState((s) => ({ ...s, hand: update(s.hand) }));
   const step = active?.step ?? null;
 
   useLayoutEffect(() => {
@@ -58,13 +71,15 @@ export function useDeckHandoff(stage: RefObject<HTMLDivElement | null>, loading:
     }
     if (!root) return;
     const shown = root.querySelector<HTMLElement>(LOADING.shown);
-    const visible = shown !== null && Number(getComputedStyle(shown).opacity) > 0.05;
+    const opacity = shown === null ? 0 : Number(getComputedStyle(shown).opacity);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!visible || reduced) {
-      // Before paint, from what is on screen now (only the DOM knows whether the motion had shown): the card shows at
-      // once and fades in.
+    // The flip only from a stack that is mostly in. A load that ends as the stack starts to fade in, just past the quiet
+    // second, has shown next to nothing, so its card fades in at once, with no hold for the poster.
+    if (opacity < FLIP_FROM_OPACITY || reduced) {
+      // Before paint, from what is on screen now (only the DOM knows whether the motion had shown).
+      const next: Step = reduced && opacity > 0.05 ? "cross" : "fade";
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setHand({ key: active.key, step: visible ? "cross" : "fade" });
+      setHand(() => ({ key: active.key, step: next }));
       return;
     }
     let cancelled = false;

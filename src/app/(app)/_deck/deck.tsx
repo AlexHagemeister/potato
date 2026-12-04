@@ -293,30 +293,30 @@ export function Deck({
             <LoadingCard mode={choice.mode} />
           </div>
         )}
-      {card ? (
-        <>
-          {/*
-            A frame around the card, not keyed by it, so it stays from card to card. A layer of the shell can sit in
-            it over the top of the poster and scroll with the card, clear of the title, the IMDb rating, and the four
-            buttons (_shell/extra-layer.tsx). It adds nothing to the layout.
-          */}
-          <div data-slot="card-frame" className="relative">
-            <CardView key={titleKey(card)} card={card} />
-          </div>
-          {/*
-            Below everything else on the card, like a title screen's Reviews (Alex's ruling on PR 233). It loads after
-            the card and sits under it, so the card and the four buttons never wait for it or move (VISION invariant
-            4). Not keyed by the card: it stays mounted from card to card and reads the queued cards together.
-          */}
-          {extra && <Reviews yours={null} more={<ExtraReviews title={card} ahead={state.queue.cards.slice(1)} />} />}
-        </>
-      ) : (
-        <Body
-          view={view as Exclude<DeckView, { kind: "card" }>}
-          filters={filterNote}
-          onClearFilters={() => chooseDeck({ ...choice, filters: { ...DEFAULT_FILTER_CHOICE, genres: [] } })}
-        />
-      )}
+        {card ? (
+          <>
+            {/*
+              A frame around the card, not keyed by it, so it stays from card to card. A layer of the shell can sit in
+              it over the top of the poster and scroll with the card, clear of the title, the IMDb rating, and the four
+              buttons (_shell/extra-layer.tsx). It adds nothing to the layout.
+            */}
+            <div data-slot="card-frame" className="relative">
+              <CardView key={titleKey(card)} card={card} />
+            </div>
+            {/*
+              Below everything else on the card, like a title screen's Reviews (Alex's ruling on PR 233). It loads after
+              the card and sits under it, so the card and the four buttons never wait for it or move (VISION invariant
+              4). Not keyed by the card: it stays mounted from card to card and reads the queued cards together.
+            */}
+            {extra && <Reviews yours={null} more={<ExtraReviews title={card} ahead={state.queue.cards.slice(1)} />} />}
+          </>
+        ) : (
+          <Body
+            view={view as Exclude<DeckView, { kind: "card" }>}
+            filters={filterNote}
+            onClearFilters={() => chooseDeck({ ...choice, filters: { ...DEFAULT_FILTER_CHOICE, genres: [] } })}
+          />
+        )}
       </div>
 
       {seenCard && (
