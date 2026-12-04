@@ -1,6 +1,6 @@
 // The landing page's words, in one place so the page, the link preview image
 // (src/app/opengraph-image.tsx), and the tests read the same text. Taken from VISION.md's own sentences where
-// they fit ("What Potato is", "The deck", "Your lists"). Plain and short: no
+// they fit ("What Potato is", "The deck", "Friends"). Plain and short: no
 // pricing, no sign-up pitch.
 
 export const TAGLINE = "Decide what to watch, one card at a time.";
@@ -11,24 +11,19 @@ export type ChoiceKind = "pass" | "skip" | "watchlist" | "seen";
 
 /** The four card buttons, in the deck's order, with a few words on each. */
 export const CHOICES: readonly { kind: ChoiceKind; label: string; words: string }[] = [
-  { kind: "pass", label: "Pass", words: "You don't want to watch it." },
-  { kind: "skip", label: "Skip", words: "Not ready to decide. It comes back later." },
+  { kind: "pass", label: "Pass", words: "Not for you." },
+  { kind: "skip", label: "Skip", words: "Not sure yet. It comes back later." },
   { kind: "watchlist", label: "Watchlist", words: "You want to watch it." },
-  { kind: "seen", label: "Seen it", words: "You've watched it. Rate it, and review it if you like." },
+  { kind: "seen", label: "Seen it", words: "Rate it, and review it if you like." },
 ];
 
 export const CHOICES_HEADING = "One tap per card";
 
-export const BUILDS_HEADING = "What builds up";
+export const FRIENDS_HEADING = "Better with friends";
 
-/** What the calls build over time (VISION "What Potato is", "Your lists"). */
-export const BUILDS: readonly { label: string; words: string }[] = [
-  { label: "Watchlist", words: "Everything you want to watch." },
-  { label: "Seen", words: "What you've watched, with your ratings and reviews." },
-  { label: "Passed", words: "What you said no to, in case you change your mind." },
-];
-
-export const BUILDS_FOOTNOTE = "Every choice can be undone, and your lists follow you across devices.";
+/** The page's one highlight, under the example card (VISION "Friends"). */
+export const FRIENDS =
+  "Add friends by username. See what they've rated and reviewed, and the titles on both your Watchlists, ready for a night in.";
 
 /**
  * The example card. Made up on purpose: a drawn poster, an invented title,

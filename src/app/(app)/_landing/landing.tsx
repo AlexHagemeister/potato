@@ -1,14 +1,6 @@
 import type { ReactNode } from "react";
 import { ChoiceIcon, choiceTone } from "./choice-icon";
-import {
-  BUILDS,
-  BUILDS_FOOTNOTE,
-  BUILDS_HEADING,
-  CHOICES,
-  CHOICES_HEADING,
-  LEAD,
-  TAGLINE,
-} from "./copy";
+import { CHOICES, CHOICES_HEADING, FRIENDS, FRIENDS_HEADING, LEAD, TAGLINE } from "./copy";
 import { ExampleCard } from "./example-card";
 
 function SectionHeading({ id, children }: { id: string; children: ReactNode }) {
@@ -20,8 +12,8 @@ function SectionHeading({ id, children }: { id: string; children: ReactNode }) {
 }
 
 /**
- * What a signed-out visitor sees: what Potato is, an example card, the four
- * choices, and what builds up from them, with sign-in as the one action
+ * What a signed-out visitor sees: what Potato is, an example card, Friends as
+ * the one highlight, and the four choices, with sign-in as the one action
  * (issue 145). Static: no database, no TMDB, no images but the app's own icon.
  *
  * `signIn` is the sign-in button. It is passed in, not imported, so this page
@@ -58,6 +50,16 @@ export function Landing({ signIn }: { signIn: ReactNode }) {
             <ExampleCard />
           </div>
 
+          <section
+            aria-labelledby="landing-friends"
+            className="mt-6 rounded-2xl bg-surface p-4 ring-1 ring-hairline md:col-start-1 md:mt-10"
+          >
+            <h2 id="landing-friends" className="text-lg font-semibold tracking-tight">
+              {FRIENDS_HEADING}
+            </h2>
+            <p className="mt-1 text-sm leading-snug text-pretty text-muted">{FRIENDS}</p>
+          </section>
+
           <section aria-labelledby="landing-choices" className="mt-10 md:col-start-1">
             <SectionHeading id="landing-choices">{CHOICES_HEADING}</SectionHeading>
             <ul className="grid gap-3 md:grid-cols-2 md:gap-x-6">
@@ -76,19 +78,6 @@ export function Landing({ signIn }: { signIn: ReactNode }) {
                 </li>
               ))}
             </ul>
-          </section>
-
-          <section aria-labelledby="landing-builds" className="mt-10 md:col-start-1">
-            <SectionHeading id="landing-builds">{BUILDS_HEADING}</SectionHeading>
-            <ul className="divide-y divide-hairline overflow-hidden rounded-2xl bg-surface">
-              {BUILDS.map((b) => (
-                <li key={b.label} className="px-4 py-3">
-                  <span className="block font-semibold">{b.label}</span>
-                  <span className="block text-sm leading-snug text-muted">{b.words}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-3 text-sm leading-snug text-muted">{BUILDS_FOOTNOTE}</p>
           </section>
         </div>
       </div>
