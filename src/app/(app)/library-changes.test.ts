@@ -6,6 +6,7 @@ import {
   getServerPendingTitles,
   getServerReadAgainVersion,
   MARK_MS,
+  msSinceTitleWrite,
   noteTitleChange,
   READ_AGAIN_MS,
   startTitleChange,
@@ -251,5 +252,16 @@ describe("whenTitleWritesSettled (issue 294)", () => {
     expect(await settled(waiting)).toBe(false);
     second();
     expect(await settled(waiting)).toBe(true);
+  });
+});
+
+describe("msSinceTitleWrite (issue 294)", () => {
+  test("is 0 while a write is on its way, then counts from when it settled", () => {
+    const finish = startTitleChange(arrival);
+    expect(msSinceTitleWrite()).toBe(0);
+    finish();
+    const since = msSinceTitleWrite();
+    expect(since).toBeGreaterThanOrEqual(0);
+    expect(since).toBeLessThan(1000);
   });
 });
