@@ -105,11 +105,36 @@ img {
 }
 
 /*
- * The deck's loading card (src/app/(app)/_deck/loading-card.tsx). Its words fade in, and a soft sheen sweeps across
- * the poster's place while it waits. `.loading-delayed` holds the working words and the sheen back for one second
- * (WORKING_AFTER_MS in loading-card.tsx), with no JavaScript, so they show on a full load before the app hydrates.
- * Under reduced motion the words just appear, still after that second, and the sheen is off.
+ * The deck's loading card (src/app/(app)/_deck/loading-card.tsx), ported from the prototype Alex approved: card backs
+ * in motion over a small caption. Discover riffles three backs; For you deals a hand of three into a fan.
+ *
+ * `.loading-delayed` holds the whole thing back for one second (WORKING_AFTER_MS in loading-card.tsx: keep the two the
+ * same), with no JavaScript, so it shows on a full load before the app hydrates. Its fade is an ease-in, so a load that
+ * ends just after the second shows next to nothing. Only transform, opacity and z-index steps are animated. Under
+ * reduced motion everything still waits the second, then shows as a still stack with the words.
  */
+.loading-delayed {
+  --ease-lift: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-swing: cubic-bezier(0.65, 0, 0.35, 1);
+  animation: loading-arrive 0.7s ease-in 1s both;
+}
+
+@keyframes loading-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The long wait's note fades in under the caption. */
+.loading-words {
+  animation: loading-words-in 0.6s ease-in;
+}
+
 @keyframes loading-words-in {
   from {
     opacity: 0;
@@ -119,37 +144,212 @@ img {
   }
 }
 
-.loading-words {
-  animation: loading-words-in 0.6s ease-in;
+.loading-stage {
+  position: relative;
+  width: 132px;
+  aspect-ratio: 2 / 3;
+  margin-top: -28px;
 }
 
-.loading-delayed {
-  animation: loading-words-in 0.6s ease-in 1s both;
+/* The card back: a raised face, a hairline edge, an inset gold frame, and the gold film reel. */
+.loading-back {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background:
+    radial-gradient(120% 80% at 30% 15%, rgb(255 255 255 / 0.06), transparent 60%),
+    linear-gradient(165deg, #26262b 0%, #1a1a1e 55%, #141417 100%);
+  border: 1px solid rgb(255 255 255 / 0.08);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.05) inset,
+    0 14px 28px -10px rgb(0 0 0 / 0.75),
+    0 2px 6px rgb(0 0 0 / 0.4);
+  will-change: transform;
 }
 
-@keyframes loading-sheen {
-  from {
-    transform: translateX(-100%);
+.loading-back::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 7px;
+  border: 1px solid rgb(245 196 81 / 0.22);
+}
+
+.loading-back svg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 62%;
+  filter: drop-shadow(0 3px 6px rgb(0 0 0 / 0.45));
+  transform: translate(-50%, -50%);
+}
+
+.loading-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 64px;
+  text-align: center;
+}
+
+.loading-caption-title {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: #a1a1a7;
+}
+
+.loading-caption-note {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+/* The ellipsis breathes: three dots that light in turn, instead of a pasted "…". */
+.loading-dots span {
+  display: inline-block;
+  animation: loading-dot 1.4s ease-in-out infinite;
+  opacity: 0.25;
+}
+
+.loading-dots span:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.loading-dots span:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+@keyframes loading-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
   }
-  to {
-    transform: translateX(100%);
+  30% {
+    opacity: 1;
   }
 }
 
-.loading-sheen {
-  background: linear-gradient(100deg, transparent 20%, rgb(255 255 255 / 0.12) 50%, transparent 80%);
-  animation: loading-sheen 1.6s ease-in-out infinite;
+/*
+ * A. Riffle (Discover: "Shuffling the deck"). Three backs cycle front to back. The front card slips out to the right,
+ * arcs over, and tucks in behind. One card moves at a time; the other two settle forward.
+ */
+.loading-riffle .loading-back {
+  animation: loading-riffle 2.7s var(--ease-swing) infinite;
+}
+
+.loading-riffle .loading-back:nth-child(2) {
+  animation-delay: -0.9s;
+}
+
+.loading-riffle .loading-back:nth-child(3) {
+  animation-delay: -1.8s;
+}
+
+@keyframes loading-riffle {
+  0% {
+    transform: translate(0, 0) rotate(-2deg);
+    z-index: 3;
+  }
+  22% {
+    transform: translate(0, 0) rotate(-2deg);
+    z-index: 3;
+  }
+  40% {
+    transform: translate(78%, -10%) rotate(14deg);
+    z-index: 3;
+  }
+  41% {
+    transform: translate(78%, -10%) rotate(14deg);
+    z-index: 1;
+  }
+  58% {
+    transform: translate(10%, -6%) rotate(6deg);
+    z-index: 1;
+  }
+  66% {
+    transform: translate(10%, -6%) rotate(6deg);
+    z-index: 1;
+  }
+  88% {
+    transform: translate(5%, -3%) rotate(2deg);
+    z-index: 2;
+  }
+  100% {
+    transform: translate(0, 0) rotate(-2deg);
+    z-index: 3;
+  }
+}
+
+/*
+ * B. Deal (For you: "Dealing picks for you"). Cards are dealt in from below, one at a time, into a soft fan; then the
+ * fan gathers and lifts away, and the next hand is dealt.
+ */
+.loading-deal .loading-back {
+  opacity: 0;
+  animation: loading-deal 3.2s var(--ease-lift) infinite;
+}
+
+.loading-deal .loading-back:nth-child(1) {
+  --r: -11deg;
+  --x: -34%;
+  animation-delay: 0s;
+}
+
+.loading-deal .loading-back:nth-child(2) {
+  --r: 0deg;
+  --x: 0%;
+  animation-delay: 0.16s;
+}
+
+.loading-deal .loading-back:nth-child(3) {
+  --r: 11deg;
+  --x: 34%;
+  animation-delay: 0.32s;
+}
+
+@keyframes loading-deal {
+  0% {
+    opacity: 0;
+    transform: translate(0, 70%) rotate(0deg) scale(0.92);
+  }
+  10% {
+    opacity: 1;
+  }
+  24% {
+    opacity: 1;
+    transform: translate(var(--x), 0) rotate(var(--r)) scale(1);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(var(--x), 0) rotate(var(--r)) scale(1);
+  }
+  84% {
+    opacity: 1;
+    transform: translate(0, -4%) rotate(0deg) scale(0.98);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(0, -16%) rotate(0deg) scale(0.96);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .loading-words {
-    animation: none;
-  }
   /* Still held back for the second, then shown at once. */
   .loading-delayed {
     animation-duration: 1ms;
   }
-  .loading-sheen {
-    display: none;
+  .loading-back,
+  .loading-dots span,
+  .loading-words {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+  .loading-riffle .loading-back:nth-child(2) {
+    transform: translate(5%, -3%) rotate(2deg);
+  }
+  .loading-riffle .loading-back:nth-child(3) {
+    transform: translate(10%, -6%) rotate(6deg);
   }
 }
