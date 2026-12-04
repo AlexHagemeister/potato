@@ -25,8 +25,8 @@ A card scrolls vertically. From top to bottom it shows:
 - the genres, and the runtime (movie) or number of seasons (series)
 - the IMDb rating
 - a short synopsis
-- where you can stream it in your country, with your own services highlighted
 - the trailer, which plays inside the card and can go fullscreen
+- where you can stream it in your country, with your own services highlighted
 
 Four buttons sit at the bottom of the screen, visible while you scroll the card:
 
