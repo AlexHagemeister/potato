@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* A computer: a wide window with a mouse or trackpad. Not a phone, even one turned sideways. Used by `computer:` classes. */
+@custom-variant computer (@media (min-width: 48rem) and (hover: hover) and (pointer: fine));
+
 :root {
   --background: #0b0b0c;
   --foreground: #ededed;
@@ -22,6 +25,8 @@
    */
   --screen-pad-left: max(1rem, env(safe-area-inset-left));
   --screen-pad-right: max(1rem, env(safe-area-inset-right));
+  /* The app's width: the screen's, except on a computer, where it is a phone-width column (.app-shell). */
+  --app-width: 100vw;
   color-scheme: dark;
 }
 
@@ -77,6 +82,23 @@ input,
 select,
 textarea {
   font-size: 16px;
+}
+
+/*
+ * Potato is made for phones. On a wide screen with a mouse or trackpad, the signed-in app is a phone-width column in
+ * the middle of the window, not stretched across it. The column is the containing block for its fixed layers too
+ * (`contain: layout`), so its sheets, toasts and hints stay inside it. A phone (narrow, or turned sideways, where the
+ * pointer is touch) is untouched. The signed-out landing (src/app/(app)/_landing) has its own wide layout, so a shell
+ * that holds it is not capped.
+ */
+@media (min-width: 48rem) and (hover: hover) and (pointer: fine) {
+  .app-shell:not(:has([data-landing])) {
+    --app-width: 28rem;
+    max-width: var(--app-width);
+    margin-inline: auto;
+    contain: layout;
+    box-shadow: 0 0 0 1px var(--hairline);
+  }
 }
 
 img {
@@ -384,15 +406,19 @@ img {
    * The prototype's 196 by 294 card on a phone 844 tall. A shorter screen (an iPhone SE, Safari with its bars) gets a
    * smaller card, so the buttons and the words under them stay above the sign-in bar. The deck takes the screen's
    * height less what the rest of the first screen needs: the page above it, the buttons, their line and the bar
-   * (--deck-reserve), the invite line on a shared link (--deck-invite), and under reduced motion the four lines in
-   * place of one (--deck-reduce). The floor only keeps the card legible.
+   * (--deck-reserve), Alex's note under the headline (--deck-note: four lines of small type on a phone, a size
+   * smaller on a short screen), the invite line on a shared link (--deck-invite), and under reduced motion the four lines in place
+   * of one (--deck-reduce). The floor only keeps the card legible. In the two-column layout the note sits beside the
+   * deck, not above it, so it reserves nothing there.
    */
   --deck-reserve: 370px;
+  --deck-note: 84px;
   --deck-invite: 0px;
   --deck-reduce: 0px;
+  --deck-floor: 120px;
   --deck-height: clamp(
-    120px,
-    calc(100svh - var(--deck-reserve) - var(--deck-invite) - var(--deck-reduce)),
+    var(--deck-floor),
+    calc(100svh - var(--deck-reserve) - var(--deck-note) - var(--deck-invite) - var(--deck-reduce)),
     330px
   );
   --card-height: calc(var(--deck-height) - 36px);
@@ -404,19 +430,51 @@ img {
   --deck-invite: 56px;
 }
 
-/* On a short screen the page above the deck tightens (landing.tsx), so less is reserved for it. */
-@media (max-height: 600px) {
+/*
+ * On a short phone the page above the deck tightens (landing.tsx), so less is reserved for it. The tier starts at
+ * 680px, not 600px as it did before the note: Safari's 640 and 664 need it to keep a card worth seeing with the note.
+ * It stops at the phone layout's width: a laptop 601 to 680 tall keeps the full reserve, or the deck grows and pushes
+ * the code for opening Potato on a phone off its first screen.
+ */
+@media (max-width: 47.99rem) and (max-height: 680px) {
   .landing-table {
     --deck-reserve: 326px;
+    --deck-note: 74px;
   }
   [data-landing]:has([data-slot="invite"]) .landing-table {
     --deck-invite: 50px;
   }
 }
 
+/* An iPhone SE with Safari's bars: the card may go smaller, poster only, so the buttons stay above the sign-in bar. */
+@media (max-width: 47.99rem) and (max-height: 600px) {
+  .landing-table {
+    --deck-floor: 88px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .landing-table {
     --deck-reduce: 68px;
+  }
+}
+
+@media (min-width: 48rem) {
+  .landing-table {
+    --deck-note: 0px;
+  }
+}
+
+/*
+ * A phone turned sideways gets the two-column layout on a short screen. The deck sits at the top of its column there
+ * (landing.tsx), beside the words rather than under them, so it reserves only its own buttons, their line and the
+ * page's padding: not the headline, the note or the invite line.
+ */
+@media (min-width: 48rem) and (max-height: 600px) {
+  [data-landing] .landing-table,
+  [data-landing]:has([data-slot="invite"]) .landing-table {
+    --deck-reserve: 160px;
+    --deck-invite: 0px;
   }
 }
 

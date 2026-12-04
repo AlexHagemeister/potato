@@ -215,7 +215,7 @@ export function DealtDeck() {
           </span>
         )}
       </p>
-      <ul className="sr-only text-center text-[0.8125rem] leading-relaxed text-muted motion-reduce:not-sr-only motion-reduce:mt-3 [@media(max-height:600px)_and_(max-width:47.99rem)]:leading-snug motion-reduce:[@media(max-height:600px)_and_(max-width:47.99rem)]:mt-2">
+      <ul className="sr-only text-center text-[0.8125rem] leading-relaxed text-muted motion-reduce:not-sr-only motion-reduce:mt-3 [@media(max-height:680px)_and_(max-width:47.99rem)]:leading-snug motion-reduce:[@media(max-height:680px)_and_(max-width:47.99rem)]:mt-2">
         {CHOICES.map((c) => (
           <li key={c.kind}>{choiceLine(c)}</li>
         ))}

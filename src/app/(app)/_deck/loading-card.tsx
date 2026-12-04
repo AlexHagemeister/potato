@@ -63,7 +63,7 @@ export function LoadingCard({ mode }: { mode: DiscoveryMode }) {
       data-phase={phase}
       className="-mr-[var(--screen-pad-right)] -ml-[var(--screen-pad-left)] overflow-x-clip pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)]"
     >
-      <div className="relative mx-auto aspect-[2/3] h-[min(52svh,calc((100vw-2rem)*1.5))]">
+      <div className="relative mx-auto aspect-[2/3] h-[min(52svh,calc((var(--app-width)-2rem)*1.5))]">
         <div aria-hidden className="loading-delayed absolute inset-0 grid place-items-center">
           <div className={`loading-stage ${mode === "for_you" ? "loading-deal" : "loading-riffle"}`}>
             {[0, 1, 2].map((i) => (

@@ -227,8 +227,13 @@ const KEEP_CLEAR = ['[data-slot="deck-controls"]', '[data-toast="notice"]'].join
 /** The tab bar's Profile tab. */
 const PROFILE_TAB = 'nav[aria-label="Main"] a[href="/profile"]';
 
-function toBox(r: DOMRect): Box {
-  return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+/**
+ * A measured box in the coordinates the hint's fixed layers are placed in. On a phone that is the screen's. On a
+ * computer the app is a column in the middle of the window that holds its own fixed layers (.app-shell in
+ * globals.css), so a box is moved by where the layer starts.
+ */
+function toBox(r: DOMRect, origin: { left: number; top: number }): Box {
+  return { top: r.top - origin.top, bottom: r.bottom - origin.top, left: r.left - origin.left, right: r.right - origin.left };
 }
 
 const sameBox = (a: Box | null, b: Box | null) =>
@@ -257,11 +262,13 @@ function useHintPlacement(
   useLayoutEffect(() => {
     const measure = () => {
       const box = bubble.current;
+      // The label's layer covers the app, so its corner is where the hint's coordinates start.
+      const origin = box?.parentElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
       const buttons = Array.from(document.querySelectorAll('[data-slot="deck-actions"] [role="group"] > button'), (el) =>
-        toBox(el.getBoundingClientRect()),
+        toBox(el.getBoundingClientRect(), origin),
       );
       const tabEl = toTab ? document.querySelector(PROFILE_TAB) : null;
-      const tab = tabEl ? toBox(tabEl.getBoundingClientRect()) : null;
+      const tab = tabEl ? toBox(tabEl.getBoundingClientRect(), origin) : null;
       // Nothing to measure against yet (the buttons or the tab not in the page): look again on the next frame
       // rather than stay unplaced.
       if (!box || buttons.length === 0 || (toTab && !tab)) {
@@ -272,8 +279,8 @@ function useHintPlacement(
         buttons,
         width: box.offsetWidth,
         height: box.offsetHeight,
-        minTop: (safeTop.current?.getBoundingClientRect().top ?? 0) + 8,
-        keepClear: Array.from(document.querySelectorAll(KEEP_CLEAR), (el) => toBox(el.getBoundingClientRect())),
+        minTop: (safeTop.current?.getBoundingClientRect().top ?? 0) - origin.top + 8,
+        keepClear: Array.from(document.querySelectorAll(KEEP_CLEAR), (el) => toBox(el.getBoundingClientRect(), origin)),
       };
       const next = tab ? placeTabHint({ ...common, tab }) : placeHint({ ...common, index });
       const was = current.current?.placement ?? null;

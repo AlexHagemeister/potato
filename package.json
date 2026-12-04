@@ -45,6 +45,7 @@
     "better-auth": "1.7.18",
     "drizzle-orm": "0.45.4",
     "next": "16.4.5",
+    "qrcode-generator": "2.0.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "sharp": "0.35.5"
@@ -58,6 +59,7 @@
     "drizzle-kit": "0.31.11",
     "eslint": "^9",
     "eslint-config-next": "16.4.5",
+    "jsqr": "1.4.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   },
