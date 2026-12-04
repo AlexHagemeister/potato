@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "bun --no-env-file scripts/local-production-guard.ts build && next build",
     "start": "bun --no-env-file scripts/local-production-guard.ts start && next start",
-    "typecheck": "next typegen && tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "typecheck": "next typegen && tsc --noEmit && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p bench/tsconfig.json",
     "lint": "eslint",
     "test": "bun test --no-env-file",
     "test:db": "bun --no-env-file scripts/library-integration.ts",
@@ -27,7 +27,15 @@
     "db:migrate:prod": "bun --no-env-file scripts/migrate.ts prod",
     "tmdb:smoke": "bun run scripts/tmdb-smoke.ts",
     "deck:smoke": "bun --no-env-file scripts/deck-smoke.ts",
-    "imdb:load:dev": "bun --no-env-file --env-file=.env.development.local scripts/load-imdb-ratings.ts"
+    "imdb:load:dev": "bun --no-env-file --env-file=.env.development.local scripts/load-imdb-ratings.ts",
+    "bench:prepare": "bench/.venv/bin/python -I bench/py/prepare.py",
+    "bench:ease": "bench/.venv/bin/python -I bench/py/ease.py",
+    "bench:fetch": "bun --no-env-file bench/src/fetch.ts",
+    "bench:eval": "bun --no-env-file bench/src/eval.ts",
+    "bench:serve": "bun --no-env-file bench/src/serve.ts",
+    "bench:tune": "bench/.venv/bin/python -I bench/py/tune.py",
+    "bench:accounts": "bun --no-env-file bench/src/accounts.ts dev",
+    "bench:accounts:prod": "bun --no-env-file bench/src/accounts.ts prod"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.0",

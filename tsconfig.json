@@ -31,5 +31,5 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules", ".claude", "**/*.test.ts", "**/*.test.tsx"]
+  "exclude": ["node_modules", ".claude", "bench", "**/*.test.ts", "**/*.test.tsx"]
 }

@@ -1,0 +1,11 @@
+{
+  // The bench runs on Bun (bun:sqlite), so it gets Bun's types. It is kept out of
+  // the app's tsconfig.json, which keeps Bun globals out of app code.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "bun"],
+    "incremental": false
+  },
+  "include": ["**/*.ts"],
+  "exclude": [".venv"]
+}
