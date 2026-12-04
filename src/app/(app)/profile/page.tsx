@@ -13,6 +13,10 @@ import { InstallRow } from "./install-row";
 import { SettingsForm } from "./settings-form";
 import { SignOutButton } from "./sign-out-button";
 
+// A tab tapped again within 30 seconds shows the copy the router kept, with no request (issue 294, see ../loading.tsx).
+// So every save on this tab refreshes it once it has landed, and the next visit shows what was saved.
+export const unstable_dynamicStaleTime = 30;
+
 export default async function ProfilePage() {
   const user = await getCurrentUserForRequest();
   // Checked here too, not only in the shell layout, which a tab tap does not re-run.

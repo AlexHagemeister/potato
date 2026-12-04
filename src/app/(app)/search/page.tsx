@@ -2,6 +2,9 @@ import { getCurrentUserForRequest } from "@/lib/current-user";
 import { SignedOutScreen } from "../_shell/signed-out";
 import { SearchScreen } from "./search-screen";
 
+// A tab tapped again within 30 seconds shows the copy the router kept, with no request (issue 294, see ../loading.tsx).
+export const unstable_dynamicStaleTime = 30;
+
 // Search: find any title and open its card (VISION: Search). ?q= holds the
 // query, so Back from a card and a reload search the same query (Back also
 // keeps the rows already loaded: search-screen.tsx).

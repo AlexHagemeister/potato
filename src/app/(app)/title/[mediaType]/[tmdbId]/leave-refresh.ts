@@ -24,9 +24,12 @@ export type Leaving =
  * the one showing). The browser's Forward counts as Back: it too restores a kept screen.
  *
  * `justLeft` by a tap forward (a "You might also like" title, a tab): the screen showing was fetched from the server
- * just now, so it needs no refresh, and a refresh would only empty the cache of the screens kept for Back. What is
- * stale is in that cache: Lists (marked stale first, by the caller) and the card's own kept screen, which reads its
- * row again when Back brings it up (`read_on_return`). Online or not.
+ * just now, or is a tab the router kept for up to 30 seconds (issue 294), whose kept copy holds nothing the change
+ * makes wrong: Lists reads its rows again when they are marked stale (marked by the caller, as soon as the change
+ * landed), Search reads statuses itself, and Discover's deck drops titles sorted elsewhere when it comes back. So it
+ * needs no refresh, and a refresh would only empty the cache of the screens kept for Back. What is stale is in that
+ * cache: Lists (marked stale, as above) and the card's own kept screen, which reads its row again when Back brings it
+ * up (`read_on_return`). Online or not.
  *
  * Otherwise a change settled after the card left: only Lists, if it is the screen showing, is refreshed, since a
  * refresh starts it over; on any other screen Lists is marked to reload when Back next brings it up.

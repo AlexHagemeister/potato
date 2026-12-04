@@ -130,6 +130,22 @@ export function titlesToReadAgainSince(since: number): ReadonlySet<string> | nul
   return new Set(readAgainAt.filter((c) => c.version > since).map((c) => c.key));
 }
 
+/**
+ * Resolves once no title write is on its way (every mark finished, or run out after MARK_MS). Lists waits for it
+ * before it reads rows its kept copy couldn't show (issue 294): a sort made on Discover just before the tab was tapped
+ * must be in the rows it reads.
+ */
+export function whenTitleWritesSettled(): Promise<void> {
+  if (underWay.size === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const stop = subscribeTitleChanges(() => {
+      if (underWay.size > 0) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 /** The keys (formatTitleKey) of titles with a write on its way. The same object until the set changes. */
 export const getPendingTitles = () => pending;
 // The server renders no write on its way.

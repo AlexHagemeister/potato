@@ -28,6 +28,7 @@
 import { useSyncExternalStore } from "react";
 import { undoAfterFailedUndo } from "../title/[mediaType]/[tmdbId]/kept-undo";
 import { startTitleChange } from "../library-changes";
+import { noteTitleChangeElsewhere } from "../lists/shown";
 import {
   addPage,
   afterRefusal,
@@ -53,7 +54,7 @@ import {
 import { readDeckResponse } from "@/core/deck-queue/card-shape";
 import { MAX_HIDDEN_CHECK } from "@/core/deck-service/constants";
 import type { DeckPage, DeckPageCard } from "@/core/deck-service/types";
-import type { DiscoveryMode } from "@/core/types";
+import type { DiscoveryMode, TitleId } from "@/core/types";
 import {
   DEFAULT_DECK_CHOICE,
   deckChoiceKey,
@@ -770,6 +771,24 @@ function sorted(kind: SortKind, card: DeckPageCard, pending: Promise<SortResult>
 }
 
 /**
+ * startTitleChange (library-changes), and the Lists rows kept on the phone told too (issue 294): the router can show
+ * the Lists tab from its copy for 30 seconds, and a dealt card is on no row that copy shows, so the rows are marked
+ * stale when the write starts and again when it settles (or read again then, if Lists is up). Calling the returned
+ * `finish` again does nothing, as with startTitleChange's.
+ */
+function startDeckTitleChange(ref: TitleId): () => void {
+  const finish = startTitleChange(ref);
+  noteTitleChangeElsewhere({ settled: false });
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    finish();
+    noteTitleChangeElsewhere({ settled: true });
+  };
+}
+
+/**
  * Pass, Skip, or Watchlist. The next card shows at once and the write runs
  * behind it. If the write fails, the card comes back on top with an error
  * notice, and the Undo of the sort before it is offered again if this tap
@@ -789,7 +808,7 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
   preload();
 
   // Search shows no status for the title until the save settles (library-changes, issue 191).
-  const finishChange = startTitleChange(toTitleId(card));
+  const finishChange = startDeckTitleChange(toTitleId(card));
   // Sent now, so a reload or a closed app right after the tap can't drop it (issue 106). It waits only behind
   // another save for this same title (title-saves.ts), which a Discover card almost never has.
   const pending = deckSort(kind, toTitleId(card), deckContextOf(card))
@@ -882,7 +901,7 @@ async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult
   const gen = generation;
   const key = titleKey(card);
   touch(key);
-  const finishChange = startTitleChange(toTitleId(card));
+  const finishChange = startDeckTitleChange(toTitleId(card));
   // No answer at all, after the sheet said so (`wait.slow`): the save may have landed, so the words don't say it failed.
   const result: DeckActionResult = (await save.send()) ?? {
     ok: false,
@@ -938,7 +957,7 @@ export async function undoLastSort() {
 
   // Search shows no status for the title until the Undo settles (library-changes, issue 191): until its request
   // ends, however late, or until this try ends without one of its own.
-  const finishChange = startTitleChange(toTitleId(sort.card));
+  const finishChange = startDeckTitleChange(toTitleId(sort.card));
   let sent = false;
 
   let undone: DeckActionResult;

@@ -169,6 +169,7 @@ function FindableSwitch({ settings, onSaved }: { settings: FriendSettings; onSav
   // Shown as the tap asks while the save is out, and put back if it fails.
   const [shown, setShown] = useState<boolean | null>(null);
   const on = shown ?? settings.findableByName;
+  const router = useRouter();
 
   async function toggle() {
     if (saving) return;
@@ -178,8 +179,11 @@ function FindableSwitch({ settings, onSaved }: { settings: FriendSettings; onSav
     setError(null);
     try {
       const result = await setFindableByNameAction(next);
-      if (result.ok) onSaved(result.value);
-      else setError(result.error);
+      if (result.ok) {
+        onSaved(result.value);
+        // The router keeps this tab's copy for 30 seconds (issue 294): refreshed, it shows the switch as saved.
+        router.refresh();
+      } else setError(result.error);
     } catch {
       setError("Couldn't save. Try again.");
     }

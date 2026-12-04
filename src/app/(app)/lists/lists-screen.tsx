@@ -22,10 +22,11 @@ import type { ListStatus, TitleId } from "@/core/types";
 import { FilterControl } from "../_components/filter-control";
 import { rememberSeenSort } from "../_shell/seen-sort-memory";
 import { SortControl } from "../_components/sort-control";
-import { startTitleChange } from "../library-changes";
+import { startTitleChange, whenTitleWritesSettled } from "../library-changes";
 import { displayTitle, ListRowView, subtitleOf } from "../_components/list-row";
 import { ExtraNote } from "../_components/extra-reviews";
 import { RatingSheet } from "../_components/rating-sheet";
+import { ScreenSkeleton } from "../_shell/placeholder";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import {
   finishSave,
@@ -253,6 +254,10 @@ export function ListsScreen({
   // A fresh render shows, from its first paint, the Lists saves its server read may be older than (shown.ts).
   const fresh = useMemo<Shown>(() => ({ ...fromRender, lists: withSaves(userId, fromRender.lists) }), [fromRender, userId]);
   const shown = restored ? stored : fresh;
+  // A restored copy whose kept rows are stale (a change of the user's own they couldn't take, such as a Discover sort)
+  // would show the lists without it. So it shows the skeleton, as a tab tap did before issue 294, until the rows have
+  // been read again (the stale check below). A fresh render reads again behind its rows, as before.
+  const [catchingUp, setCatchingUp] = useState(() => restored && listsStale());
   useEffect(() => {
     if (wasShown(renderId) && getShown()?.userId === userId) return;
     seedShown(renderId, fromRender);
@@ -414,7 +419,8 @@ export function ListsScreen({
     if (scrollDue.current === null || filtering) return;
     main.scrollTop = scrollDue.current;
     scrollDue.current = null;
-  }, [lists, filtering]);
+    // catchingUp: the panel first renders once the skeleton goes.
+  }, [lists, filtering, catchingUp]);
 
   useEffect(() => {
     const main = panel.current?.closest("main");
@@ -441,7 +447,8 @@ export function ListsScreen({
       document.removeEventListener("click", onClick, true);
       main.removeEventListener("scroll", onScroll);
     };
-  }, []);
+    // catchingUp: the panel, and so `main`, is found only once the skeleton goes.
+  }, [catchingUp]);
 
   /** A write failed. Say why, and reload the lists when the title changed elsewhere. */
   function failed(result: { error: string; stale?: boolean }) {
@@ -454,7 +461,7 @@ export function ListsScreen({
    * past the first page (loaded with Show more) are fetched again, so the
    * reload doesn't drop them.
    */
-  async function reload() {
+  async function reload(): Promise<void> {
     // A write still under way would land after this read, and the read's rows would undo it on screen.
     await writesSettled();
     const here = mounted.current;
@@ -481,7 +488,7 @@ export function ListsScreen({
     // A write made while the load ran (on this screen or a newer one, or a title card's that the kept rows were given,
     // issue 167) may have landed after the load read: its rows would undo the write. Read again instead, once the
     // Lists writes have answered (writesSettled).
-    if (savesStartedCount() !== writesAt) return void reload();
+    if (savesStartedCount() !== writesAt) return reload();
     // This screen was left during the read, and a newer Lists screen is up: it reloads instead, as above.
     const liveNow = mounted.current ? null : getLiveReload();
     if (liveNow) return liveNow();
@@ -529,10 +536,21 @@ export function ListsScreen({
     return () => clearTimeout(timer);
   }, []);
 
-  // A title card's change these rows couldn't take settled while another screen showed (shown.ts, markListsStale).
+  // A change these rows couldn't take settled while another screen showed (shown.ts, markListsStale): a title card's,
+  // or Discover's (noteTitleChangeElsewhere).
   useEffect(() => {
-    if (listsStale()) void reload();
-    // Once per mount: Back brings the screen up again, and that is when the rows may be stale.
+    if (!listsStale()) return;
+    // A restored copy shows the skeleton until the rows are read again, or the read gives up (catchingUp). The read
+    // waits for title writes still on their way (a Discover sort tapped just before the tab), so it holds them.
+    const timer = setTimeout(() => setCatchingUp(false), FILTER_TIMEOUT_MS);
+    void whenTitleWritesSettled()
+      .then(() => reload())
+      .finally(() => {
+        clearTimeout(timer);
+        setCatchingUp(false);
+      });
+    // Once per mount: Back, or the tab tapped within 30 seconds, brings the screen up again, and that is when the rows
+    // may be stale.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -816,6 +834,8 @@ export function ListsScreen({
     const page = result.value;
     updateLists((prev) => ({ ...prev, [status]: appendPage(prev[status], page) }));
   }
+
+  if (catchingUp) return <ScreenSkeleton />;
 
   const current = lists[active];
 
