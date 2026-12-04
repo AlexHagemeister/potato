@@ -30,7 +30,9 @@ import { IDLE, isMainScreen, pullProgress, pullStep, type Pull } from "./gesture
  * page from a main screen opens search here too. An old link from outside still lands on the Search page, which works
  * as it always has.
  *
- * Once per device, a hint at the top teaches the pull. It goes once the person pulls or closes it.
+ * Once per device, a hint at the top teaches the pull. It never takes a touch: a tap on it reaches whatever is under
+ * it, and a pull that starts on it is a pull on the screen. It goes at the person's first touch anywhere (a pull, a
+ * tap, a tab), so it never follows a tab switch onto another screen.
  */
 
 /** The key in a history entry's state that says search was open over it when a result was tapped, and with what query. */
@@ -305,10 +307,11 @@ export default function PullSearch() {
       </div>
 
       {onMain && hint.up && !showing && (
-        // Below each screen's top row (the deck's controls, a tab's title), so it covers none of them, with its arrow
-        // running up to the top edge, where the pull starts (hints sit by their element and point at it). The arrow
-        // runs up the gap between a screen's title and the deck's controls, so it reaches the edge without seeming
-        // to point at either.
+        // Below each screen's top row (the deck's controls, a tab's title), with its arrow running up to the top edge,
+        // where the pull starts (hints sit by their element and point at it). The arrow runs up the gap between a
+        // screen's title and the deck's controls, so it reaches the edge without seeming to point at either. It may
+        // sit over a screen's first control (Lists' list row, Friends' search box, Profile's name card), so none of it
+        // takes a touch: the touch goes to the control or the screen under it, and ends the hint.
         <div className="pointer-events-none fixed inset-x-0 top-[env(safe-area-inset-top)] z-30 flex flex-col items-center px-4">
           <svg
             width="16"
@@ -324,13 +327,8 @@ export default function PullSearch() {
           >
             <path d="M8 55V2M2 8l6-6 6 6" />
           </svg>
-          <div role="status" className="pointer-events-auto flex items-center gap-1 rounded-full bg-surface-raised py-1 pr-1 pl-4 shadow-[0_8px_30px_rgba(0,0,0,0.6)] ring-1 ring-hairline">
+          <div role="status" className="rounded-full bg-surface-raised px-4 py-2.5 shadow-[0_8px_30px_rgba(0,0,0,0.6)] ring-1 ring-hairline">
             <p className="text-sm font-medium">Pull down from the top to dig up any title</p>
-            <button type="button" onClick={endHint} aria-label="Got it" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted">
-              <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                <path d="M6 6l12 12M18 6L6 18" />
-              </svg>
-            </button>
           </div>
         </div>
       )}
@@ -378,7 +376,7 @@ export default function PullSearch() {
 /**
  * The hint that teaches the pull. Touch screens only. Once per device: it comes up on the first page load where
  * nothing else of the shell is waiting its turn (the home-screen steps, What's new, the extra layer, first-run
- * onboarding's hints), stays for that load until the person pulls or closes it, and never comes back.
+ * onboarding's hints), stays until the person's first touch anywhere, and never comes back.
  */
 function useHint(pathname: string, searchOpen: boolean): { up: boolean; end: () => void } {
   const coarse = useCoarsePointer();
@@ -423,7 +421,7 @@ function useHint(pathname: string, searchOpen: boolean): { up: boolean; end: () 
     setStage("up");
   }, [stage, clear]);
 
-  // A pull, or the hint's close. A pull made before the hint ever showed counts too: the pull is already known.
+  // A touch while it shows, or a pull. A pull made before the hint ever showed counts too: the pull is already known.
   const end = useCallback(() => {
     setStage((s) => {
       if (s !== "up" && s !== "unread") return s;
@@ -435,5 +433,13 @@ function useHint(pathname: string, searchOpen: boolean): { up: boolean; end: () 
       return "done";
     });
   }, []);
+  // Any touch ends it: a pull, a tap on a control under it, a tab. Capture, so it is seen before anything else
+  // handles the touch. Nothing is stopped: the touch goes on to whatever it landed on.
+  useEffect(() => {
+    if (stage !== "up") return;
+    document.addEventListener("pointerdown", end, { capture: true, passive: true });
+    return () => document.removeEventListener("pointerdown", end, { capture: true });
+  }, [stage, end]);
+
   return { up: stage === "up", end };
 }

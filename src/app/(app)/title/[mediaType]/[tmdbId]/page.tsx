@@ -20,11 +20,17 @@ export default async function TitlePage({ params }: PageProps<"/title/[mediaType
   if (!ref) notFound();
 
   // getCard throws when TMDB is down: the tab's error boundary offers a retry. Beside it, whether this account's
-  // Reviews section holds friends' reviews too (issue 229, the `friends` flag). A failed read leaves them out.
-  const [result, extra] = await Promise.all([
+  // Reviews section holds friends' reviews too (issue 229, the `friends` flag). A failed read leaves them out. And
+  // whether it has the Search tab: with `pull-search` (issue 252) it has none, so Back from a card opened by a
+  // direct link goes to Discover rather than to a Search page no tab leads to. A failed read keeps today's /search.
+  const [result, extra, noSearchTab] = await Promise.all([
     getCard(user.id, ref),
     isFlagOn(user.id, "friends").catch((error: unknown) => {
       console.error("title: the friends flag could not be read:", error);
+      return false;
+    }),
+    isFlagOn(user.id, "pull-search").catch((error: unknown) => {
+      console.error("title: the pull-search flag could not be read:", error);
       return false;
     }),
   ]);
@@ -36,5 +42,5 @@ export default async function TitlePage({ params }: PageProps<"/title/[mediaType
   }
   // Keyed on the title and its state: when a refresh finds it changed elsewhere, the screen starts over from the new
   // state, and a card opened from another card's suggestions (SimilarRow) never inherits that card's screen.
-  return <TitleScreen key={`${formatTitleKey(ref)}|${JSON.stringify(result.value.userState)}`} card={result.value} extra={extra} />;
+  return <TitleScreen key={`${formatTitleKey(ref)}|${JSON.stringify(result.value.userState)}`} card={result.value} extra={extra} backTo={noSearchTab ? "/" : "/search"} />;
 }
