@@ -773,18 +773,18 @@ function sorted(kind: SortKind, card: DeckPageCard, pending: Promise<SortResult>
 /**
  * startTitleChange (library-changes), and the Lists rows kept on the phone told too (issue 294): the router can show
  * the Lists tab from its copy for 30 seconds, and a dealt card is on no row that copy shows, so the rows are marked
- * stale when the write starts and again when it settles (or read again then, if Lists is up). Calling the returned
+ * stale when the write starts and again when it settles. Calling the returned
  * `finish` again does nothing, as with startTitleChange's.
  */
 function startDeckTitleChange(ref: TitleId): () => void {
   const finish = startTitleChange(ref);
-  noteTitleChangeElsewhere({ settled: false });
+  noteTitleChangeElsewhere();
   let done = false;
   return () => {
     if (done) return;
     done = true;
     finish();
-    noteTitleChangeElsewhere({ settled: true });
+    noteTitleChangeElsewhere();
   };
 }
 

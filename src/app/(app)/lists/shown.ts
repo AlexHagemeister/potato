@@ -76,13 +76,11 @@ export function clearListsStale() {
  * A title write from a screen that can't place it in these rows (Discover's sorts, Seen it, and Undo: a dealt card is
  * on no list the rows show) started or settled (issue 294). The router can show the Lists tab from its copy for 30
  * seconds, and that copy shows these rows, so they are marked stale and the screen reads the server when it next
- * mounts. If Lists is the screen up when the write settles, rendered fresh while it was on its way, it reads again now.
+ * mounts. A Lists screen that came up while the write was on its way reads again itself once it settles
+ * (lists-screen's catch-up), so nothing more is asked of it here.
  */
-export function noteTitleChangeElsewhere({ settled }: { settled: boolean }) {
-  // A stale Lists screen already up is waiting for the writes to settle before it reads (its catch-up): one read.
-  const live = settled && !staleSinceShown ? liveReload : null;
-  if (live) live();
-  else markListsStale();
+export function noteTitleChangeElsewhere() {
+  markListsStale();
 }
 
 /** Whether this server render was shown already, so Back restoring it shows the rows kept here. */
