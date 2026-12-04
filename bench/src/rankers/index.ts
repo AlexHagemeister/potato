@@ -83,10 +83,12 @@ export const dummy: Ranker = {
     const pop = new Map<string, number>();
     for (const seed of topRatedSeen(user, ctx.mediaTypes, FOR_YOU_SEEDS, 0)) {
       let place = 0;
-      for (let page = 1; page <= 3; page++) {
+      for (let page = 1, last = 3; page <= last; page++) {
         let results;
         try {
-          results = (await ctx.tmdb.client.recommendations(seed, {}, page)).results;
+          const list = await ctx.tmdb.client.recommendations(seed, {}, page);
+          results = list.results;
+          last = Math.min(last, list.totalPages);
         } catch {
           break; // not on the tape: the list ends here for this ranker
         }
