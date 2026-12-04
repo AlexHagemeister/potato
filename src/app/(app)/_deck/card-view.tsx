@@ -118,11 +118,6 @@ function ProviderLogo({ provider }: { provider: CardProvider }) {
   );
 }
 
-/**
- * Where to stream it in the user's country, the user's own services first and
- * marked. When availability is unknown (the lookup failed), it says so rather
- * than "not streaming" (issue 30).
- */
 /** Chips shown before "+N more": the user's own services always, then others up to this many in all. */
 export const STREAM_CHIPS_SHOWN = 3;
 /** Rent-or-buy logos shown before "+N more". */
@@ -149,6 +144,11 @@ function MoreChip({ count, onClick }: { count: number; onClick: () => void }) {
   );
 }
 
+/**
+ * Where to stream it in the user's country, the user's own services first and
+ * marked. When availability is unknown (the lookup failed), it says so rather
+ * than "not streaming" (issue 30).
+ */
 function Streaming({ streaming }: { streaming: Card["streaming"] }) {
   const [expanded, setExpanded] = useState(false);
   const providers = streaming.kind === "known" ? streaming.providers : [];
