@@ -53,6 +53,7 @@ function setUnderWay(key: string, n: number) {
  * The screens that write (a title card, the deck, Lists) note it through startTitleChange's `finish`.
  */
 export function noteTitleChange(ref: TitleId) {
+  lastSettledAt = Date.now();
   version++;
   changedAt.push({ version, key: formatTitleKey(ref) });
   if (changedAt.length > MAX_CHANGES) changedAt.shift();
@@ -128,6 +129,15 @@ export function titlesToReadAgainSince(since: number): ReadonlySet<string> | nul
   if (since >= readAgainVersion) return new Set();
   if (readAgainAt.length === 0 || readAgainAt[0]!.version > since + 1) return null;
   return new Set(readAgainAt.filter((c) => c.version > since).map((c) => c.key));
+}
+
+let lastSettledAt = -Infinity;
+/**
+ * How long ago the last title write settled: 0 while one is on its way, Infinity if none has. A Lists screen rendered
+ * fresh from the server uses it to tell whether its server read can be older than a write (issue 294).
+ */
+export function msSinceTitleWrite(): number {
+  return underWay.size > 0 ? 0 : Date.now() - lastSettledAt;
 }
 
 /**

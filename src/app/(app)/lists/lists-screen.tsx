@@ -22,7 +22,7 @@ import type { ListStatus, TitleId } from "@/core/types";
 import { FilterControl } from "../_components/filter-control";
 import { rememberSeenSort } from "../_shell/seen-sort-memory";
 import { SortControl } from "../_components/sort-control";
-import { startTitleChange, whenTitleWritesSettled } from "../library-changes";
+import { msSinceTitleWrite, startTitleChange, whenTitleWritesSettled } from "../library-changes";
 import { displayTitle, ListRowView, subtitleOf } from "../_components/list-row";
 import { ExtraNote } from "../_components/extra-reviews";
 import { RatingSheet } from "../_components/rating-sheet";
@@ -155,6 +155,8 @@ async function writesSettled() {
 
 /** How long a filter load may take before it counts as failed, so a dead connection can't leave it hanging. */
 const FILTER_TIMEOUT_MS = 15_000;
+/** How long a fresh render's server read can take: a title write that settled within it may be missing from its rows. */
+const FRESH_READ_MARGIN_MS = 15_000;
 
 /** The action, or a rejection once FILTER_TIMEOUT_MS passes. */
 function timed<T>(action: () => Promise<T>): () => Promise<T> {
@@ -258,6 +260,7 @@ export function ListsScreen({
   // would show the lists without it. So it shows the skeleton, as a tab tap did before issue 294, until the rows have
   // been read again (the stale check below). A fresh render reads again behind its rows, as before.
   const [catchingUp, setCatchingUp] = useState(() => restored && listsStale());
+  const [restoredAtMount] = useState(restored);
   useEffect(() => {
     if (wasShown(renderId) && getShown()?.userId === userId) return;
     seedShown(renderId, fromRender);
@@ -540,6 +543,12 @@ export function ListsScreen({
   // or Discover's (noteTitleChangeElsewhere).
   useEffect(() => {
     if (!listsStale()) return;
+    // A fresh render whose server read came after every title write settled already has them: no second read. The
+    // margin covers the render's own request, which was sent before it mounted.
+    if (!restoredAtMount && msSinceTitleWrite() > FRESH_READ_MARGIN_MS) {
+      clearListsStale();
+      return;
+    }
     // A restored copy shows the skeleton until the rows are read again, or the read gives up (catchingUp). The read
     // waits for title writes still on their way (a Discover sort tapped just before the tab), so it holds them.
     const timer = setTimeout(() => setCatchingUp(false), FILTER_TIMEOUT_MS);
