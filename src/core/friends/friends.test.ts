@@ -16,6 +16,7 @@ interface User {
   username?: string;
   displayName?: string | null;
   findable?: boolean;
+  photo?: string | null;
 }
 
 /**
@@ -38,7 +39,13 @@ function memoryStore(users: User[], granted: Set<string>) {
       calls += 1;
       const u = byId.get(id);
       if (!u) return null;
-      return { username: u.username ?? null, googleName: u.googleName, displayName: u.displayName ?? null, findableByName: u.findable ?? true };
+      return {
+        username: u.username ?? null,
+        googleName: u.googleName,
+        displayName: u.displayName ?? null,
+        findableByName: u.findable ?? true,
+        photo: u.photo ?? null,
+      };
     },
     async writeDisplayName(id, name) {
       calls += 1;
@@ -77,7 +84,7 @@ function memoryStore(users: User[], granted: Set<string>) {
       });
       return hits
         .slice(0, limit)
-        .map((u) => ({ username: u.username!, key: keyFor(u.id), name: nameOf(u), row: seen(me, pairs.get(key(me, u.id))) }));
+        .map((u) => ({ username: u.username!, key: keyFor(u.id), name: nameOf(u), photo: u.photo ?? null, row: seen(me, pairs.get(key(me, u.id))) }));
     },
     async list(me, released) {
       calls += 1;
@@ -87,7 +94,7 @@ function memoryStore(users: User[], granted: Set<string>) {
         if (a !== me && b !== me) continue;
         const other = byId.get(a === me ? b : a)!;
         if (!other.username || !has(other.id, released)) continue;
-        rows.push({ username: other.username, key: keyFor(other.id), name: nameOf(other), status: row.status, requestedByMe: row.requestedBy === me, updatedAt: row.updatedAt });
+        rows.push({ username: other.username, key: keyFor(other.id), name: nameOf(other), photo: other.photo ?? null, status: row.status, requestedByMe: row.requestedBy === me, updatedAt: row.updatedAt });
       }
       return rows;
     },
@@ -95,7 +102,7 @@ function memoryStore(users: User[], granted: Set<string>) {
       calls += 1;
       const other = [...byId.values()].find((u) => u.username === username && u.id !== me && has(u.id, released));
       if (!other || pairs.get(key(me, other.id))?.status !== "friends") return null;
-      return { id: other.id, username, key: keyFor(other.id), name: nameOf(other) };
+      return { id: other.id, username, key: keyFor(other.id), name: nameOf(other), photo: other.photo ?? null };
     },
     async act(me, target, action: PairAction, released) {
       calls += 1;
@@ -133,9 +140,12 @@ function memoryStore(users: User[], granted: Set<string>) {
   return { store, pairs, byId, calls: () => calls };
 }
 
+/** Blake's profile photo id (core/photos). Everyone else has none. */
+const B_PHOTO = "0b".repeat(16);
+
 const USERS: User[] = [
   { id: "a", googleName: "Alex Hagemeister", username: "alex" },
-  { id: "b", googleName: "Blake Moss", username: "potato_lord" },
+  { id: "b", googleName: "Blake Moss", username: "potato_lord", photo: B_PHOTO },
   { id: "c", googleName: "Casey Alexander", username: "casey" },
   { id: "d", googleName: "Dana Private", username: "dana_x", findable: false },
   { id: "e", googleName: "Eve No Username" },
@@ -218,9 +228,9 @@ describe("search", () => {
     const { friends } = setup();
     await friends.act("a", to("potato_lord"), "send");
     const r = await friends.searchPeople("a", "blake");
-    expect(r).toEqual({ ok: true, value: [{ ...to("potato_lord"), name: "Blake Moss", relation: "requested" }] });
+    expect(r).toEqual({ ok: true, value: [{ ...to("potato_lord"), name: "Blake Moss", photo: B_PHOTO, relation: "requested" }] });
     const back = await friends.searchPeople("b", "alex");
-    expect(back.ok && back.value[0]).toEqual({ ...to("alex"), name: "Alex Hagemeister", relation: "incoming" });
+    expect(back.ok && back.value[0]).toEqual({ ...to("alex"), name: "Alex Hagemeister", photo: null, relation: "incoming" });
   });
   test("needs a username of your own, and a valid query", async () => {
     const { friends, calls } = setup();
@@ -415,7 +425,7 @@ describe("your name and findability", () => {
     const { friends } = setup();
     expect(await friends.getFriendSettings("a")).toEqual({
       ok: true,
-      value: { username: "alex", displayName: "Alex Hagemeister", googleName: "Alex Hagemeister", customName: false, findableByName: true },
+      value: { username: "alex", displayName: "Alex Hagemeister", googleName: "Alex Hagemeister", customName: false, findableByName: true, photo: null },
     });
     const changed = await friends.setDisplayName("a", "  Al  H ");
     expect(changed.ok && [changed.value.displayName, changed.value.customName]).toEqual(["Al H", true]);
@@ -458,7 +468,7 @@ describe("findFriend", () => {
     await friends.act("b", to("alex"), "accept");
     expect(await friends.findFriend("a", "potato_lord")).toEqual({
       ok: true,
-      value: { id: "b", person: { username: "potato_lord", key: keyFor("b"), name: "Blake Moss", relation: "friends" } },
+      value: { id: "b", person: { username: "potato_lord", key: keyFor("b"), name: "Blake Moss", photo: B_PHOTO, relation: "friends" } },
     });
     const back = await friends.findFriend("b", "alex");
     expect(back.ok && back.value.id).toBe("a");
@@ -498,14 +508,14 @@ describe("findByLink (a shared link, issue 226)", () => {
   test("finds a stranger with exactly the fields an exact-username search shows", async () => {
     const { friends } = setup();
     const linked = await friends.findByLink("a", "potato_lord");
-    expect(linked).toEqual({ ok: true, value: { kind: "person", person: { ...to("potato_lord"), name: "Blake Moss", relation: "none" } } });
+    expect(linked).toEqual({ ok: true, value: { kind: "person", person: { ...to("potato_lord"), name: "Blake Moss", photo: B_PHOTO, relation: "none" } } });
     expect(linked.ok && linked.value.kind === "person" && linked.value.person).toEqual((await searchFor(friends, "a", "potato_lord")) as Person);
   });
   test("finds someone with find-by-name off, as their exact username does", async () => {
     const { friends } = setup();
     expect(await friends.findByLink("a", "dana_x")).toEqual({
       ok: true,
-      value: { kind: "person", person: { ...to("dana_x"), name: "Dana Private", relation: "none" } },
+      value: { kind: "person", person: { ...to("dana_x"), name: "Dana Private", photo: null, relation: "none" } },
     });
   });
   test("carries each relation: requested, incoming, friends, and a declined request reads the same as for search", async () => {
@@ -528,7 +538,7 @@ describe("findByLink (a shared link, issue 226)", () => {
   test("your own username is yourself, with your own name and nothing else", async () => {
     const { friends } = setup();
     await friends.setDisplayName("a", "Al");
-    expect(await friends.findByLink("a", "alex")).toEqual({ ok: true, value: { kind: "self", username: "alex", name: "Al" } });
+    expect(await friends.findByLink("a", "alex")).toEqual({ ok: true, value: { kind: "self", username: "alex", name: "Al", photo: null } });
   });
   test("nobody, no username, no feature, a name that only starts the same, and non-usernames are all the same nobody", async () => {
     const { friends } = setup();

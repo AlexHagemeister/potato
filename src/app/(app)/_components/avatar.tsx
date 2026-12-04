@@ -1,30 +1,63 @@
-// A person's picture: until photos exist (issue 223), the first letter of
-// their name on a circle whose color their username sets, so a person keeps
-// the same color on every screen and device even when they change their name.
+"use client";
 
-const COLORS = ["#e8590c", "#2f9e44", "#1971c2", "#9c36b5", "#c2255c", "#0c8599", "#e67700", "#5f3dc4"];
+import { useState } from "react";
+import { defaultAvatar } from "@/core/photos/rule";
 
-/** The same color for the same username, everywhere. */
-export function avatarColor(username: string): string {
-  let hash = 0;
-  for (let i = 0; i < username.length; i++) hash = (hash * 31 + username.charCodeAt(i)) >>> 0;
-  return COLORS[hash % COLORS.length];
-}
+// A person's picture (issue 223): their profile photo, or until they upload
+// one, the first letter of their username on a circle whose color the
+// username sets (core/photos/rule.ts), so a person looks the same on every
+// screen and device. One component for every place a person shows (the
+// Friends tab, a friend's lists, a shared link, friends' reviews on a card,
+// your own Profile), and for a strip of small ones.
+//
+// Only screens for an account with the `friends` feature render it. The photo
+// comes from the app's own route, which asks core whether this reader may
+// see it. When that fails (the photo store is down or out of its month's
+// quota, or the photo changed a moment ago), the default picture shows.
 
-/** The first character of the name (a whole emoji or accented letter), else of the username. */
-export function avatarLetter(name: string, username: string): string {
-  const first = (text: string) => new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.trim())[Symbol.iterator]().next().value?.segment;
-  return first(name) ?? first(username) ?? "?";
-}
-
-export function Avatar({ name, username, size = 44 }: { name: string; username: string; size?: number }) {
+export function Avatar({
+  username,
+  name,
+  photo = null,
+  size = 44,
+}: {
+  /** Their username. Null only for your own Profile before you pick one. */
+  username: string | null;
+  /** Their display name, for the letter when there is no username. */
+  name: string;
+  /** Their photo's id, or null for the default picture. */
+  photo?: string | null;
+  /** The circle's width and height, in CSS pixels. */
+  size?: number;
+}) {
+  // The photo id that failed to load, so a new photo gets its own try.
+  const [failed, setFailed] = useState<string | null>(null);
+  if (photo && failed !== photo) {
+    return (
+      // A plain img: the photo route answers per reader from the session cookie, which the image optimizer would not send.
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={`/api/photos/${photo}`}
+        alt=""
+        aria-hidden
+        width={size}
+        height={size}
+        decoding="async"
+        draggable={false}
+        onError={() => setFailed(photo)}
+        style={{ width: size, height: size }}
+        className="shrink-0 rounded-full bg-surface-raised object-cover"
+      />
+    );
+  }
+  const picture = defaultAvatar(username, name);
   return (
     <span
       aria-hidden
-      style={{ width: size, height: size, backgroundColor: avatarColor(username), fontSize: size * 0.45 }}
-      className="flex shrink-0 items-center justify-center rounded-full font-semibold text-white uppercase"
+      style={{ width: size, height: size, backgroundColor: picture.color, fontSize: size * 0.45 }}
+      className="flex shrink-0 items-center justify-center rounded-full font-semibold text-white uppercase select-none"
     >
-      {avatarLetter(name, username)}
+      {picture.letter}
     </span>
   );
 }

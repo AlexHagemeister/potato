@@ -1,9 +1,9 @@
 // The walk kit: manage a per-agent test user in potato_dev (issue 59).
 //
 //   bun run dev:user show  <slug>   count the user's rows
-//   bun run dev:user reset <slug>   delete its title rows, settings, username, username ask, Friends name and requests, and closed What's-new notes
+//   bun run dev:user reset <slug>   delete its title rows, settings, username, username ask, Friends name and requests, photo, and closed What's-new notes
 //   bun run dev:user seed  <slug>   write two titles to each list (overwrites rows for those titles)
-//   bun run dev:user delete <slug>  delete the user and everything it owns
+//   bun run dev:user delete <slug>  delete the user and everything it owns, its photo's blobs included
 //
 // <slug> names dev-test-<slug>@example.com, the user /api/dev/login?as=<slug>
 // signs in. The shared test user needs --shared in place of a slug.
@@ -14,6 +14,9 @@
 // connecting, and checks current_database() over the same connection before
 // reading or writing anything. Every query is scoped to the one user id found
 // by exact email, so no other user's rows are touched.
+//
+// Photos (issue 223) live in the dev blob store, whose token it reads from the
+// same file. reset and delete remove the user's photo blobs there.
 
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -39,9 +42,13 @@ if (!url) fail(`${ENV_FILE} has no DATABASE_URL.`);
 const urlRefusal = devDatabaseRefusal(databaseNameFromUrl(url), `The database in ${ENV_FILE}`);
 if (urlRefusal) fail(`Refusing to run: ${urlRefusal}.`);
 process.env.DATABASE_URL = url;
+// The dev blob store's token, from the same file only. Without it, reset and delete stop before deleting anything.
+process.env.BLOB_READ_WRITE_TOKEN = parseEnv(readFileSync(ENV_FILE, "utf8")).BLOB_READ_WRITE_TOKEN ?? "";
 
 const { getDb } = await import("../src/db/client");
-const { friendProfiles, friendships, titleStatus, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
+const { friendProfiles, friendships, profilePhotos, titleStatus, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
+const { deleteAllPhotosOf } = await import("../src/core/photos");
+const { deleteAccount } = await import("../src/core/account/delete");
 const { skipUntilFrom } = await import("../src/core/deck/constants");
 
 const db = getDb();
@@ -74,6 +81,7 @@ async function show(userId: string): Promise<void> {
     .select({ displayName: friendProfiles.displayName, findable: friendProfiles.findableByName })
     .from(friendProfiles)
     .where(eq(friendProfiles.userId, userId));
+  const photo = await db.select({ photoId: profilePhotos.photoId }).from(profilePhotos).where(eq(profilePhotos.userId, userId));
   const pairs = await db
     .select({ status: friendships.status, mine: sql<boolean>`${friendships.requestedBy} = ${userId}` })
     .from(friendships)
@@ -87,7 +95,8 @@ async function show(userId: string): Promise<void> {
       `seen ${byStatus.seen ?? 0}, skipped ${byStatus.skipped ?? 0}; ` +
       `settings ${settings.length > 0 ? "saved" : "default"}; ` +
       `username ${username.length > 0 ? "set" : "none"}, last asked for one ${asked[0]?.askedAt.toISOString() ?? "never"}; ` +
-      `display name ${profile[0]?.displayName ? "set" : "Google"}, find by name ${profile[0]?.findable === false ? "off" : "on"}; ` +
+      `display name ${profile[0]?.displayName ? "set" : "Google"}, find by name ${profile[0]?.findable === false ? "off" : "on"}, ` +
+      `photo ${photo[0]?.photoId ? "set" : "none"}; ` +
       `friends ${friendCount}, requests in ${incoming}, requests out ${outgoing}; ` +
       `What's-new notes closed ${closedNotes.length}`,
   );
@@ -121,6 +130,9 @@ switch (target.command) {
       console.log("  no such user yet, nothing to reset");
       break;
     }
+    // Its photo first (issue 223): the blobs, then the row, which also resets its uploads for the day.
+    const photoBlobs = await deleteAllPhotosOf(userId);
+    const photoRows = await db.delete(profilePhotos).where(eq(profilePhotos.userId, userId)).returning({ userId: profilePhotos.userId });
     const titles = await db
       .delete(titleStatus)
       .where(eq(titleStatus.userId, userId))
@@ -144,6 +156,7 @@ switch (target.command) {
     console.log(
       `  deleted ${titles.length} title rows, ${settings.length} settings row, ${names.length} username, ${asks.length} username ask, ` +
         `${profiles.length} Friends profile, ${pairRows.length} requests and friendships, ` +
+        `${photoRows.length} photo row and ${photoBlobs} photo blobs, ` +
         `and ${notes.length} closed What's-new notes`,
     );
     await show(userId);
@@ -179,9 +192,10 @@ switch (target.command) {
       console.log("  no such user, nothing to delete");
       break;
     }
-    // Sessions, title rows, settings, the username, flag grants, and closed What's-new notes cascade from the user row.
-    await db.delete(users).where(eq(users.id, userId));
-    console.log("  deleted the user and everything it owned");
+    // Its photo blobs first, then the user row, from which sessions, title rows, settings, the username, flag
+    // grants, the photo row, and closed What's-new notes cascade (core/account/delete.ts).
+    await deleteAccount(userId);
+    console.log("  deleted the user and everything it owned, its photo blobs included");
     break;
   }
 }

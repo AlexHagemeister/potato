@@ -76,6 +76,8 @@ export interface Person {
   key: string;
   /** Their display name: the one they picked, else the name on their Google account. */
   name: string;
+  /** Their profile photo's id (core/photos, issue 223), or null: they have none, and show their default picture. */
+  photo: string | null;
   relation: Relation;
 }
 
@@ -89,6 +91,8 @@ export interface FriendSettings {
   /** True when you picked a display name. False when it is the Google name. */
   customName: boolean;
   findableByName: boolean;
+  /** Your profile photo's id (core/photos, issue 223), or null. */
+  photo: string | null;
 }
 
 /** Your Friends screen: your settings and everyone you have something with. */
@@ -107,6 +111,7 @@ export interface PairRow {
   username: string;
   key: string;
   name: string;
+  photo: string | null;
   status: "pending" | "declined" | "withdrawn" | "friends";
   requestedByMe: boolean;
   /** When the row last changed, for newest-first order. */
@@ -131,6 +136,7 @@ export interface FriendStore {
     googleName: string;
     displayName: string | null;
     findableByName: boolean;
+    photo: string | null;
   } | null>;
   /** Saves the display name (null: back to the Google name). `unknown_user` when no user has this id. */
   writeDisplayName(userId: string, name: string | null): Promise<"saved" | "unknown_user">;
@@ -146,7 +152,7 @@ export interface FriendStore {
     query: PeopleQuery,
     limit: number,
     released: boolean,
-  ): Promise<{ username: string; key: string; name: string; row: Omit<PairRow, "username" | "key" | "name" | "updatedAt"> | null }[]>;
+  ): Promise<{ username: string; key: string; name: string; photo: string | null; row: Omit<PairRow, "username" | "key" | "name" | "photo" | "updatedAt"> | null }[]>;
   /** Every friendships row the user is in whose other person has the feature. */
   list(userId: string, released: boolean): Promise<PairRow[]>;
   /**
@@ -155,7 +161,11 @@ export interface FriendStore {
    * username, the user's own, a request not accepted, a declined or withdrawn
    * one, or someone without the feature.
    */
-  findFriend(userId: string, username: string, released: boolean): Promise<{ id: string; username: string; key: string; name: string } | null>;
+  findFriend(
+    userId: string,
+    username: string,
+    released: boolean,
+  ): Promise<{ id: string; username: string; key: string; name: string; photo: string | null } | null>;
   /**
    * Does `action` on the row between the user and the account `target`
    * names, in one statement, and returns the row after it (null: no row), or
@@ -180,7 +190,7 @@ export interface FriendStore {
     target: FriendTarget,
     action: PairAction,
     released: boolean,
-  ): Promise<{ row: Omit<PairRow, "username" | "key" | "name" | "updatedAt"> | null } | "not_found">;
+  ): Promise<{ row: Omit<PairRow, "username" | "key" | "name" | "photo" | "updatedAt"> | null } | "not_found">;
 }
 
 export interface Friends {
@@ -223,8 +233,8 @@ export interface Friends {
 
 /** Who a shared link names, as findByLink answers it. */
 export type LinkedPerson =
-  /** The link is your own: your username and the name others see. */
-  | { kind: "self"; username: string; name: string }
+  /** The link is your own: your username, the name others see, and your photo. */
+  | { kind: "self"; username: string; name: string; photo: string | null }
   /** Someone else, with where they stand with you. */
   | { kind: "person"; person: Person };
 
@@ -277,6 +287,7 @@ export function createFriends(deps: {
       googleName: read.googleName,
       customName: read.displayName !== null,
       findableByName: read.findableByName,
+      photo: read.photo,
     });
   }
 
@@ -313,7 +324,7 @@ export function createFriends(deps: {
     const [me, rows] = await Promise.all([settingsOf(u.value), isReleased().then((r) => store.list(u.value, r))]);
     if (!me.ok) return me;
     const newestFirst = (a: PairRow, b: PairRow) => b.updatedAt.getTime() - a.updatedAt.getTime();
-    const person = (row: PairRow): Person => ({ username: row.username, key: row.key, name: row.name, relation: relationOf(row) });
+    const person = (row: PairRow): Person => ({ username: row.username, key: row.key, name: row.name, photo: row.photo, relation: relationOf(row) });
     const incoming = rows.filter((r) => relationOf(r) === "incoming").sort(newestFirst).map(person);
     const outgoing = rows.filter((r) => relationOf(r) === "requested").sort(newestFirst).map(person);
     const friends = rows
@@ -342,7 +353,7 @@ export function createFriends(deps: {
     return ok(
       found
         .slice(0, SEARCH_MAX_RESULTS)
-        .map((p) => ({ username: p.username, key: p.key, name: p.name, relation: relationOf(p.row) })),
+        .map((p) => ({ username: p.username, key: p.key, name: p.name, photo: p.photo, relation: relationOf(p.row) })),
     );
   }
 
@@ -368,7 +379,10 @@ export function createFriends(deps: {
     if (typeof username !== "string" || !USERNAME_SHAPE.test(username)) return fail({ code: "person_not_found" });
     const found = await store.findFriend(u.value, username, await isReleased());
     if (found === null) return fail({ code: "person_not_found" });
-    return ok({ id: found.id, person: { username: found.username, key: found.key, name: found.name, relation: "friends" } });
+    return ok({
+      id: found.id,
+      person: { username: found.username, key: found.key, name: found.name, photo: found.photo, relation: "friends" },
+    });
   }
 
   async function findByLink(userId: unknown, username: unknown): Promise<Result<LinkedPerson>> {
@@ -381,7 +395,7 @@ export function createFriends(deps: {
     if (me.username === null) return fail({ code: "username_required" });
     if (me.username === username) {
       // Your own link: only your own fields, as the Friends tab shows them to you.
-      return ok({ kind: "self", username, name: me.displayName ?? me.googleName });
+      return ok({ kind: "self", username, name: me.displayName ?? me.googleName, photo: me.photo });
     }
     // The search itself, asked for this one exact username: the same rule for who can be found, in one place.
     const q = readPeopleQuery(username);
@@ -389,7 +403,10 @@ export function createFriends(deps: {
     const [found] = await store.search(u.value, { ...q.value, usernameLike: false }, 1, await isReleased());
     // The best match comes first. Anything but the exact username (a name that starts the same) is not who the link names.
     if (!found || found.username !== username) return fail({ code: "person_not_found" });
-    return ok({ kind: "person", person: { username: found.username, key: found.key, name: found.name, relation: relationOf(found.row) } });
+    return ok({
+      kind: "person",
+      person: { username: found.username, key: found.key, name: found.name, photo: found.photo, relation: relationOf(found.row) },
+    });
   }
 
   return { getFriendSettings, setDisplayName, setFindableByName, getFriends, searchPeople, act, findFriend, findByLink };

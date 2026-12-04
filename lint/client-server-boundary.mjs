@@ -23,8 +23,11 @@ import ts from "typescript";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Packages that must never reach the browser: the Neon driver and Drizzle. */
-const DATABASE_PACKAGE = /^(?:@neondatabase\/|drizzle-orm(?:\/|$))/;
+/**
+ * Packages that must never reach the browser: the Neon driver and Drizzle, and the server side of the photo
+ * storage (issue 223): the Blob SDK's server entry, which holds the store token's use, and sharp, a native module.
+ */
+const DATABASE_PACKAGE = /^(?:@neondatabase\/|drizzle-orm(?:\/|$)|@vercel\/blob$|sharp(?:\/|$))/;
 
 const EXTENSIONS = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
 

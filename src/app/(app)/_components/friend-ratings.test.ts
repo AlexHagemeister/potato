@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import type { FriendOnTitle } from "@/core/friends/on-title";
 import { AHEAD, FRESH_MS, friendsOn, getVersion, startOver, titlesToAsk, want } from "./friend-ratings";
 
-const AMY: FriendOnTitle = { username: "amy", name: "Amy", rating: 9, review: "Loved it." };
+const AMY: FriendOnTitle = { username: "amy", name: "Amy", photo: null, rating: 9, review: "Loved it." };
 const keys = (from: number, count: number) => Array.from({ length: count }, (_, i) => `movie:${from + i}`);
 
 /** A loader that records each request's titles and answers that Amy rated the titles in `rated`. */
