@@ -7,6 +7,7 @@ import { PostgresRatingsStore } from "../imdb/postgres";
 import { getTitleState, getTitleStatesFor, getTopRatedSeen, getUserSettings, getUserTitleStates } from "../library";
 import { ok, type Result } from "../result";
 import { getTmdb } from "../tmdb/app-client";
+import { recordDeckStats } from "../timing";
 import type { TitleId } from "../types";
 import { createDeckService, type DeckLibrary, type DeckService } from "./service";
 import type { Card, DeckPage, DeckRequest } from "./types";
@@ -34,7 +35,13 @@ export const libraryForDeck: DeckLibrary = {
 let service: DeckService | undefined;
 
 function appService(): DeckService {
-  service ??= createDeckService({ tmdb: getTmdb(), ratings: new PostgresRatingsStore(), library: libraryForDeck });
+  // onStats: the deck's lookup counts go into the /api/deck call's timing line (src/core/timing, issue 292).
+  service ??= createDeckService({
+    tmdb: getTmdb(),
+    ratings: new PostgresRatingsStore(),
+    library: libraryForDeck,
+    onStats: recordDeckStats,
+  });
   return service;
 }
 

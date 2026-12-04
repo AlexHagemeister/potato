@@ -1,5 +1,6 @@
 import { getDeck, type DeckPage } from "@/core/deck-service";
 import { deckChoiceFromParams, toDeckFilters } from "@/core/filters";
+import { measure } from "@/core/timing";
 import type { DiscoveryMode } from "@/core/types";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 
@@ -34,7 +35,12 @@ function reply(body: DeckResponse, status: number): Response {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-export async function GET(request: Request): Promise<Response> {
+// Each call prints one timing line (src/core/timing, issue 292), the session read and every refusal included.
+export function GET(request: Request): Promise<Response> {
+  return measure("deck", () => deckPage(request), { status: (response) => response.status });
+}
+
+async function deckPage(request: Request): Promise<Response> {
   const user = await getCurrentUserForRequest();
   if (!user) return reply({ ok: false, error: "signed_out" }, 401);
 

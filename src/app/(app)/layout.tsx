@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { isFlagOn } from "@/core/flags";
+import { measure } from "@/core/timing";
 import { getIsNewAccount } from "@/core/onboarding/new-account";
 import { askOnThisStart, getUsernameAskForShell } from "@/core/usernames";
 import { deployedVersion } from "@/core/version/refresh";
@@ -24,7 +25,14 @@ import { WhatsNew } from "./_whats-new/whats-new-sheet";
 // navigation. So each page and server action that reads or writes user data
 // checks the session itself. Sign-out calls router.refresh(), which re-runs
 // this layout.
-export default async function AppLayout({ children }: { children: ReactNode }) {
+//
+// Each render prints one timing line (src/core/timing, issue 292): the layout's own reads, up to the JSX it returns.
+// It renders on a full load and on router.refresh(), not on a tab tap.
+export default function AppLayout({ children }: { children: ReactNode }) {
+  return measure("shell", () => shell(children));
+}
+
+async function shell(children: ReactNode) {
   const user = await getCurrentUserForRequest();
   if (!user) return <SignedOutScreen />;
   // Side by side, and neither can fail the shell: each answers "nothing to show" on any error. The notes are only

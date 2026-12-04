@@ -14,6 +14,7 @@ import {
   TMDB_REQUEST_DEADLINE_MS,
   TMDB_REQUEST_TIMEOUT_MS,
 } from "./constants";
+import { timedWait } from "../timing";
 
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 export type SleepFn = (ms: number) => Promise<void>;
@@ -83,7 +84,12 @@ export function buildPath(path: string, params: Params = {}): string {
  * than TMDB_MIN_ATTEMPT_MS before it is not taken; the last failure is thrown
  * at once instead.
  */
-export async function tmdbGet(opts: TmdbHttpOptions, pathWithQuery: string): Promise<unknown | null> {
+export function tmdbGet(opts: TmdbHttpOptions, pathWithQuery: string): Promise<unknown | null> {
+  // One TMDB request for the current request's timing line (src/core/timing): retries and their waits included.
+  return timedWait("tmdb", () => tmdbGetUntimed(opts, pathWithQuery));
+}
+
+async function tmdbGetUntimed(opts: TmdbHttpOptions, pathWithQuery: string): Promise<unknown | null> {
   const maxRetries = opts.maxRetries ?? TMDB_MAX_RETRIES;
   const timeoutMs = opts.timeoutMs ?? TMDB_REQUEST_TIMEOUT_MS;
   const minAttemptMs = opts.minAttemptMs ?? TMDB_MIN_ATTEMPT_MS;
