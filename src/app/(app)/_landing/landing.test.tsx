@@ -93,12 +93,20 @@ describe("landing page (issue 145)", () => {
     expect(text.replace(NOTE, "")).not.toMatch(/\bfree\b|pric|sign up|\$\d/i);
   });
 
-  test("ends with Alex's note, in his words exactly, after Friends", () => {
+  test("Alex's note sits under the headline, in his words exactly, before sign-in, the deck and Friends", () => {
     expect(NOTE).toBe(
       "Hi. Welcome to Potato. I built this for myself because other apps didn't do it for me. But, I started sharing with friends and it's now becoming a thing. So I've opened it up for public beta for free. Enjoy.",
     );
     expect(text).toContain(NOTE);
-    expect(text.indexOf(NOTE)).toBeGreaterThan(text.indexOf(FRIENDS));
+    expect(text.match(new RegExp(NOTE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))).toHaveLength(1);
+    const note = html.indexOf('data-slot="note"');
+    expect(note).toBeGreaterThan(html.indexOf(TAGLINE));
+    // The wide window's sign-in comes right after the header; the deck and Friends after that.
+    expect(note).toBeLessThan(html.indexOf("Sign in with Google"));
+    expect(note).toBeLessThan(html.indexOf('class="landing-table"'));
+    expect(note).toBeLessThan(html.indexOf(FRIENDS_HEADING, html.indexOf("landing-friends")));
+    // Inside the header with the headline: no heading of its own.
+    expect(html.slice(html.indexOf("<header"), html.indexOf("</header>"))).toContain(NOTE.replace(/'/g, "&#x27;"));
   });
 });
 

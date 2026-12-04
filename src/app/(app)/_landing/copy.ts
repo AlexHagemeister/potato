@@ -37,7 +37,7 @@ export const FRIENDS = "See the titles on both your Watchlists and snoop on thei
 /** Beside the code a computer shows for opening the page on a phone (phone-code.tsx). Alex's words, 2026-12-04. */
 export const PHONE_LINE = "Potato is made for your phone. Scan to open it there.";
 
-/** A short note from Alex at the end of the page, his words exactly as he wrote them (2026-12-04). */
+/** A short note from Alex under the headline (landing.tsx), his words exactly as he wrote them (2026-12-04). */
 export const NOTE =
   "Hi. Welcome to Potato. I built this for myself because other apps didn't do it for me. But, I started sharing with friends and it's now becoming a thing. So I've opened it up for public beta for free. Enjoy.";
 
