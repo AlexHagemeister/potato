@@ -267,7 +267,7 @@ function refreshBackOnline() {
  * `extra`: the account has more for the Reviews section than its own review (the server decides, per request). The
  * name says nothing about what, because prop names survive the build (extra-reviews.tsx).
  */
-export function TitleScreen({ card, extra = false }: { card: Card; extra?: boolean }) {
+export function TitleScreen({ card, extra = false, backTo = "/search" }: { card: Card; extra?: boolean; backTo?: "/" | "/search" }) {
   const router = useRouter();
   const ref = toTitleId(card);
   // getCard has already applied core's rules (an expired skip is null).
@@ -726,7 +726,8 @@ export function TitleScreen({ card, extra = false }: { card: Card; extra?: boole
 
   function back() {
     if (canGoBackInApp()) router.back();
-    else router.push("/search");
+    // Opened by a direct link, with nothing in the app to go back to.
+    else router.push(backTo);
   }
 
   return (
