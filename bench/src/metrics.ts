@@ -20,16 +20,16 @@ export interface TitleInfo {
 export type InfoLookup = (key: string) => TitleInfo | undefined;
 
 /**
- * The variety checks a deck must pass (orchestrator's call, recorded in bench/README.md). A deck fails when:
+ * The variety checks a deck must pass (the builder's call, recorded in bench/README.md). A deck fails when:
  * - more than MAX_COLLECTION titles come from one TMDB collection (franchise), or
- * - more than MAX_GENRE_SHARE of its titles share one genre, or
- * - at least MAX_HEAD_SHARE of its titles are in the dataset's most-rated 10% (only the most famous).
- * Only decks of at least MIN_CHECKED titles are checked.
+ * - more than MAX_GENRE_SHARE of its titles share one genre.
+ * Only decks of at least MIN_CHECKED titles are checked. Fame is not a check: it is a ranker's own penalty to tune
+ * (#284 lists it apart from variety), and headShare is reported beside the checks instead. A head check would also
+ * reward dealing titles a dataset does not know, since those never count as head.
  */
 export const VARIETY = {
   MAX_COLLECTION: 3,
   MAX_GENRE_SHARE: 0.8,
-  MAX_HEAD_SHARE: 0.9,
   MIN_CHECKED: 10,
 } as const;
 
@@ -104,7 +104,7 @@ export function scoreUser(
   const headShare = n ? headCount / n : 0;
   const varietyFail =
     n >= VARIETY.MIN_CHECKED &&
-    (maxCollection > VARIETY.MAX_COLLECTION || maxGenreShare > VARIETY.MAX_GENRE_SHARE || headShare >= VARIETY.MAX_HEAD_SHARE);
+    (maxCollection > VARIETY.MAX_COLLECTION || maxGenreShare > VARIETY.MAX_GENRE_SHARE);
 
   return {
     hits,

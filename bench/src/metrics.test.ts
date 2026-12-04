@@ -76,11 +76,12 @@ describe("scoreUser variety", () => {
     expect(m.maxGenreShare).toBe(0.85);
   });
 
-  test("a deck 90% from the head fails as only the most famous", () => {
+  test("a deck all from the head passes: fame is reported, not checked", () => {
     const ranked = keys(20);
     const varied = Object.fromEntries(ranked.map((k, i) => [k, { genres: [i] }]));
-    expect(scoreUser(ranked, set([]), set([]), set(keys(17)), info(varied)).varietyFail).toBe(false);
-    expect(scoreUser(ranked, set([]), set([]), set(keys(18)), info(varied)).varietyFail).toBe(true);
+    const m = scoreUser(ranked, set([]), set([]), set(keys(20)), info(varied));
+    expect(m.varietyFail).toBe(false);
+    expect(m.headShare).toBe(1);
   });
 
   test("a short deck is not checked", () => {

@@ -160,11 +160,12 @@ are paired: both are resampled on the same users.
   dealt across users).
 - **Variety checks** (the builder's call, `VARIETY` in `src/metrics.ts`; issue
   #284 asks for checks but sets no thresholds): a deck of 10 or more titles
-  fails if more than 3 come from one collection, more than 80% share a genre,
-  or 90% or more are in the head. The tuning objective is recall@20 with a
-  failing deck scoring 0. The head check is the strict one: Popular fails it on
-  most Letterboxd decks, and EASE fails it on every deck because it only ranks
-  the most-rated titles. That is fine for a ceiling, which is read on recall.
+  fails if more than 3 come from one collection or more than 80% share a genre.
+  The tuning objective is recall@20 with a failing deck scoring 0. Fame is not
+  a check: #284 lists the fame penalty apart from variety, as a ranker setting
+  to tune, so head share is reported beside the checks instead. (A head check
+  would also reward dealing titles a dataset does not know, since those never
+  count as head.)
 
 ## Tuning
 
