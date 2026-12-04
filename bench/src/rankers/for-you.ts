@@ -13,6 +13,7 @@
 
 import {
   FOR_YOU_PARAMS,
+  PLAN_PARAMS,
   planDiscover,
   queryKey,
   rankForYou,
@@ -191,7 +192,9 @@ export const FOR_YOU_RANKERS: Ranker[] = [
   forYouRanker("fy_no_against", "Ablation: ratings under 5 carry no weight", { against: 0 }),
   forYouRanker("fy_no_watchlist", "Ablation: Watchlist rows carry no weight", { watchlist: 0 }),
   forYouRanker("fy_no_quality", "Ablation: no quality term", { quality: 0 }),
-  forYouRanker("fy_no_fame", "Ablation: no fame penalty", { fame: 0 }),
+  // The tuner set fame to 0, so this shows what a fame penalty costs rather than ablating one.
+  forYouRanker("fy_fame", "Variant: a fame penalty of 0.15 (the tuned value is 0)", { fame: 0.15 }),
+  forYouRanker("fy_untuned", "Variant: the hand-set values before tuning (PLAN_PARAMS)", { ...PLAN_PARAMS }),
   forYouRanker("fy_no_creator", "Ablation: profile without director, creator and writers", { creator: 0 }),
   forYouRanker("fy_no_cast", "Ablation: profile without cast", { cast: 0 }),
   forYouRanker("fy_no_keyword", "Ablation: profile without keywords", { keyword: 0 }),

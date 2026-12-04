@@ -13,7 +13,7 @@ import { seededUnit } from "../deck/shuffle";
 import { CAPS, DEAL_WINDOW, QUALITY_PRIOR, QUALITY_PRIOR_VOTES, RRF_K, type ForYouParams } from "./constants";
 import { buildPool, chooseVoters, shortlistPool, type Pool } from "./pool";
 import { buildProfile, detailValues, profileScore, signalWeight, summaryValues, DETAIL_KINDS, type DetailValues, type Profile } from "./profile";
-import type { ForYouInput, ScoredTitle, SortedTitle, TitleFacts } from "./types";
+import type { ForYouInput, ScoredTitle, TitleFacts } from "./types";
 
 /** Ranks 1..n by value, highest first; ties share their average rank. */
 function ranks(values: readonly number[]): number[] {

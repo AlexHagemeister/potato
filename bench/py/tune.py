@@ -35,15 +35,15 @@ SPACES: dict[str, dict[str, tuple[float, float, float]]] = {
     # The new For You (src/core/for-you). Watchlist, Pass and Skip weights, the draw and the caps are hand-set and
     # stay out of the space. The fame penalty is never negative: a negative one would just be Popular again.
     "for_you_new": {
-        "creator": (0.0, 2.0, 0.25),
-        "cast": (0.0, 2.0, 0.25),
-        "keyword": (0.0, 2.0, 0.25),
+        "creator": (0.0, 3.0, 0.25),
+        "cast": (0.0, 3.0, 0.25),
+        "keyword": (0.0, 3.0, 0.25),
         "genre": (0.0, 2.0, 0.25),
         "language": (0.0, 2.0, 0.25),
         "studio": (0.0, 2.0, 0.25),
         "balance": (0.0, 1.0, 0.1),
         "decay": (0.7, 1.0, 0.05),
-        "quality": (0.0, 0.3, 0.05),
+        "quality": (0.0, 0.8, 0.05),
         "fame": (0.0, 0.3, 0.05),
         "nearRepeat": (0.0, 0.5, 0.05),
         "curve": (0.25, 3.0, 0.25),

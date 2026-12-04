@@ -42,10 +42,44 @@ export interface ForYouParams {
 }
 
 /**
- * The tuned settings. Tuned with Optuna TPE on Letterboxd's tuning users (MovieLens and Trakt as checks), then
- * rounded to coarse steps; see the PR that introduced this file for the trials and the held-out results.
+ * The tuned settings. Tuned with Optuna TPE (150 trials) on Letterboxd's tuning users, checked on MovieLens and
+ * Trakt tuning users, then rounded to coarse steps; held-out users were scored once, after this was frozen. The PR
+ * that introduced this file has the trials and the held-out results. Notes on the calls:
+ * - balance: the tuner chose 1 (votes only pick the shortlist); 0.9 scored the same on all three datasets and keeps
+ *   the votes in the order.
+ * - fame: the tuner chose 0, its floor. The penalty stays, at 0, as a knob for the product call on how popular a
+ *   deal should lean.
+ * - watchlist: hand-set. Trakt's tuning users (the one dataset with watchlists) scored best at 0 and worst at 1, by a
+ *   small margin, so it is halved from 0.6 to 0.3 rather than dropped.
+ * - against, passed, skipped, hardCaps, draw: hand-set, as before tuning.
  */
 export const FOR_YOU_PARAMS: ForYouParams = {
+  creator: 0.75,
+  cast: 1.75,
+  keyword: 0.75,
+  genre: 0.5,
+  language: 0.25,
+  studio: 0.25,
+  balance: 0.9,
+  decay: 0.7,
+  quality: 0.35,
+  fame: 0,
+  nearRepeat: 0.1,
+  curve: 1,
+  against: 1,
+  watchlist: 0.3,
+  passed: -0.6,
+  skipped: -0.15,
+  hardCaps: 1,
+  draw: 0.03,
+};
+
+/**
+ * The fixed weights that decide what to fetch: which titles vote, which discover lookups run, and which candidates
+ * get a details lookup. They are written out, never taken from FOR_YOU_PARAMS, so tuning never changes what a deal
+ * asks TMDB for (and the bench's recorded tape stays complete).
+ */
+export const PLAN_PARAMS: ForYouParams = {
   creator: 1,
   cast: 0.5,
   keyword: 0.5,
@@ -65,12 +99,6 @@ export const FOR_YOU_PARAMS: ForYouParams = {
   hardCaps: 1,
   draw: 0.03,
 };
-
-/**
- * The fixed weights that decide what to fetch: which titles vote, which discover lookups run, and which candidates
- * get a details lookup. They never take the tuned values, so tuning never changes what a deal asks TMDB for.
- */
-export const PLAN_PARAMS: ForYouParams = { ...FOR_YOU_PARAMS, curve: 1, decay: 0.9, balance: 0.5 };
 
 /**
  * At most this many sorted titles vote with their recommendation list, the strongest signals first. A heavy
