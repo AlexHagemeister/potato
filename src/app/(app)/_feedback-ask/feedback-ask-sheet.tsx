@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { FeedbackError } from "@/app/api/feedback/route";
 import { checkFeedbackText, FEEDBACK_COUNTER_FROM, feedbackLength, MAX_FEEDBACK_LENGTH } from "@/core/feedback/rule";
+import { holdReload } from "../_deck/store";
 import { useSheetKeys } from "../_shell/sheet-keys";
 import { FEEDBACK_PROBLEM, postFeedback } from "../profile/feedback-send";
 import { FEEDBACK_ASK_COPY as COPY } from "./copy";
@@ -20,8 +21,8 @@ type Phase = "open" | "sending" | "sent";
  * tap can't throw the words away, and nothing closes it while a send is out. The box is not focused for the person,
  * so the keyboard stays down until they choose to type. A refused or failed send keeps the words for a retry.
  *
- * The moment it shows, it tells the server, which starts the week before the next ask on every device. So closing
- * it, sending, or leaving the app all count as being asked.
+ * The ask is recorded just before it shows (FeedbackAsk claims it), which starts the week before the next ask on
+ * every device. So closing it, sending, or leaving the app all count as being asked.
  */
 export default function FeedbackAskSheet({ onClose }: { onClose: () => void }) {
   const [phase, setPhase] = useState<Phase>("open");
@@ -31,24 +32,24 @@ export default function FeedbackAskSheet({ onClose }: { onClose: () => void }) {
   // Guards the request itself: a second tap before React re-renders must not send twice.
   const inFlight = useRef(false);
   const fieldId = useId();
+  const labelId = useId();
   const noteId = useId();
   const countId = useId();
   const problemId = useId();
   const viewport = useVisualViewport();
 
-  useEffect(() => {
-    // keepalive: the record still goes out if the app is closed right away.
-    void fetch("/api/feedback/asked", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-      keepalive: true,
-    }).catch(() => {});
-  }, []);
-
   const length = feedbackLength(text.trim());
   const left = MAX_FEEDBACK_LENGTH - length;
   const typed = text.trim().length > 0;
+
+  // Words typed and not yet sent: a session that ends meanwhile waits to reload until the sheet closes, so they are
+  // never lost to it, as with Seen it's review. The send then answers that the user is signed out.
+  const holding = typed && phase !== "sent";
+  useEffect(() => {
+    if (!holding) return;
+    holdReload(true, "feedback-ask");
+    return () => holdReload(false, "feedback-ask");
+  }, [holding]);
 
   // A tap outside or Escape: closes only when nothing would be lost by it.
   const softClose = () => {
@@ -91,7 +92,7 @@ export default function FeedbackAskSheet({ onClose }: { onClose: () => void }) {
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={phase === "sent" ? undefined : fieldId}
+        aria-labelledby={phase === "sent" ? undefined : labelId}
         aria-label={phase === "sent" ? COPY.sent : undefined}
         onClick={(e) => e.stopPropagation()}
         className="sheet-in mx-auto flex max-h-full w-full max-w-md flex-col overflow-y-auto overscroll-contain rounded-t-3xl bg-surface px-4 pt-6 pb-[calc(env(safe-area-inset-bottom)+1rem)] outline-none"
@@ -107,7 +108,7 @@ export default function FeedbackAskSheet({ onClose }: { onClose: () => void }) {
           </>
         ) : (
           <form onSubmit={onSubmit} noValidate>
-            <label htmlFor={fieldId} className="block text-center text-lg leading-snug font-semibold">
+            <label id={labelId} htmlFor={fieldId} className="block text-center text-lg leading-snug font-semibold">
               {COPY.question}
             </label>
             <textarea

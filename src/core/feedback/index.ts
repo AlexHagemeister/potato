@@ -39,8 +39,8 @@ const asks = createFeedbackAsk({ store: postgresFeedbackAskStore });
 /** Whether the app should ask this account for feedback now. See FeedbackAsks.getFeedbackAsk. */
 export const getFeedbackAsk = asks.getFeedbackAsk;
 
-/** Records that the app has just asked this account for feedback. See FeedbackAsks.markFeedbackAsked. */
-export const markFeedbackAsked = asks.markFeedbackAsked;
+/** Claims the ask the app is about to show, unless one counted within the week. See FeedbackAsks.claimFeedbackAsk. */
+export const claimFeedbackAsk = asks.claimFeedbackAsk;
 
 /**
  * Whether the account is due an ask, for the app shell, which must render whatever happens here: any failure reads as

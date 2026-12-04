@@ -9,9 +9,13 @@
 //   - At most once every ASK_EVERY_DAYS per account. The time of the last ask
 //     is kept on the server, per account, so the week holds across a phone's
 //     browser, its home-screen app, and a laptop.
-//   - An ask counts from the moment it first shows on screen, whatever the
-//     person does next: sending, closing it, or closing the app. So closing
-//     it counts as being asked (ask-show.ts says when it shows).
+//   - An ask counts from the moment the app is about to show it, whatever
+//     the person does next: sending, closing it, or closing the app. So
+//     closing it counts as being asked (ask-show.ts says when it shows).
+//   - The app claims the ask before it shows (claimFeedbackAsk), and the
+//     claim succeeds only when no ask counted within the week, in one
+//     statement. So a second page or device, open since before the first
+//     one asked, does not ask again: its answer from its own start is stale.
 //   - Never in an account's first days: not while it is a new account, the
 //     same window first-run onboarding uses (onboarding/rules.ts,
 //     NEW_ACCOUNT_DAYS). Never in its first sessions either: not until it has
@@ -76,15 +80,23 @@ export interface FeedbackAskStore {
   read(userId: string): Promise<FeedbackAskAccount | null>;
   /** Whether the account has at least `atLeast` title rows, on any list. */
   hasSorted(userId: string, atLeast: number): Promise<boolean>;
-  /** Records that the app asked this user at `at`, replacing any earlier time. `unknown_user`: no user has this id. */
-  markAsked(userId: string, at: Date): Promise<"saved" | "unknown_user">;
+  /**
+   * Records an ask at `at`, in one statement, only when the last one was `everyDays` or more before it (or there was
+   * none). `claimed`: this ask counts. `too_soon`: one counted less than `everyDays` ago, and nothing was written.
+   * Two at once: only one is `claimed`. `unknown_user`: no user has this id.
+   */
+  claimAsk(userId: string, at: Date, everyDays: number): Promise<"claimed" | "too_soon" | "unknown_user">;
 }
 
 export interface FeedbackAsks {
   /** Whether the app should ask this account for feedback now. Errors: `invalid_user`, `unknown_user`. */
   getFeedbackAsk(userId: unknown): Promise<Result<{ due: boolean }>>;
-  /** Records that the app has just asked this account, which starts the week before the next ask. Errors: `invalid_user`, `unknown_user`. */
-  markFeedbackAsked(userId: unknown): Promise<Result<null>>;
+  /**
+   * Claims the ask the app is about to show: records it, which starts the week before the next one, unless another
+   * page or device asked within the week. `counts: false` then, and the app does not show it. Errors: `invalid_user`,
+   * `unknown_user`.
+   */
+  claimFeedbackAsk(userId: unknown): Promise<Result<{ counts: boolean }>>;
 }
 
 export function createFeedbackAsk(deps: { store: FeedbackAskStore; now?: () => Date }): FeedbackAsks {
@@ -101,12 +113,13 @@ export function createFeedbackAsk(deps: { store: FeedbackAskStore; now?: () => D
     return ok({ due: await store.hasSorted(u.value, MIN_SORTED_TITLES) });
   }
 
-  async function markFeedbackAsked(userId: unknown): Promise<Result<null>> {
+  async function claimFeedbackAsk(userId: unknown): Promise<Result<{ counts: boolean }>> {
     const u = validateUserId(userId);
     if (!u.ok) return u;
-    const outcome = await store.markAsked(u.value, now());
-    return outcome === "unknown_user" ? fail({ code: "unknown_user" }) : ok(null);
+    const outcome = await store.claimAsk(u.value, now(), ASK_EVERY_DAYS);
+    if (outcome === "unknown_user") return fail({ code: "unknown_user" });
+    return ok({ counts: outcome === "claimed" });
   }
 
-  return { getFeedbackAsk, markFeedbackAsked };
+  return { getFeedbackAsk, claimFeedbackAsk };
 }

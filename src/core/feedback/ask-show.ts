@@ -13,8 +13,10 @@
 //     usually before the first card is sorted.
 //   - Once up, it stays until it is closed or sent: nothing that changes
 //     underneath takes it down (the prompt holds it).
-//   - It counts as asked (markFeedbackAsked) the first time it shows, not when
+//   - It is claimed (claimFeedbackAsk) the first time it may show, not when
 //     the server says it is due: something else can be in front until then.
+//     It shows only if the claim counts, and once the claim is in, when this
+//     rule still holds.
 
 /** What the screen is doing, as far as the ask needs to know it. */
 export interface FeedbackAskScreen {

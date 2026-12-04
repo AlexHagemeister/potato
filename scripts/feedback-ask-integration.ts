@@ -103,7 +103,7 @@ try {
   check(`an account a month old is asked only once it has ${MIN_SORTED_TITLES} title rows`);
 
   // 3. Being asked starts the week: not due at 6 days 23 hours, due at 7 days.
-  assert.deepEqual(await asks.markFeedbackAsked(OLD.id), { ok: true, value: null });
+  assert.deepEqual(await asks.claimFeedbackAsk(OLD.id), { ok: true, value: { counts: true } });
   assert.ok(await askedAtOf(OLD.id));
   assert.equal(await due(OLD.id), false);
   await setAskedAgo(OLD.id, 7 * DAY - 60 * 60 * 1000);
@@ -112,20 +112,41 @@ try {
   assert.equal(await due(OLD.id), true);
   check("after an ask the account is not due at 6 days 23 hours, and due again at 7 days");
 
-  // 4. Two devices recording at once both succeed, and one row stands.
-  const both = await Promise.all([asks.markFeedbackAsked(OLD.id), asks.markFeedbackAsked(OLD.id)]);
-  assert.ok(both.every((r) => r.ok));
-  assert.equal((await db.select().from(feedbackAsks).where(eq(feedbackAsks.userId, OLD.id))).length, 1);
-  assert.equal(await due(OLD.id), false);
-  check("two asks recorded at once both succeed and leave one row");
+  // 4. A page whose answer is stale (opened before another page asked) claims within the week: it does not count, and
+  //    the week still runs from the first ask. Six days and 23 hours on, still no; at seven days, yes.
+  assert.deepEqual(await asks.claimFeedbackAsk(OLD.id), { ok: true, value: { counts: true } });
+  const first = await askedAtOf(OLD.id);
+  assert.deepEqual(await asks.claimFeedbackAsk(OLD.id), { ok: true, value: { counts: false } });
+  assert.deepEqual(await askedAtOf(OLD.id), first);
+  await setAskedAgo(OLD.id, 7 * DAY - 60 * 60 * 1000);
+  const before = await askedAtOf(OLD.id);
+  assert.deepEqual(await asks.claimFeedbackAsk(OLD.id), { ok: true, value: { counts: false } });
+  assert.deepEqual(await askedAtOf(OLD.id), before);
+  await setAskedAgo(OLD.id, 7 * DAY);
+  assert.deepEqual(await asks.claimFeedbackAsk(OLD.id), { ok: true, value: { counts: true } });
+  check("a claim within the week does not count and leaves asked_at alone; one at seven days counts");
 
-  // 5. An unknown user: refused, and nothing written.
+  // 5. Two pages claiming at once: exactly one counts, and one row stands. First with no row yet, then over an old one.
+  await db.delete(feedbackAsks).where(eq(feedbackAsks.userId, OLD.id));
+  for (const round of ["no row yet", "a row a week old"]) {
+    const claims = await Promise.all(Array.from({ length: 5 }, () => asks.claimFeedbackAsk(OLD.id)));
+    const counted = claims.filter((r) => r.ok && r.value.counts).length;
+    assert.ok(claims.every((r) => r.ok));
+    assert.equal(counted, 1, `${round}: ${counted} claims counted`);
+    assert.equal((await db.select().from(feedbackAsks).where(eq(feedbackAsks.userId, OLD.id))).length, 1);
+    assert.equal(await due(OLD.id), false);
+    await setAskedAgo(OLD.id, 8 * DAY);
+  }
+  await setAskedAgo(OLD.id, DAY);
+  check("five claims at once, with no row and over a week-old row: exactly one counts each time, one row stands");
+
+  // 6. An unknown user: refused, and nothing written.
   assert.deepEqual(await asks.getFeedbackAsk(GHOST), { ok: false, error: { code: "unknown_user" } });
-  assert.deepEqual(await asks.markFeedbackAsked(GHOST), { ok: false, error: { code: "unknown_user" } });
+  assert.deepEqual(await asks.claimFeedbackAsk(GHOST), { ok: false, error: { code: "unknown_user" } });
   assert.equal(await askedAtOf(GHOST), null);
   check("an unknown user is refused, and no ask is stored for it");
 
-  // 6. Where a report came from: the prompt's is marked, Profile's and an older app's are 'profile', and the table
+  // 7. Where a report came from: the prompt's is marked, Profile's and an older app's are 'profile', and the table
   //    refuses anything else.
   assert.ok((await core.sendFeedback(OLD.id, { text: "from the prompt", source: "prompt" })).ok);
   assert.ok((await core.sendFeedback(OLD.id, { text: "from profile", source: "profile" })).ok);
@@ -144,7 +165,7 @@ try {
   await assert.rejects(db.execute(sql`insert into feedback (user_id, text, source) values (${OLD.id}, 'x', 'email')`));
   check("a send from the prompt is stored as such, the default is profile, and the table refuses any other source");
 
-  // 7. The prompt's sends count against the same daily cap as Profile's.
+  // 8. The prompt's sends count against the same daily cap as Profile's.
   await db
     .update(feedbackQuota)
     .set({ sentInWindow: FEEDBACK_PER_DAY })
@@ -155,9 +176,9 @@ try {
   });
   check("with the day's cap reached, a send from the prompt is refused as too_much_feedback");
 
-  // 8. Deleting an account deletes its ask.
+  // 9. Deleting an account deletes its ask.
   await sort(GONE.id, MIN_SORTED_TITLES);
-  assert.ok((await asks.markFeedbackAsked(GONE.id)).ok);
+  assert.ok((await asks.claimFeedbackAsk(GONE.id)).ok);
   if (process.env.BLOB_READ_WRITE_TOKEN) {
     assert.equal(await deleteAccount(GONE.id), true);
   } else {

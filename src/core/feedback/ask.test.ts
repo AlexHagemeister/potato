@@ -50,11 +50,12 @@ function memoryStore(accounts: Record<string, { createdAt: Date; askedAt: Date |
       counted.push(userId);
       return (accounts[userId]?.sorted ?? 0) >= atLeast;
     },
-    async markAsked(userId, at) {
+    async claimAsk(userId, at, everyDays) {
       const a = accounts[userId];
       if (!a) return "unknown_user";
+      if (a.askedAt && at.getTime() - a.askedAt.getTime() < everyDays * DAY) return "too_soon";
       a.askedAt = at;
-      return "saved";
+      return "claimed";
     },
   };
   return { store, counted };
@@ -89,12 +90,25 @@ describe("createFeedbackAsk", () => {
     const { store } = memoryStore({ u: { createdAt: old, askedAt: null, sorted: 20 } });
     const asks = createFeedbackAsk({ store, now: () => now });
     expect(await asks.getFeedbackAsk("u")).toEqual({ ok: true, value: { due: true } });
-    expect(await asks.markFeedbackAsked("u")).toEqual({ ok: true, value: null });
+    expect(await asks.claimFeedbackAsk("u")).toEqual({ ok: true, value: { counts: true } });
     expect(await asks.getFeedbackAsk("u")).toEqual({ ok: true, value: { due: false } });
     now = new Date(NOW.getTime() + 6 * DAY);
     expect(await asks.getFeedbackAsk("u")).toEqual({ ok: true, value: { due: false } });
     now = new Date(NOW.getTime() + 7 * DAY);
     expect(await asks.getFeedbackAsk("u")).toEqual({ ok: true, value: { due: true } });
+  });
+
+  test("a claim within the week of the last does not count, and does not move it", async () => {
+    let now = NOW;
+    const accounts = { u: { createdAt: old, askedAt: null as Date | null, sorted: 20 } };
+    const { store } = memoryStore(accounts);
+    const asks = createFeedbackAsk({ store, now: () => now });
+    expect(await asks.claimFeedbackAsk("u")).toEqual({ ok: true, value: { counts: true } });
+    now = new Date(NOW.getTime() + 3 * DAY);
+    expect(await asks.claimFeedbackAsk("u")).toEqual({ ok: true, value: { counts: false } });
+    expect(accounts.u.askedAt).toEqual(NOW);
+    now = new Date(NOW.getTime() + 7 * DAY);
+    expect(await asks.claimFeedbackAsk("u")).toEqual({ ok: true, value: { counts: true } });
   });
 
   test("refuses a bad or unknown user", async () => {
@@ -103,8 +117,8 @@ describe("createFeedbackAsk", () => {
     expect(await asks.getFeedbackAsk("")).toEqual({ ok: false, error: { code: "invalid_user" } });
     expect(await asks.getFeedbackAsk(42)).toEqual({ ok: false, error: { code: "invalid_user" } });
     expect(await asks.getFeedbackAsk("ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
-    expect(await asks.markFeedbackAsked(null)).toEqual({ ok: false, error: { code: "invalid_user" } });
-    expect(await asks.markFeedbackAsked("ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
+    expect(await asks.claimFeedbackAsk(null)).toEqual({ ok: false, error: { code: "invalid_user" } });
+    expect(await asks.claimFeedbackAsk("ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
   });
 });
 

@@ -14,7 +14,8 @@ type SheetProps = { onClose: () => void };
 // The sheet, its form and its words: a file of its own, fetched only on a page load where the ask is due.
 const loadSheet = () => import("./feedback-ask-sheet");
 
-type Phase = "waiting" | "up" | "done";
+/** waiting: not yet its moment. claiming: asking the server whether this ask counts. claimed: it does, and comes up at the next moment it may. */
+type Phase = "waiting" | "claiming" | "claimed" | "up" | "done";
 
 /**
  * The weekly ask for feedback (issue 317). core/feedback/ask.ts has the rules for who is asked and how often, and
@@ -22,8 +23,10 @@ type Phase = "waiting" | "up" | "done";
  * Discover between cards, never over a sort under way or another sheet or menu.
  *
  * `due` is the server's answer for the first render of the shell on this page load, kept for the whole load (the
- * layout gives this a key per user): the sheet records the ask the moment it shows, so a later answer is false, and a
- * refresh must not take the sheet down while someone is typing. Once up, it stays until it is closed or sent.
+ * layout gives this a key per user): the ask is recorded the moment it may show, so a later answer is false, and a
+ * refresh must not take the sheet down while someone is typing. Since that answer can be days old (a home-screen app
+ * left open, a second tab), the ask is claimed from the server first (POST /api/feedback/asked) and shows only if the
+ * claim counts. Once up, it stays until it is closed or sent.
  *
  * The sheet's file is fetched as soon as the ask is due, and the ask may come up only once it is here, so the moment
  * it is decided is the moment it paints: no network wait in which a sort could start underneath it. If the file can't
@@ -39,7 +42,7 @@ export function FeedbackAsk({ due, userId }: { due: boolean; userId: string }) {
   const onboarding = useOnboarding();
   const deck = useDeck();
   const pathname = usePathname();
-  const otherOpen = useOtherOpen(wanted && phase === "waiting");
+  const otherOpen = useOtherOpen(wanted && phase !== "up" && phase !== "done");
 
   useEffect(() => {
     if (!wanted) return;
@@ -54,9 +57,8 @@ export function FeedbackAsk({ due, userId }: { due: boolean; userId: string }) {
     };
   }, [wanted]);
 
-  const shows =
+  const may =
     wanted &&
-    phase === "waiting" &&
     Sheet !== null &&
     feedbackAskShows({
       clear:
@@ -73,8 +75,27 @@ export function FeedbackAsk({ due, userId }: { due: boolean; userId: string }) {
       cardOnScreen: deck.userId === userId && viewOf(deck).kind === "card",
       sorting: deck.sheetOpen || deck.undoing,
     });
-  // Comes up during render, not in an effect, so it is on screen in the same paint as the moment it may.
-  if (shows) setPhase("up");
+  // The first moment it may, it asks the server to count it. Only a yes brings it up: another page or device may have
+  // asked within the week since this page's start. Once claimed, it comes up during render, not in an effect, so it
+  // is on screen in the same paint as the moment it may, which is checked again after the claim's round trip.
+  if (may && phase === "waiting") setPhase("claiming");
+  if (may && phase === "claimed") setPhase("up");
+
+  useEffect(() => {
+    if (phase !== "claiming") return;
+    let live = true;
+    // keepalive: the record still goes out if the app is closed right away.
+    fetch("/api/feedback/asked", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true })
+      .then((response) => response.json() as Promise<unknown>)
+      .catch(() => null)
+      .then((answer) => {
+        const counts = typeof answer === "object" && answer !== null && (answer as { counts?: unknown }).counts === true;
+        if (live) setPhase(counts ? "claimed" : "done");
+      });
+    return () => {
+      live = false;
+    };
+  }, [phase]);
 
   if (phase !== "up" || Sheet === null) return null;
   return <Sheet onClose={() => setPhase("done")} />;

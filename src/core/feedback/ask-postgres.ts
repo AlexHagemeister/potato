@@ -30,14 +30,20 @@ export const postgresFeedbackAskStore: FeedbackAskStore = {
     return n >= atLeast;
   },
 
-  async markAsked(userId, at) {
+  async claimAsk(userId, at, everyDays) {
     try {
-      // One statement, so two devices recording at the same moment both succeed and the later write stands.
-      await getDb()
+      // One statement. An existing row is moved only when its ask is a week or more older than this one. Two claims
+      // at once: the second waits for the first's row lock (or its new row's), then sees its time, and returns nothing.
+      const rows = await getDb()
         .insert(feedbackAsks)
         .values({ userId, askedAt: at })
-        .onConflictDoUpdate({ target: feedbackAsks.userId, set: { askedAt: at } });
-      return "saved";
+        .onConflictDoUpdate({
+          target: feedbackAsks.userId,
+          set: { askedAt: at },
+          setWhere: sql`${feedbackAsks.askedAt} <= ${at.toISOString()}::timestamptz - make_interval(days => ${everyDays})`,
+        })
+        .returning({ userId: feedbackAsks.userId });
+      return rows.length > 0 ? "claimed" : "too_soon";
     } catch (error) {
       if (pgErrorCode(error) === FOREIGN_KEY_VIOLATION) return "unknown_user";
       throw error;
