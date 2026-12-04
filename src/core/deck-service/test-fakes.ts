@@ -1,10 +1,13 @@
 // Fakes for deck-service tests: a TMDB client and library that answer from
 // tables and record every call. No network, no database.
 
+import { queryKey } from "../for-you";
 import { MemoryRatingsStore } from "../imdb/ratings";
+import type { TasteRow } from "../library/queries";
+import type { StoredFacts } from "../tmdb/facts";
 import { TmdbError } from "../tmdb/http";
 import { ok, type Result } from "../result";
-import type { CountryProviders, TitleDetails, TitleSummary } from "../tmdb/types";
+import type { CountryProviders, ListTitle, TitleDetails, TitleSummary } from "../tmdb/types";
 import { formatTitleKey } from "../title-id";
 import type { ImdbRating, MediaType, TitleId, UserTitleState } from "../types";
 import { createDeckService, type DeckLibrary, type DeckTmdb } from "./service";
@@ -79,6 +82,22 @@ export interface FakeWorld {
   shuffleSeed?: string | null;
   /** Leave the service's own seed maker in place, so every new deck gets a random seed as in the app. */
   randomSeeds?: boolean;
+  /** The For You deck dealt by the new ranker (for-you-v2). Absent: the service has no ranked path, as before. */
+  ranked?: RankedWorld;
+}
+
+export interface RankedWorld {
+  /** Whether the flag is on for the user. */
+  on: boolean;
+  rows: TasteRow[];
+  /** Facts by title key. */
+  facts: Record<string, StoredFacts>;
+  /** Recommendation lists by voter key. */
+  recs: Record<string, TitleSummary[]>;
+  /** Discover results by queryKey. */
+  discover?: Record<string, TitleSummary[]>;
+  /** Every lookup of the lists fails (a TMDB outage on a cold cache). */
+  listsDown?: boolean;
 }
 
 export function world(overrides: Partial<FakeWorld> = {}): FakeWorld {
@@ -105,12 +124,26 @@ export interface Calls {
   ratingProbes: number;
   /** Each getTitleStatesFor call's titles, by key. */
   stateLookups: string[][];
+  /** The ranked path's reads: voters whose lists it asked for, discover queries, and titles whose facts it asked for. */
+  ranked: { recs: string[][]; discover: string[][]; facts: string[][] };
 }
 
 export function fakeService(w: FakeWorld) {
-  const calls: Calls = { lists: [], details: [], seeds: [], stats: [], ratingLookups: 0, ratingProbes: 0, stateLookups: [] };
+  const calls: Calls = {
+    lists: [],
+    details: [],
+    seeds: [],
+    stats: [],
+    ratingLookups: 0,
+    ratingProbes: 0,
+    stateLookups: [],
+    ranked: { recs: [], discover: [], facts: [] },
+  };
   const known = new Map<string, TitleSummary>();
   for (const pages of Object.values(w.lists)) for (const page of pages) for (const s of page) known.set(formatTitleKey(s), s);
+  for (const list of [...Object.values(w.ranked?.recs ?? {}), ...Object.values(w.ranked?.discover ?? {})]) {
+    for (const s of list) known.set(formatTitleKey(s), s);
+  }
 
   const page = (stream: string, n: number, filters: unknown) => {
     calls.lists.push({ stream, page: n, filters });
@@ -179,6 +212,43 @@ export function fakeService(w: FakeWorld) {
     },
   };
 
+  const r = w.ranked;
+  const toList = (s: TitleSummary): ListTitle => ({
+    mediaType: s.mediaType,
+    tmdbId: s.tmdbId,
+    genreIds: s.genreIds,
+    popularity: s.popularity,
+    voteAverage: s.tmdbVoteAverage,
+    voteCount: s.tmdbVoteCount,
+    year: s.year,
+  });
+  const ranked = r && {
+    isOn: async () => r.on,
+    getUserTasteRows: async () => ok(r.rows),
+    tmdb: {
+      getTitleDetailsMany: tmdb.getTitleDetailsMany,
+      titleFacts: async (ids: readonly TitleId[]) => {
+        calls.ranked.facts.push(ids.map(formatTitleKey));
+        const found = new Map<string, StoredFacts>();
+        for (const id of ids) if (r.facts[formatTitleKey(id)]) found.set(formatTitleKey(id), r.facts[formatTitleKey(id)]);
+        return { found, fetched: 0 };
+      },
+      refreshTitleFacts: async () => 0,
+      recommendationLists: async (ids: readonly TitleId[]) => {
+        calls.ranked.recs.push(ids.map(formatTitleKey));
+        const found = new Map<string, ListTitle[]>();
+        if (!r.listsDown) for (const id of ids) found.set(formatTitleKey(id), (r.recs[formatTitleKey(id)] ?? []).map(toList));
+        return { found, fetched: r.listsDown ? 0 : ids.length };
+      },
+      discoverLists: async (queries: readonly Parameters<typeof queryKey>[0][]) => {
+        calls.ranked.discover.push(queries.map(queryKey));
+        const found = new Map<string, TitleSummary[]>();
+        if (!r.listsDown) for (const q of queries) found.set(queryKey(q), r.discover?.[queryKey(q)] ?? []);
+        return { found, fetched: 0 };
+      },
+    },
+  };
+
   const service = createDeckService({
     tmdb,
     ratings,
@@ -186,6 +256,7 @@ export function fakeService(w: FakeWorld) {
     now: () => NOW,
     ...(w.randomSeeds ? {} : { newShuffleSeed: () => w.shuffleSeed ?? null }),
     onStats: (s) => calls.stats.push(s),
+    ...(ranked ? { ranked } : {}),
   });
   return { service, calls };
 }

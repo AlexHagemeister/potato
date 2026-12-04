@@ -388,6 +388,12 @@ export function chooseDeck(next: DeckChoice) {
   saveChoice(choice);
 }
 
+/** Switches the deck to this mode, keeping its filters, as the mode picker does. Nothing when it shows that mode already. */
+export function chooseMode(mode: DeckChoice["mode"]) {
+  if (!state.userId || state.choice.mode === mode) return;
+  chooseDeck({ ...state.choice, mode });
+}
+
 /** Each choice's number, in the order made. The latest one made decides what the deck shows. */
 let lastSaveMade = 0;
 let lastSaveConfirmed = 0;

@@ -220,7 +220,7 @@ for (const dataset of datasets) {
       await mapWithConcurrency([...queries.values()], 6, async (q) => {
         try {
           if ("person" in q) await personCredits(tmdb, q.person);
-          else await discoverBy(tmdb, q.mediaType, q.by, 1);
+          else await discoverBy(tmdb, q.mediaType, q.by);
         } catch (err) {
           console.warn(`  discover failed: ${(err as Error).message}`);
         }

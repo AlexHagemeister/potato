@@ -30,7 +30,23 @@ export const TMDB_TTL_MS = {
   /** Genre lists. These almost never change. */
   genres: 7 * DAY_MS,
   search: 1 * HOUR_MS,
+  /**
+   * Page 1 of a title's recommendations, compacted, for the For You ranker's votes (issue 284). Kept for days: a
+   * deal reads one per voter, up to 300, so they must be cached reads, and a title's recommendations move slowly.
+   */
+  recommendationLists: 7 * DAY_MS,
+  /** Discover by one detail value and a person's combined credits, for the For You ranker and the similar row. */
+  discoverBy: 3 * DAY_MS,
 } as const;
+
+/**
+ * A title's facts (title_facts, src/core/tmdb/facts.ts) older than this are never read: TMDB's terms cap caching at
+ * six months, so a row this old is treated as missing and fetched again. The daily cron refreshes or deletes rows
+ * well before (FACTS_REFRESH_AGE_MS) and deletes any row this old.
+ */
+export const FACTS_MAX_AGE_MS = 175 * DAY_MS;
+/** The daily cron refreshes a sorted title's facts once they are this old, and deletes any other title's. */
+export const FACTS_REFRESH_AGE_MS = 150 * DAY_MS;
 
 /** Bumped when a cached value's shape changes, so old entries are ignored rather than misread. */
 export const TMDB_CACHE_VERSION = 1;

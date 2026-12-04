@@ -3,7 +3,8 @@
 // library core. createSimilarService takes injected ones (tests).
 
 import { PostgresRatingsStore } from "../imdb/postgres";
-import { getTopRatedSeen, getUserTitleStates } from "../library";
+import { isFlagOn } from "../flags";
+import { getTopRatedSeen, getUserTasteRows, getUserTitleStates } from "../library";
 import type { Result } from "../result";
 import { getTmdb } from "../tmdb/app-client";
 import type { TitleId } from "../types";
@@ -17,7 +18,13 @@ export { createSimilarService, type SimilarLibrary, type SimilarService, type Si
 let service: SimilarService | undefined;
 
 function appService(): SimilarService {
-  service ??= createSimilarService({ tmdb: getTmdb(), ratings: new PostgresRatingsStore(), library: { getUserTitleStates, getTopRatedSeen } });
+  // taste: the For You taste profile on the row, for accounts with the for-you-v2 flag (issue 284).
+  service ??= createSimilarService({
+    tmdb: getTmdb(),
+    ratings: new PostgresRatingsStore(),
+    library: { getUserTitleStates, getTopRatedSeen },
+    taste: { isOn: (userId) => isFlagOn(userId, "for-you-v2"), tmdb: getTmdb(), getUserTasteRows },
+  });
   return service;
 }
 

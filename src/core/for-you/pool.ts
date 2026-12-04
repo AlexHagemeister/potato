@@ -154,12 +154,16 @@ export interface PoolEntry {
 
 export type Pool = Map<string, PoolEntry>;
 
-/** The candidates: every voter's list and every discover result, minus sorted titles, other media types, and titles under MIN_VOTES. */
+/**
+ * The candidates: every voter's list and every discover result, minus sorted titles, other media types, titles
+ * under MIN_VOTES, and any the input's `dealable` refuses.
+ */
 export function buildPool(input: ForYouInput, voters: readonly SortedTitle[]): Pool {
   const sortedKeys = new Set(input.sorted.map((s) => s.key));
   const pool: Pool = new Map();
   const entry = (t: PoolTitle): PoolEntry | null => {
     if (sortedKeys.has(t.key) || !input.mediaTypes.includes(t.mediaType) || t.voteCount < MIN_VOTES) return null;
+    if (input.dealable && !input.dealable(t)) return null;
     let e = pool.get(t.key);
     if (!e) {
       e = { title: t, votes: [], found: [], known: Object.fromEntries(DETAIL_KINDS.map((k) => [k, []])) as unknown as DetailValues };

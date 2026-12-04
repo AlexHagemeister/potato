@@ -85,6 +85,13 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     text: "Search went underground. Pull down from the top of any screen and it pops right up. One less tab, a little more elbow room.",
     flag: "pull-search",
   },
+  {
+    id: "for-you-v2",
+    date: "2026-12-04T00:00:00Z",
+    text: "Potato has improved the For You discovery algorithm to better match your taste.",
+    button: { label: "Try For You", path: "/?mode=for_you" },
+    flag: "for-you-v2",
+  },
 ];
 
 /** What an id may look like: lowercase letters, digits, and inner dashes, 1 to 60 characters. */

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { CACHE_PURGE_GRACE_MS } from "../cache";
-import { DAILY_JOB_RESPONSE_MARGIN_MS, runDailyJob } from "./daily-job";
+import { DAILY_JOB_RESPONSE_MARGIN_MS, FACTS_UPKEEP_TIMEOUT_MS, runDailyJob } from "./daily-job";
 import { ImdbLoadGuardError, type LoadImdbRatingsResult } from "./loader";
 
 const LOAD = { linesRead: 5, rowsKept: 4, belowMinVotes: 1, malformed: 0, rowsWritten: 4, durationMs: 12 } as LoadImdbRatingsResult;
@@ -126,5 +126,34 @@ describe("runDailyJob", () => {
     expect(failed.body.tmdbCachePurge).toMatchObject({ ok: true, deleted: 0, hitLimit: false });
     expect(failed.body.photoSweep).toEqual({ ok: false, error: "blob store down" });
     expect(errors).toEqual(["PHOTO SWEEP FAILED: blob store down"]);
+  });
+
+  test("the title facts upkeep runs last, gets its time, and its failure changes nothing else (issue 284)", async () => {
+    const store = recordingStore(async () => 0);
+    let given = 0;
+    const ran = await runDailyJob({
+      loadRatings: async () => LOAD,
+      cacheStore: store,
+      maintainFacts: async (timeoutMs) => {
+        given = timeoutMs;
+        return { expired: 1, unsorted: 0, refreshed: 4, backfilled: 2 };
+      },
+      budgetMs: BUDGET,
+    });
+    expect(ran.status).toBe(200);
+    expect(ran.body.titleFacts).toEqual({ ok: true, expired: 1, unsorted: 0, refreshed: 4, backfilled: 2 });
+    expect(given).toBe(FACTS_UPKEEP_TIMEOUT_MS);
+
+    const failed = await runDailyJob({
+      loadRatings: async () => LOAD,
+      cacheStore: store,
+      maintainFacts: async () => {
+        throw new Error("tmdb down");
+      },
+      budgetMs: BUDGET,
+    });
+    expect(failed.status).toBe(200);
+    expect(failed.body.titleFacts).toEqual({ ok: false, error: "tmdb down" });
+    expect(errors).toEqual(["TITLE FACTS UPKEEP FAILED: tmdb down"]);
   });
 });

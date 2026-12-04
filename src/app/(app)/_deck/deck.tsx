@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Screen } from "../_shell/screen";
 import type { SortKind } from "./saves";
@@ -16,6 +17,7 @@ import type { DeckPageCard } from "@/core/deck-service/types";
 import { DEFAULT_FILTER_CHOICE, describeFilterChoice, isDefaultFilterChoice, type DeckChoice } from "@/core/filters";
 import {
   chooseDeck,
+  chooseMode,
   dismissNotice,
   holdReload,
   markCardSeen,
@@ -165,6 +167,7 @@ export function Deck({
   savedChoice,
   extra = false,
   firstSeed = null,
+  askedMode = null,
 }: {
   userId: string;
   settingsKey: string;
@@ -173,6 +176,8 @@ export function Deck({
   extra?: boolean;
   /** The seed of the first deal, whose page a full load's HTML already asked for (early-page.ts). Used only when the deck starts for a user. */
   firstSeed?: string | null;
+  /** A mode the address asks for ("/?mode=for_you", from a What's new note's button): the deck switches to it once, keeping its filters. */
+  askedMode?: "for_you" | null;
 }) {
   const state = useDeck();
   const view = viewOf(state);
@@ -202,6 +207,13 @@ export function Deck({
   // Read when the deck starts, not a reason to start it again: only a deck starting for a user takes it.
   const firstSeedRef = useRef(firstSeed);
   useEffect(() => startDeck(userId, settingsKey, savedChoice, firstSeedRef.current), [userId, settingsKey, savedChoice]);
+  // After startDeck above (effects run in order), so the deck has started for this user.
+  const router = useRouter();
+  useEffect(() => {
+    if (!askedMode) return;
+    chooseMode(askedMode);
+    router.replace("/", { scroll: false });
+  }, [askedMode, router]);
   // Back in the foreground without a remount: what a tab return does (re-check a gated deck, catch sorts made
   // meanwhile on another device, retry a failed fetch).
   useEffect(() => {

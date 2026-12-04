@@ -102,7 +102,7 @@ async function discover(src: Source, q: DiscoverQuery): Promise<PoolTitle[] | nu
       q.kind === "language"
         ? ({ kind: "language", code: q.code } as const)
         : ({ kind: q.kind === "cast" ? "person" : q.kind, id: q.id } as const);
-    return (await discoverBy(src.tmdb, q.mediaType, by, 1)).results.map(toPoolTitle);
+    return (await discoverBy(src.tmdb, q.mediaType, by)).results.map(toPoolTitle);
   } catch {
     return null;
   }

@@ -4,10 +4,12 @@
 
 import type { CacheEntry, CachePick, CacheStore } from "../cache/cache-store";
 import { mapWithConcurrency } from "../concurrency";
+import { queryKey, type DiscoverQuery } from "../for-you";
 import { formatTitleKey } from "../title-id";
 import type { Candidate, MediaType, TitleId } from "../types";
 import {
   DISCOVER_VOTE_FLOORS,
+  FACTS_MAX_AGE_MS,
   TMDB_CACHE_VERSION,
   TMDB_FANOUT_CONCURRENCY,
   TMDB_LANGUAGE,
@@ -15,6 +17,8 @@ import {
   TMDB_TTL_MS,
   TMDB_YEAR_RANGE,
 } from "./constants";
+import { compactFacts, discoverByPath, discoverResults, factsPath, personCreditsPath, personCreditsResults, type StoredFacts } from "./facts";
+import { MemoryTitleFactsStore, type TitleFactsStore } from "./facts-store";
 import { buildPath, tmdbGet, type FetchFn, type Params, type SleepFn } from "./http";
 import {
   normalizeDetailsCore,
@@ -31,6 +35,7 @@ import type {
   CountryProviders,
   DiscoverFilters,
   Genre,
+  ListTitle,
   ProviderListEntry,
   ProvidersByCountry,
   ResultPage,
@@ -55,9 +60,30 @@ export interface TmdbClientOptions {
   sleep?: SleepFn;
   now?: () => Date;
   maxRetries?: number;
+  /** Where titles' facts are kept (title_facts in the app). Defaults to memory. */
+  facts?: TitleFactsStore;
 }
 
 export type TmdbClient = ReturnType<typeof createTmdbClient>;
+
+/**
+ * How much fresh TMDB work one batch read may do (the For You lookups, issue 284): at most `limit` requests,
+ * `concurrency` at a time, and none started once `deadlineAt` has passed (ms on `clock`, Date.now by default).
+ * A request already started runs to its own deadline (TMDB_REQUEST_DEADLINE_MS). What is not fetched is left out,
+ * or served from an expired copy when one is cached.
+ */
+export interface FetchBudget {
+  limit: number;
+  concurrency: number;
+  deadlineAt?: number;
+  clock?: () => number;
+}
+
+/** What a batch read found, and how many TMDB requests it sent (cache hits not counted). */
+export interface BatchRead<T> {
+  found: Map<string, T>;
+  fetched: number;
+}
 
 
 /**
@@ -506,7 +532,186 @@ export function createTmdbClient(options: TmdbClientOptions) {
     });
   }
 
+  const factsStore = options.facts ?? new MemoryTitleFactsStore();
+
+  /** Runs `fn` over the first `budget.limit` items, `budget.concurrency` at a time, starting none past the deadline. */
+  async function withinBudget<T>(items: readonly T[], budget: FetchBudget, fn: (item: T) => Promise<void>): Promise<number> {
+    const clock = budget.clock ?? Date.now;
+    let started = 0;
+    await mapWithConcurrency(items.slice(0, Math.max(0, budget.limit)), budget.concurrency, async (item) => {
+      if (budget.deadlineAt !== undefined && clock() >= budget.deadlineAt) return;
+      started++;
+      await fn(item);
+    });
+    return started;
+  }
+
+  /** Fetches one title's facts from TMDB. Null when TMDB has no such title. */
+  async function fetchFacts(id: TitleId): Promise<StoredFacts | null> {
+    const raw = (await tmdbGet(http, factsPath(id))) as Record<string, unknown> | null;
+    return raw === null ? null : compactFacts(id, raw);
+  }
+
+  /**
+   * Titles' facts (the For You ranker's raw details, issue 284), keyed by formatTitleKey: the stored row when it is
+   * younger than FACTS_MAX_AGE_MS (TMDB's six-month cap), else fetched within `budget`, in the order given (put the
+   * titles that matter most first), and stored. A title TMDB doesn't know, or whose lookup failed or was not
+   * reached, is absent. A failing store is a miss: TMDB still answers, and nothing is stored.
+   */
+  async function titleFacts(ids: readonly TitleId[], budget: FetchBudget): Promise<BatchRead<StoredFacts>> {
+    const unique = [...new Map(ids.map((id) => [formatTitleKey(id), id])).values()];
+    const found = new Map<string, StoredFacts>();
+    if (unique.length === 0) return { found, fetched: 0 };
+    let rows = new Map<string, { facts: StoredFacts; fetchedAt: Date }>();
+    try {
+      rows = await factsStore.getMany(unique);
+    } catch (err) {
+      console.warn("tmdb facts read failed, fetching instead:", err);
+    }
+    const oldest = now().getTime() - FACTS_MAX_AGE_MS;
+    const misses: TitleId[] = [];
+    for (const id of unique) {
+      const row = rows.get(formatTitleKey(id));
+      if (row && row.fetchedAt.getTime() > oldest) found.set(formatTitleKey(id), row.facts);
+      else misses.push(id);
+    }
+    const fetched = await fetchAndStoreFacts(misses, budget, found);
+    return { found, fetched };
+  }
+
+  /** Fetches and stores these titles' facts within `budget`, adding each to `into`. Returns how many requests it sent. */
+  async function fetchAndStoreFacts(ids: readonly TitleId[], budget: FetchBudget, into: Map<string, StoredFacts>): Promise<number> {
+    const fresh: { id: TitleId; row: { facts: StoredFacts; fetchedAt: Date } }[] = [];
+    const sent = await withinBudget(ids, budget, async (id) => {
+      try {
+        const facts = await fetchFacts(id);
+        if (!facts) return;
+        into.set(formatTitleKey(id), facts);
+        fresh.push({ id, row: { facts, fetchedAt: now() } });
+      } catch (err) {
+        console.warn(`tmdb facts lookup failed for ${formatTitleKey(id)}:`, err);
+      }
+    });
+    if (fresh.length > 0) {
+      try {
+        await factsStore.putMany(fresh);
+      } catch (err) {
+        console.warn("tmdb facts write failed:", err);
+      }
+    }
+    return sent;
+  }
+
+  /**
+   * Fetches these titles' facts again and stores them, whatever the store holds (the daily cron's backfill and
+   * refresh). Returns how many were stored.
+   */
+  async function refreshTitleFacts(ids: readonly TitleId[], budget: FetchBudget): Promise<number> {
+    const into = new Map<string, StoredFacts>();
+    await fetchAndStoreFacts(ids, budget, into);
+    return into.size;
+  }
+
+  /**
+   * Reads many cached lists in one round trip, then fetches the missing and expired ones within `budget`, in the
+   * order given: missing ones first, then expired ones, which are served as they are when the budget runs out or
+   * their refetch fails. A fetch resolving to null (TMDB has no such title or person) is cached as an empty list.
+   */
+  async function cachedLists<Q, T>(
+    kind: string,
+    ttlMs: number,
+    queries: readonly Q[],
+    keyOf: (q: Q) => string,
+    pathOf: (q: Q) => string,
+    parse: (raw: unknown, q: Q) => T[],
+    budget: FetchBudget,
+  ): Promise<BatchRead<T[]>> {
+    const unique = [...new Map(queries.map((q) => [keyOf(q), q])).values()];
+    const found = new Map<string, T[]>();
+    if (unique.length === 0) return { found, fetched: 0 };
+    const cacheKeys = unique.map((q) => cacheKey(kind, pathOf(q)));
+    let entries = await readCacheEntries(cacheKeys);
+    if (entries === null) {
+      entries = new Map();
+      for (const key of cacheKeys) {
+        const entry = await readCacheEntry<T[]>(key);
+        if (entry) entries.set(key, entry);
+      }
+    }
+    const missing: number[] = [];
+    const expired: number[] = [];
+    unique.forEach((q, i) => {
+      const entry = entries.get(cacheKeys[i]);
+      if (!entry) {
+        missing.push(i);
+        return;
+      }
+      found.set(keyOf(q), entry.data as T[]);
+      if (!entry.fresh) expired.push(i);
+    });
+    const fetched = await withinBudget([...missing, ...expired], budget, async (i) => {
+      const q = unique[i];
+      try {
+        const raw = await tmdbGet(http, pathOf(q));
+        const list = raw === null ? [] : parse(raw, q);
+        found.set(keyOf(q), list);
+        await writeCache(cacheKeys[i], list, ttlMs);
+      } catch (err) {
+        console.warn(`tmdb ${kind} lookup failed for ${keyOf(q)}${found.has(keyOf(q)) ? ", serving the expired copy" : ""}:`, err);
+      }
+    });
+    return { found, fetched };
+  }
+
+  const toListTitle = (t: TitleSummary): ListTitle => ({
+    mediaType: t.mediaType,
+    tmdbId: t.tmdbId,
+    genreIds: t.genreIds,
+    popularity: t.popularity,
+    voteAverage: t.tmdbVoteAverage,
+    voteCount: t.tmdbVoteCount,
+    year: t.year,
+  });
+
+  /**
+   * Page 1 of TMDB's recommendations for each title, compacted (ListTitle), keyed by formatTitleKey: the For You
+   * ranker's votes (issue 284). Cached for TMDB_TTL_MS.recommendationLists apart from the full pages the other decks
+   * read, so a deal's few hundred lists stay a small read. No filters are applied.
+   */
+  function recommendationLists(ids: readonly TitleId[], budget: FetchBudget): Promise<BatchRead<ListTitle[]>> {
+    return cachedLists(
+      "recommendation-lists",
+      TMDB_TTL_MS.recommendationLists,
+      ids,
+      formatTitleKey,
+      (id) => buildPath(`${titlePath(id)}/recommendations`, { language: TMDB_LANGUAGE, page: 1 }),
+      (raw, id) => toPage(raw, (r) => mediaTypeOf(r.media_type) ?? id.mediaType).results.map(toListTitle),
+      budget,
+    );
+  }
+
+  /**
+   * The For You ranker's discover lookups (issue 284), keyed by queryKey: discover by one detail value (page 1, most
+   * voted first) or a person's combined credits, in TMDB's order. Full summaries, so the similar row can show them.
+   * Cached for TMDB_TTL_MS.discoverBy.
+   */
+  function discoverLists(queries: readonly DiscoverQuery[], budget: FetchBudget): Promise<BatchRead<TitleSummary[]>> {
+    return cachedLists(
+      "discover-by",
+      TMDB_TTL_MS.discoverBy,
+      queries,
+      queryKey,
+      (q) => (q.kind === "credits" ? personCreditsPath(q.person) : discoverByPath(q)),
+      (raw, q) => (q.kind === "credits" ? personCreditsResults(raw) : discoverResults(raw, q.mediaType)),
+      budget,
+    );
+  }
+
   return {
+    titleFacts,
+    refreshTitleFacts,
+    recommendationLists,
+    discoverLists,
     getTitleDetails,
     getTitleDetailsMany,
     getTitleProviders,
@@ -523,10 +728,10 @@ export function createTmdbClient(options: TmdbClientOptions) {
 }
 
 /** A client using TMDB_API_READ_TOKEN from the environment. */
-export function createTmdbClientFromEnv(cache: CacheStore, fetchFn?: FetchFn): TmdbClient {
+export function createTmdbClientFromEnv(cache: CacheStore, fetchFn?: FetchFn, facts?: TitleFactsStore): TmdbClient {
   const token = process.env.TMDB_API_READ_TOKEN;
   if (!token) throw new Error("TMDB_API_READ_TOKEN is not set");
-  return createTmdbClient({ token, cache, fetch: fetchFn });
+  return createTmdbClient({ token, cache, fetch: fetchFn, facts });
 }
 
 function poolParams(pool: DiscoverPool): Params {
