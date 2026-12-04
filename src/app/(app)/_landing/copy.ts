@@ -19,6 +19,14 @@ export const CHOICES: readonly { kind: ChoiceKind; label: string; words: string 
 
 export const CHOICES_HEADING = "One tap per card";
 
+/**
+ * The line at the top for someone who opened a friend's shared link (/friends/<username>) while signed out. Only the
+ * username from the address, never anything looked up about the account behind it.
+ */
+export function inviteLine(username: string): string {
+  return `@${username} invited you to Potato`;
+}
+
 export const FRIENDS_HEADING = "Better with friends";
 
 /** The page's one highlight, under the example card (VISION "Friends"). */

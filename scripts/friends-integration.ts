@@ -246,8 +246,13 @@ try {
   assert.deepEqual((await acRow()).map((r) => [r.status, r.requested_by]), [["pending", C.id]]);
   const a6 = await friends.getFriends(A.id);
   assert.deepEqual(a6.ok && a6.value.incoming.map((p) => p.username), [handle("c")]);
+  // The dot on the Friends tab counts the same requests: one waiting for A, none for C, who sent it.
+  assert.deepEqual(await friends.countWaitingRequests(A.id), { ok: true, value: 1 });
+  assert.deepEqual(await friends.countWaitingRequests(C.id), { ok: true, value: 0 });
   await friends.actOnFriend(A.id, target("c"), "decline");
-  check("a cancelled decline stays declined for a new request from the same sender, and the decliner can still ask");
+  assert.deepEqual(await friends.countWaitingRequests(A.id), { ok: true, value: 0 });
+  assert.deepEqual(await friends.countWaitingRequests(E.id), OFF);
+  check("a cancelled decline stays declined for a new request from the same sender, and the decliner can still ask; the waiting count follows");
 
   // 9c. A username freed by a rename and claimed by someone else is not acted on from a stale screen.
   const stale = target("b");

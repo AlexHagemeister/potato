@@ -57,6 +57,31 @@ describe("landing page (issue 145)", () => {
   });
 });
 
+describe("a friend's shared link (the inviter line)", () => {
+  const invited = renderToStaticMarkup(<Landing signIn={<button type="button">Sign in with Google</button>} inviter="potato_lord" />);
+
+  test("names the username it is given, above the pitch", () => {
+    expect(invited).toContain("@potato_lord invited you to Potato");
+    expect(invited.indexOf("invited you")).toBeLessThan(invited.indexOf("Decide what to watch"));
+  });
+
+  test("adds no control, link, or image", () => {
+    expect(invited.match(/<button/g)?.length).toBe(2);
+    expect(invited).not.toMatch(/<a\s|<input|tabindex/i);
+    expect([...invited.matchAll(/<img/g)].length).toBe(1);
+  });
+
+  test("without one, the page says nothing about an invite", () => {
+    expect(html).not.toContain("invited you");
+    expect(html).not.toContain('data-slot="invite"');
+  });
+
+  test("whatever it is given is text, never markup", () => {
+    const odd = renderToStaticMarkup(<Landing signIn={null} inviter={"<b>x</b>"} />);
+    expect(odd).not.toContain("<b>x</b>");
+  });
+});
+
 describe("landing files stay static", () => {
   test("nothing under _landing imports the database, core, the auth client, or TMDB", () => {
     const dir = import.meta.dir;

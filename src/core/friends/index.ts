@@ -48,6 +48,8 @@ export const setDisplayName = friends.setDisplayName;
 export const setFindableByName = friends.setFindableByName;
 /** Your settings, requests, friends, and newest friends. See Friends.getFriends. */
 export const getFriends = friends.getFriends;
+/** How many friend requests wait for your answer: the dot on the Friends tab. See Friends.countWaitingRequests. */
+export const countWaitingRequests = friends.countWaitingRequests;
 /** People a search finds. See Friends.searchPeople. */
 export const searchPeople = friends.searchPeople;
 /** The person a shared link names (issue 226). See Friends.findByLink. */

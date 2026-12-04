@@ -421,6 +421,45 @@ describe("requests", () => {
   });
 });
 
+describe("waiting requests: the dot on the Friends tab", () => {
+  test("counts only requests sent to you, the same people the screen lists as incoming", async () => {
+    const { friends } = setup();
+    expect(await friends.countWaitingRequests("a")).toEqual({ ok: true, value: 0 });
+    await friends.act("b", to("alex"), "send");
+    await friends.act("c", to("alex"), "send");
+    // Your own request out is not waiting for you.
+    await friends.act("a", to("dana_x"), "send");
+    expect(await friends.countWaitingRequests("a")).toEqual({ ok: true, value: 2 });
+    const overview = await friends.getFriends("a");
+    expect(overview.ok && overview.value.incoming.length).toBe(2);
+    // The sender sees nothing waiting.
+    expect(await friends.countWaitingRequests("b")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("accepting, declining, or the sender cancelling takes a request off the count", async () => {
+    const { friends } = setup();
+    await friends.act("b", to("alex"), "send");
+    await friends.act("c", to("alex"), "send");
+    await friends.act("d", to("alex"), "send");
+    expect(await friends.countWaitingRequests("a")).toEqual({ ok: true, value: 3 });
+    await friends.act("a", to("potato_lord"), "accept");
+    await friends.act("a", to("casey"), "decline");
+    await friends.act("d", to("alex"), "cancel");
+    expect(await friends.countWaitingRequests("a")).toEqual({ ok: true, value: 0 });
+  });
+
+  test("a sender who loses the feature stops counting, and the flag off for you is feature_off", async () => {
+    const { friends, granted } = setup();
+    await friends.act("b", to("alex"), "send");
+    granted.delete("b");
+    expect(await friends.countWaitingRequests("a")).toEqual({ ok: true, value: 0 });
+    granted.add("b");
+    granted.delete("a");
+    const off = await friends.countWaitingRequests("a");
+    expect(!off.ok && off.error.code).toBe("feature_off");
+  });
+});
+
 describe("the strip of newest friends (issue 227)", () => {
   /** You ("me") and `n` others, each granted the flag, named so that by name they sort the other way from how they were added. */
   function crowd(n: number) {

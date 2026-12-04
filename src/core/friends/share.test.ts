@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { signInReturnPath } from "../auth/return-path";
 import { isInAppPath } from "../in-app-path";
-import { personPath, shareMessage } from "./share";
+import { inviterFromPath, personPath, shareMessage } from "./share";
 
 describe("share", () => {
   test("a username's link is its page under /friends", () => {
@@ -20,5 +20,34 @@ describe("share", () => {
     );
     expect(text).toContain("po·ta·to");
     expect(text.split(link).length - 1).toBe(1);
+  });
+});
+
+describe("the inviter a link names, for the signed-out landing", () => {
+  test("a username's link names its username, lowercased as the page reads it", () => {
+    expect(inviterFromPath(personPath("potato_lord"))).toBe("potato_lord");
+    expect(inviterFromPath("/friends/Potato_Lord")).toBe("potato_lord");
+    expect(inviterFromPath("/friends/alex/")).toBe("alex");
+  });
+  test("anything else names nobody", () => {
+    for (const path of [
+      "/",
+      "/friends",
+      "/friends/",
+      "/lists",
+      "/friends/alex/lists",
+      "/x/friends/alex",
+      "/friends/ab",
+      `/friends/${"a".repeat(21)}`,
+      "/friends/al%20ex",
+      "/friends/%3Cb%3Ehi%3C%2Fb%3E",
+      "/friends/<b>hi</b>",
+      "/friends/<script>",
+      "/friends/al.ex",
+      "/friends/al ex",
+      "/friends/alex?x=1",
+    ]) {
+      expect(inviterFromPath(path)).toBeNull();
+    }
   });
 });
