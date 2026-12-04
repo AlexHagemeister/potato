@@ -38,7 +38,6 @@
 //   waves, 3 sequential list pages) that is under a minute.
 
 import { randomBytes } from "node:crypto";
-import { mapWithConcurrency } from "../concurrency";
 import { MEDIA_TYPES } from "@/db/constants";
 import { activePools, buildDeck, createFilterMatcher, createVisibilityCheck, dealsForYou, forYouLock, isForYouUnlocked } from "../deck/build-deck";
 import { isShuffleSeed, seededFrontWeightedOrder } from "../deck/shuffle";
@@ -91,7 +90,7 @@ import type { Card, CardUserState, DeckPage, DeckPageCard, DeckRequest, DeckStat
 import { cardUserState } from "./user-state";
 
 /** The TMDB calls the service makes. The app passes getTmdb(). */
-export type DeckTmdb = Pick<TmdbClient, "discover" | "recommendations" | "getTitleDetails">;
+export type DeckTmdb = Pick<TmdbClient, "discover" | "recommendations" | "getTitleDetails" | "getTitleDetailsMany">;
 
 /** The library reads the service makes. index.ts wires them to the library core. */
 export interface DeckLibrary {
@@ -296,17 +295,21 @@ export function createDeckService(deps: DeckServiceDeps) {
       for (const key of unique.keys()) lookedUp.add(key);
       const before = new Set(details.keys());
       let detailFailures = 0;
-      await mapWithConcurrency([...unique], DETAILS_CONCURRENCY, async ([key, s]) => {
-        stats.detailLookups++;
-        try {
-          const d = await tmdb.getTitleDetails(s.mediaType, s.tmdbId);
-          if (d) details.set(key, d);
-        } catch (err) {
-          // A request TMDB will always refuse is a title it cannot serve, like a 404: skip it, never count it as an outage.
-          if (!isPermanentTmdbFailure(err)) detailFailures++;
-          console.warn(`deck: details lookup failed for ${key}, leaving it out of this page:`, err);
+      // One cache read for the whole page's titles (their providers in the user's country only), then TMDB for the misses
+      // only, DETAILS_CONCURRENCY at a time.
+      stats.detailLookups += unique.size;
+      const looked = await tmdb.getTitleDetailsMany([...unique.values()], country, DETAILS_CONCURRENCY);
+      for (const key of unique.keys()) {
+        const result = looked.get(key);
+        if (result?.ok) {
+          if (result.value) details.set(key, result.value);
+          continue;
         }
-      });
+        const err = result ? result.error : new Error("no details result");
+        // A request TMDB will always refuse is a title it cannot serve, like a 404: skip it, never count it as an outage.
+        if (!isPermanentTmdbFailure(err)) detailFailures++;
+        console.warn(`deck: details lookup failed for ${key}, leaving it out of this page:`, err);
+      }
       // Most lookups failing is an outage: an empty or thin page with a cursor past these titles would lose them, and
       // could end the deck. Throw before the cursor moves. A few failures are titles TMDB cannot serve right now: skip
       // them, so one title that always fails never blocks the deck.

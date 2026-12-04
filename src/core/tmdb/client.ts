@@ -2,7 +2,7 @@
 // rule 4). Every response goes through the cache store. A title is always
 // addressed by (media type, TMDB ID) (rule 1).
 
-import type { CacheEntry, CacheStore } from "../cache/cache-store";
+import type { CacheEntry, CachePick, CacheStore } from "../cache/cache-store";
 import { mapWithConcurrency } from "../concurrency";
 import { formatTitleKey } from "../title-id";
 import type { Candidate, MediaType, TitleId } from "../types";
@@ -96,6 +96,25 @@ export function createTmdbClient(options: TmdbClientOptions) {
     return undefined;
   }
 
+  /** A cache entry as a reader sees it: the stored value and whether it is still fresh. */
+  type CachedEntry<T> = { data: T; fresh: boolean };
+
+  /**
+   * Many entries in one read when the store supports it, keyed by cache key. Missing keys are absent. Null when the
+   * store has no batch read or the batch read failed, so the caller reads one key at a time as before.
+   */
+  async function readCacheEntries(keys: readonly string[], pick?: CachePick): Promise<Map<string, CachedEntry<unknown>> | null> {
+    if (!cache.getMany || keys.length === 0) return null;
+    try {
+      const rows = await cache.getMany(keys, pick);
+      const at = now().getTime();
+      return new Map([...rows].map(([key, entry]) => [key, { data: entry.data, fresh: entry.expiresAt.getTime() > at }]));
+    } catch (err) {
+      console.warn("tmdb cache batch read failed, reading titles one by one:", err);
+      return null;
+    }
+  }
+
   /** The fresh cached value, or undefined. */
   async function readCache<T>(key: string): Promise<T | undefined> {
     const entry = await readCacheEntry<T>(key);
@@ -143,11 +162,17 @@ export function createTmdbClient(options: TmdbClientOptions) {
    * undefined when availability is unknown (needProviders false, or a failed
    * refresh with nothing cached).
    */
-  async function loadDetails(id: TitleId, needProviders: boolean): Promise<{ core: DetailsCore; providers?: ProvidersByCountry } | null> {
-    const [core, providers] = await Promise.all([
-      readCacheEntry<DetailsCore>(detailsKey(id)),
-      needProviders ? readCacheEntry<ProvidersByCountry>(providersKey(id)) : Promise.resolve(undefined),
-    ]);
+  async function loadDetails(
+    id: TitleId,
+    needProviders: boolean,
+    preread?: { core: CachedEntry<DetailsCore> | undefined; providers: CachedEntry<ProvidersByCountry> | undefined },
+  ): Promise<{ core: DetailsCore; providers?: ProvidersByCountry } | null> {
+    const [core, providers] = preread
+      ? [preread.core, needProviders ? preread.providers : undefined]
+      : await Promise.all([
+          readCacheEntry<DetailsCore>(detailsKey(id)),
+          needProviders ? readCacheEntry<ProvidersByCountry>(providersKey(id)) : Promise.resolve(undefined),
+        ]);
 
     if (core?.fresh) {
       if (!needProviders || providers?.fresh) return { core: core.data, providers: providers?.data };
@@ -206,6 +231,42 @@ export function createTmdbClient(options: TmdbClientOptions) {
     const loaded = await loadDetails({ mediaType, tmdbId }, true);
     if (!loaded) return null;
     return { ...loaded.core, providersByCountry: loaded.providers ?? null };
+  }
+
+  /**
+   * Everything a card shows in one country, for many titles at once, keyed by formatTitleKey. Each value is what
+   * getTitleDetails would give for that title, except that providersByCountry is only sure to hold `country` (a
+   * title's providers in every country average about 26 KB, and a deck page reads dozens): its details, null when
+   * TMDB has no such title, or the error its lookup threw, so the caller can tell a title TMDB will never serve from
+   * an outage. The cache is read in one round trip for the whole batch, not two per title, with only `country` of
+   * each providers entry. Misses and stale entries then take the same path as getTitleDetails (a refetch, or the
+   * stale copy when TMDB fails), `concurrency` at a time.
+   */
+  async function getTitleDetailsMany(
+    ids: readonly TitleId[],
+    country: string,
+    concurrency: number,
+  ): Promise<Map<string, { ok: true; value: TitleDetails | null } | { ok: false; error: unknown }>> {
+    const region = checkCountry(country);
+    const unique = [...new Map(ids.map((id) => [formatTitleKey(id), id])).values()];
+    const providerKeys = unique.map(providersKey);
+    const prefetched = await readCacheEntries([...unique.map(detailsKey), ...providerKeys], { keys: providerKeys, field: region });
+    const out = new Map<string, { ok: true; value: TitleDetails | null } | { ok: false; error: unknown }>();
+    await mapWithConcurrency(unique, concurrency, async (id) => {
+      try {
+        const preread = prefetched
+          ? {
+              core: prefetched.get(detailsKey(id)) as CachedEntry<DetailsCore> | undefined,
+              providers: prefetched.get(providersKey(id)) as CachedEntry<ProvidersByCountry> | undefined,
+            }
+          : undefined;
+        const loaded = await loadDetails(id, true, preread);
+        out.set(formatTitleKey(id), { ok: true, value: loaded ? { ...loaded.core, providersByCountry: loaded.providers ?? null } : null });
+      } catch (error) {
+        out.set(formatTitleKey(id), { ok: false, error });
+      }
+    });
+    return out;
   }
 
   /**
@@ -447,6 +508,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
 
   return {
     getTitleDetails,
+    getTitleDetailsMany,
     getTitleProviders,
     discover,
     recommendations,

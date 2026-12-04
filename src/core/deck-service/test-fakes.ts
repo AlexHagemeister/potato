@@ -120,18 +120,32 @@ export function fakeService(w: FakeWorld) {
     return Promise.resolve({ results: pages[n - 1] ?? [], page: n, totalPages: pages.length });
   };
 
+  const getTitleDetails: DeckTmdb["getTitleDetails"] = async (mediaType, tmdbId) => {
+    const key = formatTitleKey({ mediaType, tmdbId });
+    calls.details.push(key);
+    if (w.failingDetails?.has(key)) throw new Error(`TMDB down for ${key}`);
+    if (w.refusedDetails?.has(key)) throw new TmdbError(`TMDB 400 for ${key}`, 400, key);
+    if (key in w.details) return w.details[key];
+    const s = known.get(key);
+    return s ? detailsFor(s) : null;
+  };
+
   const tmdb: DeckTmdb = {
+    getTitleDetails,
+    // Per title through the fake above, so each title still counts as one details lookup.
+    getTitleDetailsMany: async (ids) => {
+      const out: Awaited<ReturnType<DeckTmdb["getTitleDetailsMany"]>> = new Map();
+      for (const id of ids) {
+        try {
+          out.set(formatTitleKey(id), { ok: true, value: await getTitleDetails(id.mediaType, id.tmdbId) });
+        } catch (error) {
+          out.set(formatTitleKey(id), { ok: false, error });
+        }
+      }
+      return out;
+    },
     discover: (pool, filters, n = 1) => page(`${pool}:${filters.mediaType}`, n, filters),
     recommendations: (seed, filters = {}, n = 1) => page(`for_you:${seed.mediaType}:${seed.tmdbId}`, n, filters),
-    getTitleDetails: async (mediaType, tmdbId) => {
-      const key = formatTitleKey({ mediaType, tmdbId });
-      calls.details.push(key);
-      if (w.failingDetails?.has(key)) throw new Error(`TMDB down for ${key}`);
-      if (w.refusedDetails?.has(key)) throw new TmdbError(`TMDB 400 for ${key}`, 400, key);
-      if (key in w.details) return w.details[key];
-      const s = known.get(key);
-      return s ? detailsFor(s) : null;
-    },
   };
 
   const store = new MemoryRatingsStore(w.ratings);
