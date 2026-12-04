@@ -184,11 +184,18 @@ img {
   transform: translate(-50%, -50%);
 }
 
+/*
+ * The caption hangs from the stage, not from the bottom of the poster's box: the box shrinks with the screen's height,
+ * and on a short screen (an iPhone SE, or Safari with its bars) a caption pinned to its bottom ran into the cards. 70px
+ * puts it where the prototype's `bottom: 64px` put it at 390 by 844. Its bottom edge is the anchor, so the long wait's
+ * note lifts the title, as in the prototype.
+ */
 .loading-caption {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 64px;
+  left: 50%;
+  bottom: -70px;
+  transform: translateX(-50%);
+  white-space: nowrap;
   text-align: center;
 }
 
@@ -346,10 +353,11 @@ img {
     animation: none !important;
     opacity: 1 !important;
   }
-  .loading-riffle .loading-back:nth-child(2) {
+  /* A still stack in both modes: the prototype's Deal sat its three backs exactly on top of each other, as one card. */
+  .loading-stage .loading-back:nth-child(2) {
     transform: translate(5%, -3%) rotate(2deg);
   }
-  .loading-riffle .loading-back:nth-child(3) {
+  .loading-stage .loading-back:nth-child(3) {
     transform: translate(10%, -6%) rotate(6deg);
   }
 }

@@ -122,7 +122,13 @@ export function LoadingCard({ mode }: { mode: DiscoveryMode }) {
   const words = loadingWords(phase, mode);
 
   return (
-    <div data-slot="loading-card" data-phase={phase}>
+    // Out to the screen's edges, and clipped there sideways: the riffle's front card swings past the poster's box, and
+    // on a phone narrower than 390 px a little past the screen, which would otherwise let the page scroll sideways.
+    <div
+      data-slot="loading-card"
+      data-phase={phase}
+      className="-mr-[var(--screen-pad-right)] -ml-[var(--screen-pad-left)] overflow-x-clip pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)]"
+    >
       <div className="relative mx-auto aspect-[2/3] h-[min(52svh,calc((100vw-2rem)*1.5))]">
         <div aria-hidden className="loading-delayed absolute inset-0 grid place-items-center">
           <div className={`loading-stage ${mode === "for_you" ? "loading-deal" : "loading-riffle"}`}>
@@ -131,17 +137,17 @@ export function LoadingCard({ mode }: { mode: DiscoveryMode }) {
                 <ReelMark id={`${ids}-${i}`} />
               </div>
             ))}
-          </div>
-          <div className="loading-caption">
-            <div className="loading-caption-title">
-              {caption.title}
-              <span className="loading-dots">
-                <span>.</span>
-                <span>.</span>
-                <span>.</span>
-              </span>
+            <div className="loading-caption">
+              <div className="loading-caption-title">
+                {caption.title}
+                <span className="loading-dots">
+                  <span>.</span>
+                  <span>.</span>
+                  <span>.</span>
+                </span>
+              </div>
+              {caption.note && <div className="loading-caption-note loading-words">{caption.note}</div>}
             </div>
-            {caption.note && <div className="loading-caption-note loading-words">{caption.note}</div>}
           </div>
         </div>
         {/* Always in the tree, so a screen reader hears each change of phase. */}
