@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useState, type ReactNode } from "react";
 // Types only: "@/core/friends" also exports the server reads.
 import type { SharedTitle, SharedWith } from "@/core/friends";
-import { titlePath, togetherMessage } from "@/core/friends/share";
+import { titlePath, togetherMessage } from "@/core/friends/together-share";
 import { Avatar } from "../_components/avatar";
 import { Poster } from "../_components/poster";
 import { watchTogetherAction } from "./together-actions";

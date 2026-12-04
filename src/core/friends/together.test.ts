@@ -3,7 +3,7 @@ import { signInReturnPath } from "../auth/return-path";
 import { isInAppPath } from "../in-app-path";
 import { fail, ok } from "../result";
 import type { TitleId } from "../types";
-import { titlePath, togetherMessage } from "./share";
+import { titlePath, togetherMessage } from "./together-share";
 import { createWatchTogether, MAX_SHARED_TITLES, type SharedTitleLookup, type SharedTitleRow } from "./together";
 
 const MATRIX: TitleId = { mediaType: "movie", tmdbId: 603 };
