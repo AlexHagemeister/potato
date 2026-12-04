@@ -53,6 +53,7 @@ import {
 import { readDeckResponse } from "@/core/deck-queue/card-shape";
 import { MAX_HIDDEN_CHECK } from "@/core/deck-service/constants";
 import type { DeckPage, DeckPageCard } from "@/core/deck-service/types";
+import type { DiscoveryMode } from "@/core/types";
 import {
   DEFAULT_DECK_CHOICE,
   deckChoiceKey,
@@ -61,7 +62,7 @@ import {
   type DeckChoice,
 } from "@/core/filters";
 import type { SaveWait } from "@/core/bounded-saves";
-import type { UndoInput } from "@/core/library";
+import type { DeckSortContext, UndoInput } from "@/core/library";
 import { latestSave } from "@/core/latest-save";
 import { toTitleId } from "@/core/title-id";
 import type { ChoiceSaveResult } from "@/app/api/deck/choice/route";
@@ -83,6 +84,23 @@ const CHECK_TIMEOUT_MS = 10_000;
 const PAGE_TIMEOUT_MS = 30_000;
 /** Posters to load ahead of the card on screen. */
 const PRELOAD_AHEAD = 2;
+
+/**
+ * The discovery mode each queued card was dealt in: the mode its page was asked for. Read when the card is sorted, so
+ * the sort is logged with the deck the card came from (issue 284), even if the mode changed while it was on screen.
+ */
+const dealtInMode = new WeakMap<DeckPageCard, DiscoveryMode>();
+
+/**
+ * The deck context a sort from this card is logged with: the mode it was dealt in and the pool that dealt it. None
+ * when they don't fit together (a pool that isn't the mode, outside the blend), which a page can't send but a
+ * client must not turn into a refused save: the sort then saves with nothing logged.
+ */
+function deckContextOf(card: DeckPageCard): DeckSortContext | undefined {
+  const mode = dealtInMode.get(card);
+  if (mode === undefined || (mode !== "blend" && card.source !== mode)) return undefined;
+  return { mode, source: card.source };
+}
 
 const DONE_LABEL: Record<SortKind, string> = {
   pass: "Passed",
@@ -594,6 +612,7 @@ async function fill() {
       // the next new deal.
       if (state.queue.shuffleSeed === null) set({ queue: withShuffleSeed(state.queue, newShuffleSeed) });
       const epoch = fetchEpoch;
+      const askedMode = state.choice.mode;
       const body = await fetchPage(state.queue, state.choice);
       if (epoch !== fetchEpoch) {
         restarted = false;
@@ -622,6 +641,7 @@ async function fill() {
         set({ gate: body.page, failed: false });
         return;
       }
+      for (const card of body.page.cards) dealtInMode.set(card, askedMode);
       set({ gate: null, queue: addPage(state.queue, body.page), failed: false });
       preload();
     }
@@ -766,7 +786,7 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
   const finishChange = startTitleChange(toTitleId(card));
   // Sent now, so a reload or a closed app right after the tap can't drop it (issue 106). It waits only behind
   // another save for this same title (title-saves.ts), which a Discover card almost never has.
-  const pending = deckSort(kind, toTitleId(card))
+  const pending = deckSort(kind, toTitleId(card), deckContextOf(card))
     .send()
     .then((answer): SortResult => answer ?? { ok: false, error: "Couldn't save. Check your connection." })
     .then((result) => {
@@ -834,7 +854,7 @@ export async function markCardSeen(
   const gen = generation;
   // One open sheet's saves: a second Save follows from what the first one left (title-saves' ratingSheet). Not kept
   // past the sheet: after an Undo the card can come back, and its next sheet starts from the title as it is then.
-  if (seenSaves?.opened !== opened) seenSaves = { opened, sheet: seenSheet(toTitleId(card)) };
+  if (seenSaves?.opened !== opened) seenSaves = { opened, sheet: seenSheet(toTitleId(card), deckContextOf(card)) };
   const save = seenSaves.sheet.save(rating, review ?? "");
   const waited = await bounded.run(
     `deck ${save.signature}`,

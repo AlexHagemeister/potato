@@ -24,7 +24,7 @@
 // as Dates (core's library/wire). An answer this client cannot read counts as
 // no answer.
 
-import type { ActionOutcome, TitleRecord, UndoInput } from "@/core/library";
+import type { ActionOutcome, DeckSortContext, TitleRecord, UndoInput } from "@/core/library";
 import { readActionOutcome, readTitleRecordOrNull } from "@/core/library/wire";
 import { boundedSaves } from "@/core/bounded-saves";
 import { orderedSaves, type SendAgain } from "@/core/ordered-saves";
@@ -149,9 +149,9 @@ export function readListsResult(answer: unknown): ActionResult<ActionOutcome> | 
 type DeckSave = TitleSave<DeckActionResult>;
 type ListsSave = TitleSave<ActionResult<ActionOutcome>>;
 
-/** Pass, Skip, or Watchlist on a Discover card. */
-export const deckSort = (kind: Exclude<SortKind, "seen">, title: TitleId): DeckSave =>
-  save("/api/deck/sort", title, { kind, title }, readDeckResult);
+/** Pass, Skip, or Watchlist on a Discover card. `deck` is the deck the card was dealt from, logged with the sort (issue 284). */
+export const deckSort = (kind: Exclude<SortKind, "seen">, title: TitleId, deck?: DeckSortContext): DeckSave =>
+  save("/api/deck/sort", title, { kind, title, ...(deck ? { deck } : {}) }, readDeckResult);
 /** Undo on Discover. */
 export const deckUndo = (title: TitleId, outcome: UndoInput): DeckSave =>
   save("/api/deck/undo", title, { title, outcome }, readDeckResult);
@@ -294,12 +294,20 @@ function ratingSheet<R>(
 
 const asLists = (answer: SheetAnswer): ActionResult<ActionOutcome> => (answer.ok ? { ok: true, value: answer.outcome } : answer);
 
-/** The sheet of Seen it, on a Discover card or a title card. */
-export const seenSheet = (title: TitleId): SheetSaves<DeckActionResult> =>
+/**
+ * The sheet of Seen it, on a Discover card or a title card. A Discover card passes `deck`, the deck it was dealt
+ * from, logged with the sort (issue 284). A title card passes none. A second Save of the sheet is an edit, and logs
+ * nothing new.
+ */
+export const seenSheet = (title: TitleId, deck?: DeckSortContext): SheetSaves<DeckActionResult> =>
   ratingSheet(
     title,
     `seen ${formatTitleKey(title)}`,
-    (rating, review) => ({ path: "/api/deck/seen", body: { title, rating, review: review === "" ? null : review }, read: readDeckResult }),
+    (rating, review) => ({
+      path: "/api/deck/seen",
+      body: { title, rating, review: review === "" ? null : review, ...(deck ? { deck } : {}) },
+      read: readDeckResult,
+    }),
     (answer) => answer,
   );
 

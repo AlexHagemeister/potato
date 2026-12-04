@@ -21,6 +21,11 @@
 // overlapping writes puts back the row from before both, so the first write's
 // change, which the second had already replaced, stays lost (issue 22).
 //
+// A write made from a Discover card (options.deck) also logs the sort to
+// deck_sort_events, as one more CTE of the same statement (issue 284), and an
+// Undo deletes what it logged the same way. The log can't disagree with
+// title_status: it lands exactly when the write does.
+//
 // Timestamps come from the caller's clock (`now`), at millisecond precision,
 // so a state read back into JavaScript matches the stored value exactly. That
 // is what lets undo compare updated_at.
@@ -49,6 +54,8 @@ import {
   NEW_REVIEW_VISIBILITY,
   type ActionOptions,
   type ActionOutcome,
+  type DeckOptions,
+  type DeckSortContext,
   type MoveRequest,
   type RatingReviewPatch,
   type ShownRatingReview,
@@ -56,7 +63,7 @@ import {
   type TitleRecord,
   type UndoInput,
 } from "./types";
-import { parseTitleRecord, validateTitleRef } from "./validate";
+import { parseTitleRecord, validateDeckContext, validateTitleRef } from "./validate";
 
 type Outcome = Result<ActionOutcome>;
 
@@ -71,18 +78,27 @@ function pk(userId: string, ref: TitleId): SQL {
  * `write` is an insert, update, or delete on this title's row, ending in
  * `returning *`. Returns the row before (`before`) and what the write
  * returned (`written`, null when it touched no row).
+ *
+ * `also` is one more data-modifying CTE, written to run only when `up` returned
+ * a row (logDeckSort, unlogDeckSorts). It is part of the same statement, so it
+ * lands exactly when the write does: a write that fails or is refused leaves
+ * it undone too. Postgres runs a data-modifying CTE whether or not the final
+ * select reads it.
  */
 async function withPrevious(
   userId: string,
   ref: TitleId,
   write: SQL,
+  also: SQL | null = null,
 ): Promise<{ before: TitleRecord | null; written: TitleRecord | null }> {
   const result = await getDb().execute(sql`
     with prev as (
       select * from title_status where ${pk(userId, ref)}
     ), up as (
       ${write}
-    )
+    )${also === null ? sql`` : sql`, also as (
+      ${also}
+    )`}
     select (select row_to_json(prev) from prev) as previous,
            (select row_to_json(up) from up) as current`);
   const row = (result.rows[0] ?? {}) as { previous?: unknown; current?: unknown };
@@ -215,6 +231,41 @@ async function onNoListRefused(userId: string, ref: TitleId, now: Date): Promise
   return fail({ code: "not_found" });
 }
 
+/**
+ * The sort log's insert (issue 284): one deck_sort_events row for the row the write returned, with the deck context
+ * the card came with. Its status and rating are the ones written, and sorted_at is the row's updated_at, the write's
+ * own `now`. `from up` makes it insert nothing when the write wrote nothing. A retry of a sort that landed logs no
+ * second row because the deck's guards refuse the retry (a Discover card's on-no-list guard, Seen it's refusal of a
+ * Seen title), so nothing is written to log.
+ */
+function logDeckSort(deck: DeckSortContext): SQL {
+  return sql`insert into deck_sort_events (user_id, media_type, tmdb_id, mode, source, status, rating, sorted_at)
+    select user_id, media_type, tmdb_id, ${deck.mode}, ${deck.source}, status, rating, updated_at from up`;
+}
+
+/**
+ * The sort log's side of an Undo (issue 284): deletes the deck_sort_events rows of the write being undone, only when
+ * the restore wrote (`exists up`), so an Undo that is refused leaves the log as it was. Deleted rather than logged as
+ * undone, so every row in the log is a sort that stood: a reader counts rows, with nothing to pair up.
+ *
+ * Which rows: this title's, stamped after the row the Undo puts back (`previous.updatedAt`) and no later than the row
+ * it undoes (`current.updatedAt`). When there was no row before, from the moment `current` was created. A window,
+ * not the one instant `current.updatedAt`, because a Seen it sheet's second Save is an edit: its Undo carries the
+ * edit's updated_at, while the sort was logged at the first Save's. Any other row the user has for the title is
+ * outside the window: an older sort is at or before `previous.updatedAt`, and a later write would have changed
+ * `current`, so the Undo's compare-and-set would have refused. One gap, of the kind issue 22 names: when two writes
+ * on one title land in the same millisecond (two devices at once) and the second is undone, the window is empty and
+ * the undone sort stays logged.
+ */
+function unlogDeckSorts(userId: string, ref: TitleId, previous: TitleRecord | null, current: TitleRecord): SQL {
+  const from = previous
+    ? sql`sorted_at > ${previous.updatedAt.toISOString()}`
+    : sql`sorted_at >= ${current.createdAt.toISOString()}`;
+  return sql`delete from deck_sort_events
+    where ${pk(userId, ref)} and ${from} and sorted_at <= ${current.updatedAt.toISOString()}
+      and exists (select 1 from up)`;
+}
+
 async function cardAction(
   userId: unknown,
   ref: unknown,
@@ -226,10 +277,13 @@ async function cardAction(
   const now = options?.now ?? new Date();
   const columns = columnsFor(intent, now);
   if (!columns.ok) return columns;
+  const deck = validateDeckContext(options?.deck);
+  if (!deck.ok) return deck;
   const { userId: u, ref: r } = ids.value;
   const guard = cardGuardFor(intent, options?.shownOnNoList);
+  const log = deck.value === null ? null : logDeckSort(deck.value);
   return guardUser(async () => {
-    const { before, written } = await withPrevious(u, r, upsertWrite(u, r, columns.value, now, guard));
+    const { before, written } = await withPrevious(u, r, upsertWrite(u, r, columns.value, now, guard), log);
     if (written) return ok({ previous: before, current: written });
     // No row back means the guard refused the row it locked. Under REPLACEABLE that can only be a Seen row.
     return guard === "on_no_list" ? onNoListRefused(u, r, now) : fail(seenRefused());
@@ -276,7 +330,7 @@ export function markSeen(
   userId: string,
   ref: TitleId,
   input: { rating: number; review?: string | null },
-  options: ActionOptions = {},
+  options: ActionOptions & DeckOptions = {},
 ): Promise<Outcome> {
   // Seen it ignores shownOnNoList (cardGuardFor): from any card it moves a title off another list.
   return cardAction(userId, ref, { status: "seen", rating: input?.rating, review: input?.review }, options);
@@ -481,6 +535,11 @@ function parseSide(input: unknown, ref: TitleId, now: Date): Result<TitleRecord 
  * changes.
  *
  * The result is itself an outcome, so passing it back redoes the action.
+ *
+ * An Undo that writes also deletes the sort log's rows of the write it undoes
+ * (unlogDeckSorts, issue 284), in the same statement, so an undone Discover
+ * sort is not counted. A redo (the result passed back) does not log the sort
+ * again: it is not a sort made from a Discover card.
  */
 export async function restoreTitleState(userId: string, ref: TitleId, undo: UndoInput): Promise<Outcome> {
   const ids = checkIds(userId, ref);
@@ -528,6 +587,7 @@ export async function restoreTitleState(userId: string, ref: TitleId, undo: Undo
         u,
         r,
         sql`delete from title_status where ${pk(u, r)} and ${isCurrent} returning *`,
+        unlogDeckSorts(u, r, null, c),
       );
       return written ? ok({ previous: written, current: null }) : refused(before, c);
     }
@@ -567,6 +627,7 @@ export async function restoreTitleState(userId: string, ref: TitleId, undo: Undo
             updated_at = ${prior.updatedAt.toISOString()}
           where ${pk(u, r)} and ${isCurrent}
           returning *`,
+      unlogDeckSorts(u, r, prior, c!),
     );
     return written ? ok({ previous: before, current: written }) : refused(before, c!);
   });

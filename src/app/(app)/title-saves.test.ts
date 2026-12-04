@@ -262,6 +262,23 @@ describe("sending", () => {
       expect(await second).toEqual({ ok: true, outcome: { previous: WATCHLIST, current: SEEN_9 } });
     });
 
+    test("Seen it on a Discover card: the first Save carries the deck, and the edit after it carries none (issue 284)", async () => {
+      const sent = stubFetch();
+      const title = { mediaType: "movie", tmdbId: 9107 } as const;
+      const deck = { mode: "blend", source: "for_you" } as const;
+      const sheet = seenSheet(title, deck);
+      const first = sheet.save(7, "").send();
+      await ticks();
+      expect(sent[0].body).toEqual({ title, rating: 7, review: null, deck });
+      await sent[0].answer({ ok: true, outcome: { previous: null, current: SEEN_7 } });
+      await first;
+      const second = sheet.save(9, "Better on a second look.").send();
+      expect(sent[1].url).toBe("/api/lists/rating");
+      expect(sent[1].body).not.toHaveProperty("deck");
+      await sent[1].answer({ ok: true, value: { previous: SEEN_7, current: SEEN_9 } });
+      expect(await second).toEqual({ ok: true, outcome: { previous: null, current: SEEN_9 } });
+    });
+
     test("Lists: after the first landed late, the next Save is an edit of what it left", async () => {
       const sent = stubFetch();
       const title = { mediaType: "movie", tmdbId: 9102 } as const;

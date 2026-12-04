@@ -7,6 +7,7 @@
 
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
   index,
@@ -478,4 +479,59 @@ export const feedbackQuota = pgTable(
     sentInWindow: integer("sent_in_window").notNull().default(0),
   },
   (t) => [check("feedback_quota_sent_check", sql`${t.sentInWindow} >= 0`)],
+);
+
+/**
+ * The sort log for the Discover deck (issue 284): one row per sort made from a
+ * Discover card, append-only. It records which deck the card came from (the
+ * discovery mode on screen and the pool that dealt the card), so For You can be
+ * measured (the share of its cards sorted to Watchlist or rated 8+), and a
+ * later ranker can learn from it, Skips included. core/library writes it in
+ * the same statement as the title_status write it records, so a save that
+ * failed or was refused logs nothing, and an Undo deletes the rows of the
+ * write it undoes in the same statement as the restore (library/actions.ts).
+ *
+ * Only core reads it. Friends never see it, and no screen shows it. A save
+ * made anywhere else (Search, Lists, a title card, the AI connection) carries
+ * no deck context and logs nothing.
+ *
+ * status and rating are the row the sort wrote, at the moment it wrote it
+ * (sorted_at, the same instant as the row's updated_at). A rating edited
+ * later lives in title_status, not here. No foreign key to title_status: the
+ * row a sort wrote can move or go, and its sort stays logged. Deleting the
+ * user deletes its rows (cascade).
+ *
+ * The key is a running number, not (user, title, sorted_at): two writes on one
+ * title can land in the same millisecond (two devices), and each is a sort.
+ * It also orders two such rows the way they were logged.
+ */
+export const deckSortEvents = pgTable(
+  "deck_sort_events",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    mediaType: text("media_type", { enum: MEDIA_TYPES }).notNull(),
+    tmdbId: integer("tmdb_id").notNull(),
+    /** The discovery mode of the deck on screen: one of DISCOVERY_MODES. */
+    mode: text("mode").notNull(),
+    /** The pool that dealt the card: one of the single modes. Equal to mode unless mode is blend. */
+    source: text("source").notNull(),
+    status: text("status", { enum: TITLE_STATUSES }).notNull(),
+    /** Set exactly when status is "seen": the rating the sort wrote. */
+    rating: numeric("rating", { precision: 3, scale: 1, mode: "number" }),
+    sortedAt: timestamp("sorted_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    // A user's sorts of a title in time order: what an Undo deletes, and what a reader of one user's log scans.
+    index("deck_sort_events_user_title_idx").on(t.userId, t.mediaType, t.tmdbId, t.sortedAt),
+    check("deck_sort_events_media_type_check", sql`${t.mediaType} in ('movie', 'tv')`),
+    check("deck_sort_events_tmdb_id_check", sql`${t.tmdbId} > 0`),
+    check("deck_sort_events_mode_check", sql`${t.mode} in ('blend', 'popular', 'deep_cuts', 'top_rated', 'for_you')`),
+    check("deck_sort_events_source_check", sql`${t.source} in ('popular', 'deep_cuts', 'top_rated', 'for_you')`),
+    check("deck_sort_events_source_of_mode_check", sql`${t.mode} = 'blend' or ${t.source} = ${t.mode}`),
+    check("deck_sort_events_status_check", sql`${t.status} in ('watchlist', 'passed', 'seen', 'skipped')`),
+    check("deck_sort_events_rating_iff_seen_check", sql`(${t.status} = 'seen') = (${t.rating} is not null)`),
+  ],
 );

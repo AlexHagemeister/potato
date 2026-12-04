@@ -24,6 +24,7 @@ import {
   watchlistTitle,
   type ActionOutcome,
   type CoreError,
+  type DeckSortContext,
   type Result,
   type TitleRecord,
   type UndoInput,
@@ -161,9 +162,15 @@ async function run(
   }
 }
 
-/** One Pass, Skip, or Watchlist write in core. */
-function sortTitle(kind: Exclude<SortKind, "seen">, userId: string, ref: TitleId, shownOnNoList: boolean): Promise<Result<ActionOutcome>> {
-  const options = { shownOnNoList };
+/** One Pass, Skip, or Watchlist write in core. `deck` is a Discover card's deck context, which core logs the sort with. */
+function sortTitle(
+  kind: Exclude<SortKind, "seen">,
+  userId: string,
+  ref: TitleId,
+  shownOnNoList: boolean,
+  deck?: DeckSortContext,
+): Promise<Result<ActionOutcome>> {
+  const options = { shownOnNoList, deck };
   switch (kind) {
     case "pass":
       return passTitle(userId, ref, options);
@@ -195,19 +202,34 @@ export async function sortCardAction(kind: Exclude<SortKind, "seen">, ref: Title
  * Pass, Skip, or Watchlist on a Discover card, which always shows its title on no list. If the title was put on a
  * list, or skipped, elsewhere while the card was on screen, core leaves it where it is (Alex's ruling on issue
  * 83: the earlier choice wins), and the notice says where it is.
+ *
+ * `deck` is the deck the card was dealt from (its mode and pool), which core logs the sort with (issue 284). Core
+ * checks it. A client from before it sends none, and the sort saves as before with nothing logged.
  */
-export async function sortDeckCardAction(kind: Exclude<SortKind, "seen">, ref: TitleId): Promise<DeckActionResult> {
-  return run((userId) => sortTitle(kind, userId, ref, true), {
+export async function sortDeckCardAction(
+  kind: Exclude<SortKind, "seen">,
+  ref: TitleId,
+  deck?: DeckSortContext,
+): Promise<DeckActionResult> {
+  return run((userId) => sortTitle(kind, userId, ref, true, deck), {
     ref,
     stale: (status) => (status === "seen" ? STALE_SORT[kind] : ALREADY_ON[status]),
     readCurrent: false,
   });
 }
 
-/** Seen it, with the rating and the optional review. Core validates both. */
-export async function markSeenAction(ref: TitleId, rating: number, review: string | null): Promise<DeckActionResult> {
+/**
+ * Seen it, with the rating and the optional review. Core validates both. On a Discover card `deck` is the deck it was
+ * dealt from, which core logs the sort with (issue 284). A title card sends none, and nothing is logged.
+ */
+export async function markSeenAction(
+  ref: TitleId,
+  rating: number,
+  review: string | null,
+  deck?: DeckSortContext,
+): Promise<DeckActionResult> {
   const typed = typeof review === "string" && review.trim() !== "";
-  return run((userId) => markSeen(userId, ref, { rating, review }), {
+  return run((userId) => markSeen(userId, ref, { rating, review }, { deck }), {
     ref,
     stale: () => (typed ? STALE_SEEN_TYPED : STALE_SEEN),
     readCurrent: true,

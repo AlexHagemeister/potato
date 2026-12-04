@@ -5,8 +5,15 @@
 import { REVIEW_VISIBILITIES, TITLE_STATUSES } from "@/db/constants";
 import { fail, ok, type Result } from "../result";
 import { titleIdError, type TitleId } from "../title-id";
-import type { TitleStatus } from "../types";
-import { RATING_MAX, RATING_MIN, REVIEW_MAX_LENGTH, type ReviewVisibility, type TitleRecord } from "./types";
+import { DISCOVERY_MODES, type TitleStatus } from "../types";
+import {
+  RATING_MAX,
+  RATING_MIN,
+  REVIEW_MAX_LENGTH,
+  type DeckSortContext,
+  type ReviewVisibility,
+  type TitleRecord,
+} from "./types";
 
 /** True for 0.5 to 10 in half steps, the scale title_status_rating_scale_check enforces. */
 export function isValidRating(rating: unknown): rating is number {
@@ -42,6 +49,25 @@ export function validateReview(review: unknown): Result<string | null> {
   if (review.trim() === "") return ok(null);
   const error = reviewTextError(review);
   return error ? fail({ code: "invalid_review", message: error }) : ok(review);
+}
+
+/**
+ * A save's deck context (issue 284). Undefined or null means none: the save logs nothing. Anything else must be a discovery
+ * mode and the pool that dealt the card, the pool being the mode itself unless the mode is blend. The
+ * deck_sort_events checks hold the same rule. Checking here first makes a bad context a typed refusal before anything
+ * is written, never a constraint violation that fails the save.
+ */
+export function validateDeckContext(deck: unknown): Result<DeckSortContext | null> {
+  if (deck === undefined || deck === null) return ok(null);
+  const bad = (message: string) => fail<DeckSortContext | null>({ code: "invalid_deck_context", message });
+  if (typeof deck !== "object" || deck === null) return bad("deck must be an object with mode and source");
+  const { mode, source } = deck as Record<string, unknown>;
+  const modes: readonly unknown[] = DISCOVERY_MODES;
+  if (!modes.includes(mode)) return bad("deck.mode is not a discovery mode");
+  if (source === "blend" || !modes.includes(source)) return bad("deck.source is not a pool");
+  if (mode !== "blend" && source !== mode) return bad("deck.source must be deck.mode unless the mode is blend");
+  // A fresh object, so nothing else the caller passed rides along into SQL.
+  return ok({ mode, source } as DeckSortContext);
 }
 
 /** titleIdError's rules (the one statement of them), returned as a typed error instead of thrown. */

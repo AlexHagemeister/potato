@@ -2,7 +2,7 @@
 // (media type, TMDB ID) (CLAUDE.md architecture rule 1).
 
 import type { REVIEW_VISIBILITIES } from "@/db/constants";
-import type { Candidate, DeckFilters, ListStatus, TitleId, TitleStatus } from "../types";
+import type { Candidate, DeckFilters, DiscoveryMode, ListStatus, PoolName, TitleId, TitleStatus } from "../types";
 
 /** The rating scale: half a star to 10 stars, in half steps (Alex, 2026-11-07, widening his ruling on issue 3). */
 export const RATING_MIN = 0.5;
@@ -83,8 +83,28 @@ export interface ActionOptions {
   now?: Date;
 }
 
+/**
+ * Where a Discover card came from, sent with a sort made from it (issue 284): the discovery mode of the deck on
+ * screen, and the pool that dealt the card (DeckPageCard.source). `source` equals `mode` unless `mode` is blend.
+ */
+export interface DeckSortContext {
+  mode: DiscoveryMode;
+  source: PoolName;
+}
+
+/** The option a write made from a Discover card takes. */
+export interface DeckOptions {
+  /**
+   * The card was on the Discover deck, dealt from this deck and pool. The write then also logs the sort to
+   * deck_sort_events, in the same statement, so the log holds a row exactly when the write landed. Left out (Search,
+   * Lists, a title card, the AI connection), nothing is logged. A context that is not a mode and its pool is refused
+   * (invalid_deck_context) before anything is written.
+   */
+  deck?: DeckSortContext;
+}
+
 /** Options for Pass, Skip, and Watchlist. */
-export interface SortOptions extends ActionOptions {
+export interface SortOptions extends ActionOptions, DeckOptions {
   /**
    * The caller showed the title on no list, as a Discover card always does
    * (issue 83). The write then goes ahead only while the deck may still show

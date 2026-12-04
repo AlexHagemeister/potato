@@ -122,7 +122,9 @@ function deferred<T>(): Deferred<T> {
 }
 
 /** Sort requests in the order sent. Each answers when its test resolves it. */
-let sortRequests: { body: { kind: string; title: unknown }; reply: Deferred<Response> }[] = [];
+let sortRequests: { body: { kind: string; title: unknown; deck?: unknown }; reply: Deferred<Response> }[] = [];
+/** The bodies POST /api/deck/seen got, in the order sent. */
+let seenBodies: Record<string, unknown>[] = [];
 /** What GET /api/deck answers, when a test sets it. Null: a page of CARDS. */
 let deckAnswer: (() => Promise<Response>) | null = null;
 /** The titles each sorted-elsewhere check asked about, and what the check answers (null: none hidden). */
@@ -149,7 +151,10 @@ beforeAll(() => {
       // A throw here is a request that got no answer.
       return Response.json(await undoAnswer());
     }
-    if (url.startsWith("/api/deck/seen")) return Response.json(await seenAnswer());
+    if (url.startsWith("/api/deck/seen")) {
+      seenBodies.push(JSON.parse(String(init?.body)));
+      return Response.json(await seenAnswer());
+    }
     if (url.startsWith("/api/deck/choice")) return Response.json({ ok: true });
     if (url.startsWith("/api/deck")) {
       if (deckAnswer) return deckAnswer();
@@ -179,6 +184,7 @@ let userSeq = 0;
 beforeEach(async () => {
   undoCalls = [];
   sortRequests = [];
+  seenBodies = [];
   deckAnswer = null;
   hiddenChecks = [];
   hiddenAnswer = null;
@@ -198,6 +204,49 @@ function queued(id: number): boolean {
 }
 
 // ---- The tests ----
+
+describe("a sort is sent with the deck its card was dealt from (issue 284)", () => {
+  // The queued card, as the screen passes it: the object the page fetch put in the queue, not the fixture.
+  const onScreen = () => snapshot().queue.cards[0];
+
+  test("Pass, Skip, and Watchlist send the mode the page was asked for and the card's pool", async () => {
+    store.sortCard("watchlist", onScreen());
+    expect(sortRequests[0].body).toEqual({
+      kind: "watchlist",
+      title: { mediaType: "movie", tmdbId: 101 },
+      deck: { mode: DEFAULT_DECK_CHOICE.mode, source: "popular" },
+    });
+    // Answered, so no save for this title is left waiting into the next test.
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, { status: "watchlist" }) } });
+    await settle();
+  });
+
+  test("Seen it sends the same deck with its rating", async () => {
+    seenAnswer = async () => ({ ok: true, outcome: { previous: null, current: row(101, { status: "seen", rating: 9, review: null }) } });
+    expect(await store.markCardSeen(onScreen(), 9, null)).toBeNull();
+    expect(seenBodies).toEqual([
+      { title: { mediaType: "movie", tmdbId: 101 }, rating: 9, review: null, deck: { mode: DEFAULT_DECK_CHOICE.mode, source: "popular" } },
+    ]);
+  });
+
+  test("a card the deck didn't deal (no page asked for it) is sent with no deck, and still saves", async () => {
+    // The fixture object never went through a page fetch, so the store has no mode for it.
+    store.sortCard("pass", CARDS[0]);
+    expect(sortRequests[0].body).toEqual({ kind: "pass", title: { mediaType: "movie", tmdbId: 101 } });
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+  });
+
+  test("a card whose pool doesn't fit the mode it was dealt in is sent with no deck rather than refused", async () => {
+    store.chooseDeck({ ...DEFAULT_DECK_CHOICE, mode: "top_rated" });
+    await settle();
+    // The page stub deals CARDS, all from popular, so none fits top_rated.
+    store.sortCard("pass", onScreen());
+    expect(sortRequests[0].body).toEqual({ kind: "pass", title: { mediaType: "movie", tmdbId: 101 } });
+    answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+    await settle();
+  });
+});
 
 describe("sort, then Undo after the save settles", () => {
   test("the card comes back on top and the sort's outcome is sent back unchanged", async () => {
