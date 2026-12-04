@@ -171,7 +171,7 @@ export function Deck({
   hasServices: boolean;
   savedChoice: DeckChoice;
   extra?: boolean;
-  /** On a full load, the seed of the first deal, whose page the HTML already asked for (early-page.ts). */
+  /** The seed of the first deal, whose page a full load's HTML already asked for (early-page.ts). Used only when the deck starts for a user. */
   firstSeed?: string | null;
 }) {
   const state = useDeck();

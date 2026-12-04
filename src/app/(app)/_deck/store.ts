@@ -524,11 +524,14 @@ function newShuffleSeed(): string {
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_");
 }
 
-/** The early first page's answer (early-page.ts), or null when it failed or took longer than a page may. */
+/** Stands for an early answer that took longer than a page may. */
+const EARLY_LATE = Symbol("late");
+
+/** The early first page's answer (early-page.ts): its body, null when it failed, or EARLY_LATE after PAGE_TIMEOUT_MS. */
 async function earlyAnswer(answer: Promise<unknown>): Promise<unknown> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), PAGE_TIMEOUT_MS);
+  const late = new Promise<typeof EARLY_LATE>((resolve) => {
+    timer = setTimeout(() => resolve(EARLY_LATE), PAGE_TIMEOUT_MS);
   });
   try {
     return await Promise.race([answer, late]);
@@ -540,9 +543,10 @@ async function earlyAnswer(answer: Promise<unknown>): Promise<unknown> {
 async function fetchPage(queue: DeckQueue, choice: DeckChoice): Promise<DeckResponse> {
   const url = deckPageUrl(choice, queue.cursor, queue.shuffleSeed);
   // On a full load the page asked for the first deal already, while this code was loading. A failed early request
-  // is asked again here, as any failed page would be on retry.
+  // is asked again here, as any failed page would be on retry. One that took too long fails like a page that did.
   const early = takeEarlyDeckPage(url);
   let body: unknown = early ? await earlyAnswer(early) : null;
+  if (body === EARLY_LATE) return { ok: false, error: "unavailable" };
   if (body === null) {
     try {
       const res = await fetch(url, {

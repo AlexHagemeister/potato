@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { headers } from "next/headers";
 import { deckSettingsKey } from "@/core/deck-queue";
 import { isFlagOn } from "@/core/flags";
 import { getDeckChoice, getUserSettings } from "@/core/settings/user-settings";
@@ -33,19 +32,16 @@ export default async function DiscoverPage() {
   const choice = await getDeckChoice(user.id);
   if (!choice.ok) return <SignedOutScreen />;
   const extra = await extraRead;
-  // A full load (not a tap from another tab, which asks with the RSC header) starts the first deal's request from
-  // the HTML, before the app's JavaScript has loaded (early-page.ts). The seed names that deal, so the deck asks for
-  // the same URL and takes the answer. A client navigation gets no script and no seed: the deck it returns to is kept.
-  const fullLoad = (await headers()).get("rsc") === null;
-  const firstSeed = fullLoad ? randomBytes(9).toString("base64url") : null;
+  // The first deal's seed, and a script that starts that page's request from the HTML, before the app's JavaScript
+  // has loaded (early-page.ts). Only a full load runs it: a tab tap renders it as inert HTML (below), and the deck
+  // it returns to is kept, so the seed goes unused. (Next does not show page code the header that tells the two apart.)
+  const firstSeed = randomBytes(9).toString("base64url");
   return (
     <>
-      {/* Inside a hidden element's HTML, not a React <script>: the browser runs it while parsing the full load, and
-          when the router later shows this page again from its cache, the client renders it as inert HTML (React
-          warns about a <script> element it renders, and never runs it). */}
-      {firstSeed !== null && (
-        <div hidden dangerouslySetInnerHTML={{ __html: `<script>${earlyDeckScript(deckPageUrl(choice.value, null, firstSeed))}</script>` }} />
-      )}
+      {/* Inside a hidden element's HTML, not a React <script>: the browser runs it while parsing a full load, and on
+          a client navigation the client renders it as inert HTML (React warns about a <script> element it renders,
+          and never runs it). */}
+      <div hidden dangerouslySetInnerHTML={{ __html: `<script>${earlyDeckScript(deckPageUrl(choice.value, null, firstSeed))}</script>` }} />
       <Deck
         userId={user.id}
         settingsKey={deckSettingsKey(settings.value)}
