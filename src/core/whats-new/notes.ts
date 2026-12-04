@@ -66,6 +66,16 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     button: { label: "Set your username", path: "/friends" },
     flag: "friends",
   },
+  // Search by pulling down (issue 252). DRAFT: Alex approves this text before the PR that carries it merges.
+  //
+  // Flagged like Friends: an account with early access sees it once at its grant, everyone else once at the
+  // release. The date is the day it was drafted, no later than any release.
+  {
+    id: "pull-search",
+    date: "2026-12-03T00:00:00Z",
+    text: "Search went underground. Pull down from the top of any screen and it pops right up. One less tab, a little more elbow room.",
+    flag: "pull-search",
+  },
 ];
 
 /** What an id may look like: lowercase letters, digits, and inner dashes, 1 to 60 characters. */

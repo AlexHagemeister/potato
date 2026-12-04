@@ -12,11 +12,12 @@
 // holds, and naming it in a check is a type error.
 //
 // friends: the Friends feature (issue 221), from usernames (issue 222) on.
+// pull-search: search opens by pulling down, and the Search tab goes (issue 252).
 
 /** What a flag name may look like: lowercase letters, digits, and inner dashes, 1 to 40 characters. */
 export const FLAG_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
-export const FEATURE_FLAGS = ["friends"] as const satisfies readonly string[];
+export const FEATURE_FLAGS = ["friends", "pull-search"] as const satisfies readonly string[];
 
 /** A flag named in FEATURE_FLAGS. */
 export type FlagName = (typeof FEATURE_FLAGS)[number];

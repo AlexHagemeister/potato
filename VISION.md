@@ -82,10 +82,11 @@ The test case: "a good modern sci-fi series on something I already pay for" take
 The app opens directly on the deck. A tab bar along the bottom holds the main places:
 
 - **Discover:** the deck, with its filter and mode controls
-- **Search**
 - **Lists:** Watchlist, Seen, and Passed
 - **Friends:** find people, answer requests, and see your friends
 - **Profile:** your settings and account
+
+Search has no tab. Pulling down from the top of any of these screens opens a search box over it, and leaving search puts you back where you were.
 
 The four card buttons sit just above the tab bar. Both rows are within thumb reach on a phone.
 
@@ -155,5 +156,5 @@ Nothing in this part is built or committed. When it is time for one of these, it
 
 - **Personal taste versus discovery.** "For you" pulls toward what you already like. "Deep cuts" pushes outward. How the default blend weighs the two is not settled.
 - **The IMDb rating versus a commercial future.** Invariant 5 depends on IMDb data that is licensed for non-commercial use only. If Potato ever charges money, the rating needs a new source or the invariant needs revisiting.
-- **The crowded bottom edge.** Four card buttons and a tab bar share the bottom of the screen. Real use decides whether this works or needs a different layout.
+- **The crowded bottom edge.** Four card buttons and a tab bar share the bottom of the screen. The tab bar has already lost Search to the pull. Real use decides whether this works or needs a different layout.
 - **How long a skipped card stays away.** "After a while" is not pinned down.

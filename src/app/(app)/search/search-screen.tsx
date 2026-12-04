@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { SEARCH_QUERY_MAX_LENGTH, SEARCH_STATUS_MAX_TITLES } from "@/core/search/constants";
 import { mergeSearchPages } from "@/core/search/merge";
 import type { SearchPage, SearchResult } from "@/core/search/types";
@@ -37,6 +37,12 @@ import { rowsToRead } from "./rows-to-read";
 // again too. A row whose title had a write settle is read once more a few
 // seconds later, in case the first read beat a write whose answer was lost
 // (issue 197).
+//
+// The same screen also runs over another screen (`overlay`), for an account
+// that opens search by pulling down (issue 252, the `pull-search` flag). There
+// the query stays out of the URL, the rows scroll in the overlay's own
+// scroller, and the overlay brings its own way out. The rows kept for Back
+// work the same: the overlay comes back over the screen it was opened from.
 
 /** Wait this long after the last keystroke before searching. */
 const DEBOUNCE_MS = 300;
@@ -79,6 +85,24 @@ type View = { kind: "idle" } | { kind: "loading" } | Failed | (Results & { stale
  * then starts from the first page). It lives as long as the page does, so a reload starts over.
  */
 let kept: { results: Fetched & Results; scrollTop: number } | null = null;
+
+/** Drops the kept rows: search was closed, so nothing is to come back. */
+export function forgetKeptResults() {
+  kept = null;
+}
+
+/** The element the rows scroll in: the overlay's scroller, or the shell's <main> on the Search page. */
+function scrollerOf(el: Element | null | undefined): HTMLElement | null {
+  return el?.closest<HTMLElement>("[data-search-scroller], main") ?? null;
+}
+
+/** What search over another screen brings (issue 252). Words that are only the overlay's stay in its own file. */
+export interface SearchOverlayParts {
+  /** The box, so the overlay can focus it inside the tap or pull that opened it. */
+  inputRef: RefObject<HTMLInputElement | null>;
+  /** In the box's row, after the box: the overlay's way out. */
+  trailing: ReactNode;
+}
 
 /** The kept results, if they answer the query this screen arrived with and their statuses can be brought up to date. */
 function keptFor(query: string): (Fetched & Results) | null {
@@ -162,8 +186,10 @@ function RowsSkeleton() {
   );
 }
 
-export function SearchScreen({ initialQuery }: { initialQuery: string }) {
+export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; overlay?: SearchOverlayParts }) {
   const router = useRouter();
+  // On the Search page the query lives in the URL (?q=). Over another screen it doesn't: that screen's URL stays.
+  const inUrl = overlay === undefined;
   const [query, setQuery] = useState(initialQuery);
   // The query this screen arrived with. Later renders of the page carry newer ones (the URL follows the box),
   // and those must not restart the search.
@@ -224,7 +250,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
   // still rendering, so a Backspace inside that window would look already written and the URL would keep the
   // longer query.
   useEffect(() => {
-    if (trimmed === written) return;
+    if (!inUrl || trimmed === written) return;
     const url = trimmed ? `/search?q=${encodeURIComponent(trimmed)}` : "/search";
     urlTimer.current = setTimeout(
       () => {
@@ -234,7 +260,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
       trimmed ? DEBOUNCE_MS : 0,
     );
     return () => clearTimeout(urlTimer.current);
-  }, [trimmed, written, router]);
+  }, [inUrl, trimmed, written, router]);
 
   // Any link tapped (a result, a tab) cancels the pending write, so a late replace can't supersede its navigation.
   // The Search tab itself also clears the box (its URL may be the one already showing, so no render would), and
@@ -247,7 +273,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
       // Rows are kept only for Back from a result's card: a result tap keeps them again just after this (keep).
       kept = null;
       const to = new URL(link.href);
-      if (to.origin === window.location.origin && to.pathname === "/search" && !to.search) {
+      if (inUrl && to.origin === window.location.origin && to.pathname === "/search" && !to.search) {
         setQuery("");
         setWritten("");
         setRestoredFor(null);
@@ -255,7 +281,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
-  }, []);
+  }, [inUrl]);
 
   useEffect(() => {
     moreAbort.current?.abort();
@@ -329,7 +355,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
       if (!live) return;
       setRestoredFor(null);
       setAttempt((n) => n + 1);
-      list.current?.closest("main")?.scrollTo({ top: 0 });
+      scrollerOf(list.current)?.scrollTo({ top: 0 });
     };
     // Read before the action is sent: a sort that lands while it runs counts as newer.
     const version = getChangeVersion();
@@ -372,10 +398,10 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     };
   }, [shownQuery, shownAttempt, trimmed, attempt, lost, recheck, toReadKeys, changeVersion, readAgainVersion]);
 
-  // Back to kept rows puts the list where it was. The scroller is the shell's <main>. The kept rows serve this one
+  // Back to kept rows puts the list where it was. The scroller is the shell's <main>, or the overlay's own. The kept rows serve this one
   // Back: a later return to this history entry (Forward, say) searches from the first page.
   useLayoutEffect(() => {
-    const main = list.current?.closest("main");
+    const main = scrollerOf(list.current);
     if (main && restored) main.scrollTop = restored.scrollTop;
   }, [restored]);
   useEffect(() => {
@@ -384,7 +410,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
 
   /** A result was tapped: keep what shows, so Back from its card comes back to it. */
   function keep() {
-    const main = list.current?.closest("main");
+    const main = scrollerOf(list.current);
     kept = answered && fetched.kind === "results" ? { results: fetched, scrollTop: main?.scrollTop ?? 0 } : null;
   }
 
@@ -415,18 +441,17 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
     }
   }
 
-  return (
-    <Screen>
-      <ScreenTitle>Search</ScreenTitle>
+  const body = (
+    <>
       <form
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
           (document.activeElement as HTMLElement | null)?.blur();
         }}
-        className="sticky top-0 z-10 -mx-4 bg-background px-4 pb-3"
+        className="sticky top-0 z-10 -mx-4 flex items-center gap-2 bg-background px-4 pb-3"
       >
-        <div className="flex items-center gap-2 rounded-xl bg-surface px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl bg-surface px-3">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-muted" aria-hidden>
             <circle cx="11" cy="11" r="6.5" />
             <path d="m20 20-4.2-4.2" />
@@ -444,6 +469,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
             value={query}
             onChange={(e) => edit(e.target.value)}
             className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
+            ref={overlay?.inputRef}
           />
           {query && (
             <button type="button" aria-label="Clear search" onClick={() => edit("")} className="-mr-1 h-11 px-2 text-muted">
@@ -453,6 +479,7 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
             </button>
           )}
         </div>
+        {overlay?.trailing}
       </form>
 
       {view.kind === "idle" && <Message title="Find any movie or series">Add it to your Watchlist, or rate something you just watched.</Message>}
@@ -504,6 +531,14 @@ export function SearchScreen({ initialQuery }: { initialQuery: string }) {
           )}
         </>
       )}
+    </>
+  );
+
+  if (overlay) return body;
+  return (
+    <Screen>
+      <ScreenTitle>Search</ScreenTitle>
+      {body}
     </Screen>
   );
 }

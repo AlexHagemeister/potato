@@ -73,8 +73,11 @@ function isActive(pathname: string, href: Tab["href"]): boolean {
  * `extra` adds one more tab, before Profile, for an account that has a
  * flagged feature with a tab (the layout decides). Its code loads only then
  * (extra-tab.tsx).
+ *
+ * `noSearch` leaves the Search tab out, for an account that opens search
+ * another way (issue 252; the layout decides).
  */
-export function TabBar({ extra = false }: { extra?: boolean }) {
+export function TabBar({ extra = false, noSearch = false }: { extra?: boolean; noSearch?: boolean }) {
   const pathname = usePathname();
   const covered = useSignedOutCover();
   // The Lists tab reopens Seen in the sort last picked on this device. Null on the server and until hydration, so
@@ -87,7 +90,7 @@ export function TabBar({ extra = false }: { extra?: boolean }) {
       className="shrink-0 border-t border-hairline bg-bar pb-[env(safe-area-inset-bottom)]"
     >
       <ul className="flex h-[var(--tab-bar-height)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
-        {TABS.map((tab) => {
+        {TABS.filter((tab) => !(noSearch && tab.href === "/search")).map((tab) => {
           const active = isActive(pathname, tab.href);
           return (
             <Fragment key={tab.href}>
