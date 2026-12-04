@@ -18,8 +18,10 @@ export {
   getTitleState,
   getTitleStatesFor,
   getTopRatedSeen,
+  getUserTasteRows,
   getUserTitleStates,
   hasAnyTitleRow,
+  type TasteRow,
   readChangedElsewhere,
 } from "./queries";
 export {

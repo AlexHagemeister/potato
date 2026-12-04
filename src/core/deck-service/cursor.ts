@@ -22,6 +22,15 @@
 // Both are hashes, so a cursor shows neither the user's settings nor their
 // titles.
 //
+// A For You deck dealt by the new ranker (the for-you-v2 flag, issue 284) reads
+// no streams. Its cursor says so (`ranked`) and carries, in place of positions,
+// a short one-way hash of each card it has dealt (at most
+// FOR_YOU_V2.dealtMemory) and of each title it passed over (at most
+// FOR_YOU_V2.passedMemory), newest last: the ranker rebuilds its pool on every
+// call, so these keep a title from coming back on a later page. Like the seed
+// hashes, they name no title. Each path refuses the other's cursor, so a flag that
+// changes mid-deck restarts the deck once (invalid_deck_query).
+//
 // The cursor is opaque to callers and arrives from the client, so decoding
 // checks everything: a tampered cursor gets a typed error, never extra TMDB
 // work (the stream count is capped).
@@ -31,7 +40,7 @@ import { isShuffleSeed } from "../deck/shuffle";
 import { DISCOVER_POOLS, type DiscoverPool } from "../tmdb/client";
 import { TMDB_MAX_PAGE } from "../tmdb/constants";
 import type { DeckFilters, DiscoveryMode, MediaType, TitleId } from "../types";
-import { FOR_YOU_SEED_COUNT } from "./constants";
+import { FOR_YOU_SEED_COUNT, FOR_YOU_V2 } from "./constants";
 
 export type StreamSpec =
   | { pool: DiscoverPool; mediaType: MediaType }
@@ -54,8 +63,14 @@ export interface CursorState {
   context: string;
   /** The deck's shuffle seed, or null for a deck dealt in ranked order. */
   shuffleSeed: string | null;
-  /** Positions by stream ID. */
+  /** Positions by stream ID. Empty for a ranked deck. */
   positions: Map<string, StreamPosition>;
+  /**
+   * Set for a For You deck dealt by the new ranker (issue 284): the hashes of the cards it has dealt (dealtHash), at
+   * most FOR_YOU_V2.dealtMemory, and of the titles it passed over (passedHash), at most FOR_YOU_V2.passedMemory,
+   * each oldest first.
+   */
+  ranked?: { dealt: string[]; passed: string[] };
 }
 
 const CURSOR_VERSION = 3;
@@ -65,6 +80,11 @@ const MAX_STREAMS = DISCOVER_POOLS.length * 2 + FOR_YOU_SEED_COUNT;
 const FINGERPRINT = /^[A-Za-z0-9_-]{1,64}$/;
 const SEED_HASH_LENGTH = 12;
 const SEED_HASH = new RegExp(`^[A-Za-z0-9_-]{${SEED_HASH_LENGTH}}$`);
+const DEALT_HASH_LENGTH = 10;
+const DEALT_HASH = new RegExp(`^[A-Za-z0-9_-]{${DEALT_HASH_LENGTH}}$`);
+/** Shorter, since a deck remembers many more of them. A collision only hides one title from one deck. */
+const PASSED_HASH_LENGTH = 6;
+const PASSED_HASHES = new RegExp(`^(?:[A-Za-z0-9_-]{${PASSED_HASH_LENGTH}})*$`);
 
 export function streamId(spec: StreamSpec): string {
   return spec.pool === "for_you" ? `for_you:${spec.seedHash}` : `${spec.pool}:${spec.mediaType}`;
@@ -88,6 +108,16 @@ export function seedStreamHash(userId: string, seed: TitleId): string {
   return fingerprint([userId, seed.mediaType, seed.tmdbId]).slice(0, SEED_HASH_LENGTH);
 }
 
+/** The cursor's name for a title a ranked deck has dealt: a hash of the user and the title, so the cursor shows no title. */
+export function dealtHash(userId: string, key: string): string {
+  return fingerprint([userId, "dealt", key]).slice(0, DEALT_HASH_LENGTH);
+}
+
+/** The cursor's name for a title a ranked deck passed over, like dealtHash. */
+export function passedHash(userId: string, key: string): string {
+  return fingerprint([userId, "passed", key]).slice(0, PASSED_HASH_LENGTH);
+}
+
 /** A canonical string for a filter set, so a cursor can only continue the deck it came from. */
 export function canonicalFilters(f: DeckFilters): string {
   return JSON.stringify({
@@ -109,6 +139,9 @@ export function encodeCursor(state: CursorState): string {
     // Only when set, so a cursor from before the shuffle still continues its (ranked) deck.
     ...(state.shuffleSeed !== null ? { r: state.shuffleSeed } : {}),
     s: [...state.positions].map(([id, position]) => [id, position.page, position.offset]),
+    ...(state.ranked
+      ? { d: state.ranked.dealt.slice(-FOR_YOU_V2.dealtMemory), p: state.ranked.passed.slice(-FOR_YOU_V2.passedMemory).join("") }
+      : {}),
   };
   return Buffer.from(JSON.stringify(body), "utf8").toString("base64url");
 }
@@ -125,7 +158,7 @@ export function decodeCursor(cursor: unknown): CursorState | string {
     return "cursor is malformed";
   }
   if (typeof body !== "object" || body === null) return "cursor is malformed";
-  const { v, m, f, c, r, s } = body as Record<string, unknown>;
+  const { v, m, f, c, r, s, d, p } = body as Record<string, unknown>;
   if (v !== CURSOR_VERSION || typeof m !== "string" || typeof f !== "string" || !Array.isArray(s)) return "cursor is malformed";
   if (typeof c !== "string" || !FINGERPRINT.test(c)) return "cursor is malformed";
   if (r !== undefined && !isShuffleSeed(r)) return "cursor is malformed";
@@ -137,6 +170,15 @@ export function decodeCursor(cursor: unknown): CursorState | string {
     if (!isStreamId(id) || !isWhole(page, TMDB_MAX_PAGE) || !isWhole(offset, MAX_OFFSET)) return "cursor is malformed";
     if (positions.has(id)) return "cursor repeats a stream";
     positions.set(id, { page, offset });
+  }
+  if (d !== undefined || p !== undefined) {
+    if (!Array.isArray(d) || d.length > FOR_YOU_V2.dealtMemory || positions.size > 0) return "cursor is malformed";
+    if (!d.every((x) => typeof x === "string" && DEALT_HASH.test(x))) return "cursor is malformed";
+    if (typeof p !== "string" || p.length > FOR_YOU_V2.passedMemory * PASSED_HASH_LENGTH || !PASSED_HASHES.test(p)) {
+      return "cursor is malformed";
+    }
+    const passed = p.match(new RegExp(`.{${PASSED_HASH_LENGTH}}`, "g")) ?? [];
+    return { mode: m as DiscoveryMode, filters: f, context: c, shuffleSeed: r ?? null, positions, ranked: { dealt: d as string[], passed } };
   }
   return { mode: m as DiscoveryMode, filters: f, context: c, shuffleSeed: r ?? null, positions };
 }

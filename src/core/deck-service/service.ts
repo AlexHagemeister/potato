@@ -44,7 +44,7 @@ import { isShuffleSeed, seededFrontWeightedOrder } from "../deck/shuffle";
 import { getRatings, type RatingsDatasetProbe, type RatingsStore } from "../imdb/ratings";
 import { parseFilters } from "../library/list";
 import { fail, ok, validateUserId, type Result } from "../result";
-import { DISCOVER_POOLS, streamingProviderIds, type DiscoverPool, type TmdbClient } from "../tmdb/client";
+import { DISCOVER_POOLS, type DiscoverPool, type TmdbClient } from "../tmdb/client";
 import { TMDB_MAX_PAGE, TMDB_YEAR_RANGE } from "../tmdb/constants";
 import { isPermanentTmdbFailure } from "../tmdb/http";
 import type { DiscoverFilters, ResultPage, TitleDetails, TitleSummary } from "../tmdb/types";
@@ -60,11 +60,12 @@ import {
   type TitleId,
   type UserTitleState,
 } from "../types";
-import { buildCard, imdbState } from "./card";
+import { buildCard, deckUserState, imdbState, toCandidate } from "./card";
 import {
   DETAILS_CONCURRENCY,
   DETAILS_OUTAGE_MIN_FAILURES,
   FOR_YOU_SEED_COUNT,
+  FOR_YOU_V2,
   MAX_HIDDEN_CHECK,
   MAX_PAGES_PER_STREAM,
   MIN_RATING_PAGE_TARGET,
@@ -79,6 +80,8 @@ import {
   canonicalFilters,
   decodeCursor,
   encodeCursor,
+  dealtHash,
+  passedHash,
   fingerprint,
   seedStreamHash,
   streamId,
@@ -88,6 +91,8 @@ import {
 } from "./cursor";
 import type { Card, CardUserState, DeckPage, DeckPageCard, DeckRequest, DeckStats } from "./types";
 import { cardUserState } from "./user-state";
+import { dealRanked, hasSignal, type ForYouTmdb } from "./for-you";
+import type { TasteRow } from "../library/queries";
 
 /** The TMDB calls the service makes. The app passes getTmdb(). */
 export type DeckTmdb = Pick<TmdbClient, "discover" | "recommendations" | "getTitleDetails" | "getTitleDetailsMany">;
@@ -120,6 +125,15 @@ export interface DeckServiceDeps {
   newShuffleSeed?: () => string | null;
   /** Called with each getDeck call's counts. For the smoke test and tuning. */
   onStats?: (stats: DeckStats) => void;
+  /**
+   * The For You deck dealt by the new ranker (./for-you.ts, issue 284), for the accounts `isOn` says yes to (the
+   * for-you-v2 flag in the app). Absent: every account gets the recommendation streams.
+   */
+  ranked?: {
+    isOn(userId: string): Promise<boolean>;
+    tmdb: ForYouTmdb;
+    getUserTasteRows(userId: string): Promise<Result<TasteRow[]>>;
+  };
 }
 
 export type DeckService = ReturnType<typeof createDeckService>;
@@ -192,6 +206,11 @@ export function createDeckService(deps: DeckServiceDeps) {
     const mediaTypes: MediaType[] = filters.mediaTypes?.length
       ? MEDIA_TYPES.filter((m) => filters.mediaTypes!.includes(m))
       : [...MEDIA_TYPES];
+    if (mode === "for_you" && deps.ranked && (await deps.ranked.isOn(u.value))) {
+      return rankedDeck(u.value, deps.ranked, parsed.value, mediaTypes, now);
+    }
+    // A ranked deck's cursor reads no streams: a flag turned off mid-deck starts the deck again.
+    if (cursor?.ranked) return invalid("cursor belongs to a different deal, start again without a cursor");
 
     // Independent reads, in parallel. The seeds are read on every call, so the cursor never carries titles.
     // They are wasted if "for you" turns out locked, but they cost one small query.
@@ -402,6 +421,72 @@ export function createDeckService(deps: DeckServiceDeps) {
   }
 
   /**
+   * One page of the For You deck dealt by the new ranker (see ./for-you.ts). The same rules as getDeck's: the
+   * unlock at FOR_YOU_MIN_RATINGS Seen titles, "no_seeds" when no row of the filtered media types says anything
+   * about the user's taste, the cursor bound to the user (and their services under "on my services"), and the seed
+   * rule (a new deck takes the caller's seed or a fresh one; a cursor carries it). A TMDB outage throws.
+   */
+  async function rankedDeck(
+    userId: string,
+    ranked: NonNullable<DeckServiceDeps["ranked"]>,
+    { mode, filters, cursor, shuffleSeed: askedSeed }: ParsedRequest,
+    mediaTypes: MediaType[],
+    now: Date,
+  ): Promise<Result<DeckPage>> {
+    if (cursor && !cursor.ranked) return invalid("cursor belongs to a different deal, start again without a cursor");
+    const [rows, settings] = await Promise.all([ranked.getUserTasteRows(userId), library.getUserSettings(userId)]);
+    if (!rows.ok) return rows;
+    if (!settings.ok) return settings;
+    const { country, providerIds } = settings.value;
+    const context = fingerprint(
+      filters.onMyServices ? [userId, country, ...[...new Set(providerIds)].sort((a, b) => a - b)] : [userId],
+    );
+    if (cursor && cursor.context !== context) {
+      return invalid("cursor belongs to another user or to changed country or services, start again without a cursor");
+    }
+    const ratedCount = rows.value.filter((s) => s.status === "seen").length;
+    if (!isForYouUnlocked(ratedCount)) return ok(forYouLock(ratedCount));
+    if (!hasSignal(rows.value, mediaTypes)) return ok({ kind: "no_seeds", mode: "for_you", mediaTypes: [...mediaTypes] });
+    if (filters.onMyServices && providerIds.length === 0) return ok({ kind: "cards", cards: [], nextCursor: null });
+
+    const shuffleSeed = cursor ? cursor.shuffleSeed : (askedSeed ?? newShuffleSeed());
+    if (shuffleSeed !== null && !isShuffleSeed(shuffleSeed)) throw new Error("getDeck: newShuffleSeed returned a bad shuffle seed");
+    const before = cursor?.ranked ?? { dealt: [], passed: [] };
+    const dealtSet = new Set(before.dealt);
+    const passedSet = new Set(before.passed);
+    const stats: DeckStats = { listLookups: 0, detailLookups: 0, pools: {} };
+    const deal = await dealRanked(
+      { tmdb: ranked.tmdb, lookupRatings },
+      {
+        rows: rows.value,
+        mediaTypes,
+        filters,
+        providerIds,
+        country,
+        now,
+        shuffleSeed,
+        dealtBefore: (key) => dealtSet.has(dealtHash(userId, key)) || passedSet.has(passedHash(userId, key)),
+        stats,
+      },
+    );
+    const nextCursor = deal.done
+      ? null
+      : encodeCursor({
+          mode,
+          filters: canonicalFilters(filters),
+          context,
+          shuffleSeed,
+          positions: new Map(),
+          ranked: {
+            dealt: [...before.dealt, ...deal.dealt.map((key) => dealtHash(userId, key))].slice(-FOR_YOU_V2.dealtMemory),
+            passed: [...before.passed, ...deal.passed.map((key) => passedHash(userId, key))].slice(-FOR_YOU_V2.passedMemory),
+          },
+        });
+    deps.onStats?.(stats);
+    return ok({ kind: "cards", cards: deal.cards, nextCursor });
+  }
+
+  /**
    * The full card for one title, the same card the deck shows. For Search,
    * and for any screen that opens a title by its (media type, TMDB ID).
    */
@@ -562,36 +647,6 @@ function toDiscoverFilters(filters: DeckFilters, providerIds: readonly number[],
     out.watchRegion = country;
   }
   return out;
-}
-
-function toCandidate(
-  s: TitleSummary,
-  d: TitleDetails,
-  ratingMap: ReadonlyMap<string, ImdbRating> | "unavailable",
-  country: string,
-): Candidate {
-  const imdb = imdbState(d.imdbId, ratingMap);
-  const c: Candidate = {
-    mediaType: s.mediaType,
-    tmdbId: s.tmdbId,
-    title: s.title,
-    year: s.year,
-    genreIds: s.genreIds,
-    popularity: s.popularity,
-    tmdbVoteAverage: s.tmdbVoteAverage,
-    tmdbVoteCount: s.tmdbVoteCount,
-  };
-  // Unknown availability (null) leaves providerIds undefined, as attachProviderIds does. "On my services" then leaves the title out.
-  if (d.providersByCountry !== null) c.providerIds = streamingProviderIds(d.providersByCountry[country]);
-  if (imdb.kind === "rated") c.imdb = { rating: imdb.rating, votes: imdb.votes };
-  return c;
-}
-
-/** The user state on a deck card. A dealt title is never on a list, so it is either unsorted or a skip that has come back. */
-function deckUserState(s: UserTitleState | undefined): CardUserState | null {
-  if (!s) return null;
-  const skipUntil = s.skipUntil instanceof Date ? s.skipUntil : typeof s.skipUntil === "string" ? new Date(s.skipUntil) : null;
-  return { status: s.status, rating: null, review: null, skipUntil };
 }
 
 /**

@@ -15,7 +15,9 @@ import { SignedOutScreen } from "./_shell/signed-out";
 // services changed, so it refetches the queued cards. Whether any services are
 // picked tells the filters whether "On my services" can match anything. The
 // saved choice seeds the deck when it starts (first load or reload).
-export default async function DiscoverPage() {
+// `?mode=for_you` (the For You What's new note's button, issue 284) switches the
+// deck to For You, keeping its filters, and the address goes back to "/".
+export default async function DiscoverPage({ searchParams }: PageProps<"/">) {
   // Checked here too, not only in the shell layout, which a tab tap does not re-run.
   const user = await getCurrentUserForRequest();
   if (!user) return <SignedOutScreen />;
@@ -32,6 +34,8 @@ export default async function DiscoverPage() {
   const choice = await getDeckChoice(user.id);
   if (!choice.ok) return <SignedOutScreen />;
   const extra = await extraRead;
+  const { mode } = await searchParams;
+  const askedMode = mode === "for_you" ? "for_you" : null;
   // The first deal's seed, and a script that starts that page's request from the HTML, before the app's JavaScript
   // has loaded (early-page.ts). Only a full load runs it: a tab tap renders it as inert HTML (below), and the deck
   // it returns to is kept, so the seed goes unused. (Next does not show page code the header that tells the two apart.)
@@ -41,7 +45,10 @@ export default async function DiscoverPage() {
       {/* Inside a hidden element's HTML, not a React <script>: the browser runs it while parsing a full load, and on
           a client navigation the client renders it as inert HTML (React warns about a <script> element it renders,
           and never runs it). */}
-      <div hidden dangerouslySetInnerHTML={{ __html: `<script>${earlyDeckScript(deckPageUrl(choice.value, null, firstSeed))}</script>` }} />
+      {/* Skipped when the address asks for another mode: the deck switches at once, so that page would go unused. */}
+      {!askedMode && (
+        <div hidden dangerouslySetInnerHTML={{ __html: `<script>${earlyDeckScript(deckPageUrl(choice.value, null, firstSeed))}</script>` }} />
+      )}
       <Deck
         userId={user.id}
         settingsKey={deckSettingsKey(settings.value)}
@@ -49,6 +56,7 @@ export default async function DiscoverPage() {
         savedChoice={choice.value}
         extra={extra}
         firstSeed={firstSeed}
+        askedMode={askedMode}
       />
     </>
   );

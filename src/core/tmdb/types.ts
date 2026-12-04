@@ -98,3 +98,17 @@ export interface ResultPage<T> {
   page: number;
   totalPages: number;
 }
+
+/**
+ * A title as a For You list carries it (recommendations, discover by a detail, a person's credits), compacted: the
+ * fields the ranker and the deck's filters read, without the display fields. A deal reads hundreds of these.
+ */
+export interface ListTitle {
+  mediaType: MediaType;
+  tmdbId: number;
+  genreIds: number[];
+  popularity: number;
+  voteAverage: number;
+  voteCount: number;
+  year: number | null;
+}

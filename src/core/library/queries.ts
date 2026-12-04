@@ -42,6 +42,33 @@ export async function getUserTitleStates(userId: string): Promise<Result<UserTit
   return ok(rows);
 }
 
+/** One of the user's rows as the For You ranker reads it (issue 284): the deck's fields plus the rating and when it last changed. */
+export interface TasteRow extends UserTitleState {
+  rating: number | null;
+  updatedAt: Date;
+}
+
+/**
+ * Every row the user has, with its rating and when it last changed: the For You ranker's signals (issue 284).
+ * Like getUserTitleStates, one query.
+ */
+export async function getUserTasteRows(userId: string): Promise<Result<TasteRow[]>> {
+  const u = validateUserId(userId);
+  if (!u.ok) return u;
+  const rows = await getDb()
+    .select({
+      mediaType: titleStatus.mediaType,
+      tmdbId: titleStatus.tmdbId,
+      status: titleStatus.status,
+      skipUntil: titleStatus.skipUntil,
+      rating: titleStatus.rating,
+      updatedAt: titleStatus.updatedAt,
+    })
+    .from(titleStatus)
+    .where(eq(titleStatus.userId, u.value));
+  return ok(rows);
+}
+
 /**
  * Whether the user has any title row at all, on any list or skipped. One
  * query that stops at the first row, for a check that only needs yes or no

@@ -101,3 +101,36 @@ export const RATINGS_PROBE_TTL_MS = 60 * 60 * 1000;
  * cards, which stay well under this (a few pages of at most POOL_QUOTA titles).
  */
 export const MAX_HIDDEN_CHECK = 100;
+
+/**
+ * The For You deck dealt by the new ranker (src/core/for-you, the for-you-v2 flag, issue 284). Each call rebuilds
+ * the ranker's pool from the shared caches and the user's rows as they are now, so a sort shapes the next page.
+ * - batch: cards per page. Small, so a page dealt after a few sorts already reflects them. The Discover queue asks
+ *   for a page when it falls under QUEUE_LOW_WATER (5), so a page of 5 keeps it from asking again at once.
+ * - sortedFacts, voterLists, shortlistFacts: TMDB requests one call may send for the facts of the user's sorted
+ *   titles (strongest signals first), the voters' recommendation lists (strongest first), and the shortlist's facts
+ *   (best first). Anything left out is fetched by a later call or the daily cron; a deal reads what is stored. The
+ *   discover lookups have their own bound (FRESH_LOOKUPS, 8).
+ * - concurrency: TMDB requests in flight at once, per kind.
+ * - gatherMs: no new TMDB request for the pool starts after this long into a call, so a cold cache costs a call
+ *   about this plus one request deadline (3.5 s) plus the cards' details, well inside the client's 30 s page timeout.
+ * - cardLookups: details lookups for one page's cards. With "on my services" or a minimum IMDb rating, which need
+ *   the details, a page takes up to this many from the deal to find `batch` that pass.
+ * - dealtMemory: cards a deck remembers having dealt (in its cursor), so a later page never repeats them. Sorted
+ *   titles leave the pool anyway; this covers the ones still queued on the screen, a few pages at most.
+ * - passedMemory: titles a deck remembers having passed over (their details failed, or a filter only details can
+ *   check refused them), so a later page looks further down the deal instead of looking them up again. Kept apart
+ *   from dealtMemory and larger, since a sparse filter passes over up to cardLookups titles a page: 300 is twenty
+ *   such pages, deeper than most pools. Stored as short hashes in one string, about 2.4 KB of cursor when full.
+ */
+export const FOR_YOU_V2 = {
+  batch: 5,
+  sortedFacts: 16,
+  voterLists: 16,
+  shortlistFacts: 80,
+  concurrency: 8,
+  gatherMs: 4000,
+  cardLookups: 15,
+  dealtMemory: 60,
+  passedMemory: 300,
+} as const;

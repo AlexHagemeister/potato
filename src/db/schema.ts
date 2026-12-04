@@ -200,6 +200,49 @@ export const tmdbCache = pgTable(
   (t) => [index("tmdb_cache_expires_at_idx").on(t.expiresAt)],
 );
 
+/**
+ * A title's facts for the For You ranker (issue 284): the people, keywords, genres, language, countries, studios
+ * and networks, collection, and IMDb id of one title, compacted from TMDB's details with credits and keywords.
+ * The TMDB module owns it (src/core/tmdb/facts.ts and facts-store.ts), like tmdb_cache. Filled when a title is
+ * shortlisted for a deal or sorted, and backfilled by the daily cron.
+ *
+ * Nothing here is about a user: one row per title, shared by every account, and no taste or score derived from
+ * anyone's rows is stored (each deal computes its profile). TMDB's terms cap caching at six months, so a row is
+ * never read past FACTS_MAX_AGE_MS, and the daily cron refreshes the titles someone has sorted and deletes the rest
+ * before then (maintainTitleFacts in src/core/title-facts/index.ts).
+ *
+ * Person, keyword, network and company values are TMDB ids. cast_ids holds the top-billed cast in billing order.
+ */
+export const titleFacts = pgTable(
+  "title_facts",
+  {
+    mediaType: text("media_type", { enum: MEDIA_TYPES }).notNull(),
+    tmdbId: integer("tmdb_id").notNull(),
+    genres: integer("genres").array().notNull(),
+    /** Directors (movie) or creators (series). */
+    directors: integer("directors").array().notNull(),
+    castIds: integer("cast_ids").array().notNull(),
+    writers: integer("writers").array().notNull(),
+    keywords: integer("keywords").array().notNull(),
+    /** Original language, ISO 639-1. */
+    language: text("language"),
+    /** Production (movie) or origin (series) countries, ISO 3166-1. */
+    countries: text("countries").array().notNull(),
+    networks: integer("networks").array().notNull(),
+    companies: integer("companies").array().notNull(),
+    /** TMDB collection (franchise), movies only. */
+    collectionId: integer("collection_id"),
+    imdbId: text("imdb_id"),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "title_facts_pkey", columns: [t.mediaType, t.tmdbId] }),
+    index("title_facts_fetched_at_idx").on(t.fetchedAt),
+    check("title_facts_media_type_check", sql`${t.mediaType} in ('movie', 'tv')`),
+    check("title_facts_tmdb_id_check", sql`${t.tmdbId} > 0`),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // Feature flags (issue 230). A feature still in progress is hidden behind a
 // flag named in code (src/core/flags/registry.ts). Who sees it early, and

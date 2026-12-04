@@ -1,6 +1,7 @@
 // The nightly cron job behind /api/cron/imdb: the IMDb ratings load, then the
 // tmdb_cache purge (issue 14), then the sweep of left-over photo blobs (issue
-// 223: core/photos sweepLeftovers). The route checks the cron secret and calls this
+// 223: core/photos sweepLeftovers), then the title_facts upkeep (issue 284:
+// core/title-facts maintainTitleFacts). The route checks the cron secret and calls this
 // with the real load and store; tests call it with fakes.
 //
 // The status code says only whether the ratings load worked. The purge and the
@@ -18,6 +19,17 @@ export const DAILY_JOB_MIN_PURGE_MS = 1_000;
 /** The longest the photo sweep may take. */
 export const PHOTO_SWEEP_TIMEOUT_MS = 30_000;
 
+/**
+ * The longest the title_facts upkeep may take, a hard cap (a timer, as for the photo sweep). It starts no TMDB
+ * request after this less FACTS_UPKEEP_WRAP_UP_MS, which leaves time for requests in flight (3.5 s each at most)
+ * and the final write.
+ */
+export const FACTS_UPKEEP_TIMEOUT_MS = 60_000;
+export const FACTS_UPKEEP_WRAP_UP_MS = 10_000;
+
+/** What the title_facts upkeep did, or why it failed. */
+export type FactsUpkeepResult = ({ ok: true } & Record<string, number | boolean>) | { ok: false; error: string };
+
 /** What the photo sweep did: how many left-over blobs it deleted, or why it failed. */
 export type PhotoSweepOutcome = { ok: true; deleted: number } | { ok: false; error: string };
 
@@ -26,6 +38,11 @@ export interface DailyJobDeps {
   cacheStore: ExpiredEntryDeleter;
   /** Deletes photo blobs no row names and returns how many (core/photos sweepLeftoverPhotos). Left out: no sweep. */
   sweepPhotos?: () => Promise<number>;
+  /**
+   * The title_facts upkeep (core/title-facts maintainAppTitleFacts), given how long it may keep starting TMDB
+   * requests. The job stops waiting for it at its hard cap. Left out: no upkeep.
+   */
+  maintainFacts?: (stopStartingAfterMs: number) => Promise<Record<string, number>>;
   /** The function's whole time budget (the route's maxDuration), in ms. */
   budgetMs: number;
   now?: () => number;
@@ -33,7 +50,7 @@ export interface DailyJobDeps {
 
 export interface DailyJobResponse {
   status: 200 | 500;
-  body: Record<string, unknown> & { tmdbCachePurge: NightlyCachePurgeOutcome; photoSweep?: PhotoSweepOutcome };
+  body: Record<string, unknown> & { tmdbCachePurge: NightlyCachePurgeOutcome; photoSweep?: PhotoSweepOutcome; titleFacts?: FactsUpkeepResult };
 }
 
 async function runPhotoSweep(sweep: () => Promise<number>, timeoutMs: number): Promise<PhotoSweepOutcome> {
@@ -54,7 +71,25 @@ async function runPhotoSweep(sweep: () => Promise<number>, timeoutMs: number): P
   }
 }
 
-export async function runDailyJob({ loadRatings, cacheStore, sweepPhotos, budgetMs, now = Date.now }: DailyJobDeps): Promise<DailyJobResponse> {
+async function runFactsUpkeep(maintain: (stopStartingAfterMs: number) => Promise<Record<string, number>>, timeoutMs: number): Promise<FactsUpkeepResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
+  });
+  try {
+    const outcome = await Promise.race([maintain(Math.max(0, timeoutMs - FACTS_UPKEEP_WRAP_UP_MS)), timeout]);
+    console.log("title facts upkeep", outcome);
+    return { ok: true, ...outcome };
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    console.error(`TITLE FACTS UPKEEP FAILED: ${error}`, err);
+    return { ok: false, error };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function runDailyJob({ loadRatings, cacheStore, sweepPhotos, maintainFacts, budgetMs, now = Date.now }: DailyJobDeps): Promise<DailyJobResponse> {
   const started = now();
   let status: 200 | 500;
   let body: Record<string, unknown>;
@@ -81,14 +116,25 @@ export async function runDailyJob({ loadRatings, cacheStore, sweepPhotos, budget
   } else {
     tmdbCachePurge = await runNightlyCachePurge(cacheStore, { timeoutMs: Math.min(CACHE_PURGE_TIMEOUT_MS, left) });
   }
-  if (!sweepPhotos) return { status, body: { ...body, tmdbCachePurge } };
-  const leftForSweep = budgetMs - (now() - started) - DAILY_JOB_RESPONSE_MARGIN_MS;
-  let photoSweep: PhotoSweepOutcome;
-  if (leftForSweep < DAILY_JOB_MIN_PURGE_MS) {
-    photoSweep = { ok: false, error: `skipped: only ${Math.max(0, leftForSweep)} ms left in the budget` };
-    console.error(`PHOTO SWEEP FAILED: ${photoSweep.error}`);
-  } else {
-    photoSweep = await runPhotoSweep(sweepPhotos, Math.min(PHOTO_SWEEP_TIMEOUT_MS, leftForSweep));
+  const out: DailyJobResponse["body"] = { ...body, tmdbCachePurge };
+  if (sweepPhotos) {
+    const leftForSweep = budgetMs - (now() - started) - DAILY_JOB_RESPONSE_MARGIN_MS;
+    if (leftForSweep < DAILY_JOB_MIN_PURGE_MS) {
+      out.photoSweep = { ok: false, error: `skipped: only ${Math.max(0, leftForSweep)} ms left in the budget` };
+      console.error(`PHOTO SWEEP FAILED: ${out.photoSweep.error}`);
+    } else {
+      out.photoSweep = await runPhotoSweep(sweepPhotos, Math.min(PHOTO_SWEEP_TIMEOUT_MS, leftForSweep));
+    }
   }
-  return { status, body: { ...body, tmdbCachePurge, photoSweep } };
+  if (maintainFacts) {
+    const leftForFacts = budgetMs - (now() - started) - DAILY_JOB_RESPONSE_MARGIN_MS;
+    if (leftForFacts < DAILY_JOB_MIN_PURGE_MS) {
+      out.titleFacts = { ok: false, error: `skipped: only ${Math.max(0, leftForFacts)} ms left in the budget` };
+      console.error(`TITLE FACTS UPKEEP FAILED: ${out.titleFacts.error}`);
+    } else {
+      // A hard cap: the upkeep stops starting requests FACTS_UPKEEP_WRAP_UP_MS before it, and the job stops waiting at it.
+      out.titleFacts = await runFactsUpkeep(maintainFacts, Math.min(FACTS_UPKEEP_TIMEOUT_MS, leftForFacts));
+    }
+  }
+  return { status, body: out };
 }

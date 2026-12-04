@@ -56,3 +56,18 @@ export const IMDB_TOP = 9;
 export const AGREEMENT_WEIGHT = 0.5;
 export const MAX_AGREEMENT = 3;
 export const QUALITY_WEIGHT = 1;
+
+/**
+ * The taste profile on the row, for accounts with the for-you-v2 flag (issue 284). A candidate's taste score runs
+ * from -1 to 1 (src/core/for-you/similar.ts) and adds TASTE_WEIGHT times itself to the score above, so it weighs as
+ * much as TMDB's order or the quality boost: enough to lift a title by a director the user loves over a closer one
+ * by a director they rated low, not enough to bury the title's own recommendations. Hand-set, not tuned: the bench
+ * scores the deck, not this row.
+ */
+export const TASTE_WEIGHT = 1;
+
+/**
+ * The taste profile's TMDB budget per row, on a cold cache (a warm one sends none): facts for the user's sorted
+ * titles (strongest first) and facts for the shortlist. No new request starts after `gatherMs`.
+ */
+export const TASTE_BUDGET = { sortedFacts: 8, shortlistFacts: DETAILS_CAP, concurrency: 8, gatherMs: 3000 } as const;

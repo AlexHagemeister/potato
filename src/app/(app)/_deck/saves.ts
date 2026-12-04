@@ -29,7 +29,9 @@ import {
   type TitleRecord,
   type UndoInput,
 } from "@/core/library";
+import { noteSortedTitle } from "@/core/title-facts";
 import type { TitleId, TitleStatus } from "@/core/types";
+import { after } from "next/server";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { ALREADY_SEEN, COPY_REVIEW, STALE_SEEN } from "./stale-copy";
 
@@ -143,7 +145,11 @@ async function run(
       return { ok: false, error, stale: true, ...(now?.ok ? { current: now.value } : {}) };
     };
     const result = await fn(user.id);
-    if (result.ok) return { ok: true, outcome: result.value };
+    if (result.ok) {
+      // After the response: a sorted title's facts for the For You ranker, when the account has its flag (issue 284).
+      if (card) after(() => noteSortedTitle(user.id, card.ref));
+      return { ok: true, outcome: result.value };
+    }
     if (card && result.error.code === "wrong_state") {
       return staleResult(card.stale(result.error.status), card.ref, card.readCurrent);
     }

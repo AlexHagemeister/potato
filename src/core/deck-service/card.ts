@@ -1,10 +1,10 @@
 // Builds a card from TMDB details. getDeck and getCard both build cards here,
 // so a card opened from Search shows exactly what the deck shows.
 
-import { STREAMING_MONETIZATION } from "../tmdb/client";
+import { STREAMING_MONETIZATION, streamingProviderIds } from "../tmdb/client";
 import { logoUrl } from "../tmdb/images";
-import type { CountryProviders, TitleDetails, WatchProvider } from "../tmdb/types";
-import type { ImdbRating } from "../types";
+import type { CountryProviders, TitleDetails, TitleSummary, WatchProvider } from "../tmdb/types";
+import type { Candidate, ImdbRating, UserTitleState } from "../types";
 import { JUSTWATCH_ATTRIBUTION } from "../attribution";
 import type { Card, CardImdb, CardProvider, CardStreaming, CardUserState, StreamingOffer, UnknownStreaming } from "./types";
 
@@ -118,4 +118,34 @@ export function buildCard({ details, imdb, country, userProviderIds, userState }
     trailerYouTubeKey: details.trailerYouTubeKey,
     userState,
   };
+}
+
+export function toCandidate(
+  s: TitleSummary,
+  d: TitleDetails,
+  ratingMap: ReadonlyMap<string, ImdbRating> | "unavailable",
+  country: string,
+): Candidate {
+  const imdb = imdbState(d.imdbId, ratingMap);
+  const c: Candidate = {
+    mediaType: s.mediaType,
+    tmdbId: s.tmdbId,
+    title: s.title,
+    year: s.year,
+    genreIds: s.genreIds,
+    popularity: s.popularity,
+    tmdbVoteAverage: s.tmdbVoteAverage,
+    tmdbVoteCount: s.tmdbVoteCount,
+  };
+  // Unknown availability (null) leaves providerIds undefined, as attachProviderIds does. "On my services" then leaves the title out.
+  if (d.providersByCountry !== null) c.providerIds = streamingProviderIds(d.providersByCountry[country]);
+  if (imdb.kind === "rated") c.imdb = { rating: imdb.rating, votes: imdb.votes };
+  return c;
+}
+
+/** The user state on a deck card. A dealt title is never on a list, so it is either unsorted or a skip that has come back. */
+export function deckUserState(s: UserTitleState | undefined): CardUserState | null {
+  if (!s) return null;
+  const skipUntil = s.skipUntil instanceof Date ? s.skipUntil : typeof s.skipUntil === "string" ? new Date(s.skipUntil) : null;
+  return { status: s.status, rating: null, review: null, skipUntil };
 }

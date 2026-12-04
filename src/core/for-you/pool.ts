@@ -6,8 +6,9 @@
 //   so they cost no fresh lookup).
 // - planDiscover: the profile's discover and person-credits lookups, capped at
 //   FRESH_LOOKUPS per deal.
-// - buildPool: the union of those lists, minus sorted titles, other media
-//   types, and titles under MIN_VOTES.
+// - buildPool: the union of those lists, minus sorted titles (a skipped one is
+//   left to `dealable`, see there), other media types, and titles under
+//   MIN_VOTES.
 // - shortlistPool: the DETAILS_CAP candidates that get a details lookup and
 //   are ranked in full (rank.ts).
 
@@ -15,6 +16,7 @@ import { DETAILS_CAP, FRESH_LOOKUPS, MAX_VOTERS, MIN_VOTES, PLAN_PARAMS, RRF_K }
 import { DETAIL_KINDS, profileStats, signalWeight, type DetailKind, type DetailValues } from "./profile";
 import type { DiscoverQuery, ForYouInput, PoolTitle, SortedTitle, TitleFacts } from "./types";
 import type { MediaType } from "../title-id";
+import { queryKey } from "../tmdb/facts";
 
 const mediaOf = (key: string): MediaType => (key.startsWith("tv:") ? "tv" : "movie");
 
@@ -115,12 +117,8 @@ function mergeRanked(a: { v: string; score: number }[], b: { v: string; score: n
   return [...best].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).map(([v]) => v);
 }
 
-/** A stable string for a query (a cache key for the bench and the app). */
-export function queryKey(q: DiscoverQuery): string {
-  if (q.kind === "credits") return `credits:${q.person}`;
-  if (q.kind === "language") return `${q.mediaType}:language:${q.code}`;
-  return `${q.mediaType}:${q.kind}:${q.id}`;
-}
+/** A stable string for a query: defined in the TMDB module, which caches the lookups by it. */
+export { queryKey };
 
 /** What a discover result is known to have, from the query that found it (a keyword search's results have the keyword). */
 function provenance(q: DiscoverQuery): Partial<Record<DetailKind, string>> {
@@ -154,12 +152,18 @@ export interface PoolEntry {
 
 export type Pool = Map<string, PoolEntry>;
 
-/** The candidates: every voter's list and every discover result, minus sorted titles, other media types, and titles under MIN_VOTES. */
+/**
+ * The candidates: every voter's list and every discover result, minus sorted titles, other media types, titles
+ * under MIN_VOTES, and any the input's `dealable` refuses. With `dealable`, a skipped title is not left out as
+ * sorted: `dealable` decides (the app's hiding rule keeps a Skip out until its return date, then lets it back, and
+ * the Skip's own signal still counts against it).
+ */
 export function buildPool(input: ForYouInput, voters: readonly SortedTitle[]): Pool {
-  const sortedKeys = new Set(input.sorted.map((s) => s.key));
+  const sortedKeys = new Set(input.sorted.filter((s) => !(input.dealable && s.status === "skipped")).map((s) => s.key));
   const pool: Pool = new Map();
   const entry = (t: PoolTitle): PoolEntry | null => {
     if (sortedKeys.has(t.key) || !input.mediaTypes.includes(t.mediaType) || t.voteCount < MIN_VOTES) return null;
+    if (input.dealable && !input.dealable(t)) return null;
     let e = pool.get(t.key);
     if (!e) {
       e = { title: t, votes: [], found: [], known: Object.fromEntries(DETAIL_KINDS.map((k) => [k, []])) as unknown as DetailValues };

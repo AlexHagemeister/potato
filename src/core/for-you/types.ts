@@ -16,8 +16,9 @@ export interface SortedTitle {
 }
 
 /**
- * A title's raw details: what the taste profile reads. The app keeps these in a small table, filled when a title
- * is sorted (next PR). Person, keyword, network and company values are TMDB ids.
+ * A title's raw details: what the taste profile reads. The app keeps these in the title_facts table (the TMDB
+ * module's src/core/tmdb/facts.ts), filled when a title is sorted or shortlisted and refreshed by the daily cron.
+ * Person, keyword, network and company values are TMDB ids.
  */
 export interface TitleFacts {
   mediaType: MediaType;
@@ -36,9 +37,11 @@ export interface TitleFacts {
   companies: readonly number[];
   /** TMDB collection (franchise), movies only. */
   collection: number | null;
-  popularity: number;
-  voteAverage: number;
-  voteCount: number;
+  // Not read by the ranker (a candidate's popularity and votes come from its list entry). The bench keeps them in
+  // its records; the app's table does not store them.
+  popularity?: number;
+  voteAverage?: number;
+  voteCount?: number;
 }
 
 /** A candidate as a TMDB list gives it (recommendations, discover): no people or keywords. */
@@ -49,6 +52,8 @@ export interface PoolTitle {
   popularity: number;
   voteAverage: number;
   voteCount: number;
+  /** Release (movie) or first air (series) year, when the list gives one. Not read by the ranker; filters read it. */
+  year?: number | null;
 }
 
 /** A TMDB lookup the profile asks for: discover by one detail value, or a person's combined credits (series). */
@@ -82,6 +87,13 @@ export interface ForYouInput {
   mediaTypes: readonly MediaType[];
   /** Defaults to each candidate's own TMDB vote average and count. */
   quality?: QualityLookup;
+  /**
+   * Which candidates may be dealt, besides "not sorted, of a dealt media type, MIN_VOTES or more". The app passes
+   * the deck's filters (genre, era) and the titles already dealt in this deck, so the shortlist fills with titles
+   * that can be dealt. Defaults to every candidate. When set, it also decides whether a skipped title comes back
+   * (without it, every sorted title is left out).
+   */
+  dealable?: (t: PoolTitle) => boolean;
 }
 
 /** One dealt title, with the parts of its score (for tests, the bench, and later a "because" line). */
