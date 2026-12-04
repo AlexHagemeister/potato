@@ -9,6 +9,7 @@ import { InstallPrompt } from "./_install/install-sheet";
 import { Onboarding } from "./_onboarding/onboarding";
 import { RefreshPrompt } from "./_refresh/refresh-prompt";
 import { ExtraLayer } from "./_shell/extra-layer";
+import { ExtraShell } from "./_shell/extra-shell";
 import { SignedOutScreen } from "./_shell/signed-out";
 import { TabBar } from "./_shell/tab-bar";
 import { WhatsNew } from "./_whats-new/whats-new-sheet";
@@ -31,7 +32,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // The Friends tab (issue 224) shows only for an account with the `friends` flag. A failed read leaves it out.
   // Asking for a username (issue 236) is part of Friends too: core answers "nothing to ask" for an account without
   // the flag, and for one that has a username. Whether to ask, and when, is core's rule (core/usernames/ask.ts).
-  const [isNew, notes, friendsTab, asking] = await Promise.all([
+  // Search by pulling down (issue 252) is for an account with the `pull-search` flag: it has no Search tab, and the
+  // pull's code loads for it alone (extra-shell.tsx). A failed read leaves the app as it was, Search tab included.
+  const [isNew, notes, friendsTab, asking, pullSearch] = await Promise.all([
     getIsNewAccount(user.id),
     getUnseenNotesForShell(user.id),
     isFlagOn(user.id, "friends").catch((error: unknown) => {
@@ -39,6 +42,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       return false;
     }),
     getUsernameAskForShell(user.id),
+    isFlagOn(user.id, "pull-search").catch((error: unknown) => {
+      console.error("shell: the pull-search flag could not be read:", error);
+      return false;
+    }),
   ]);
   const ask = askOnThisStart(asking.ask, { noteShowing: notes.length > 0 });
 
@@ -46,8 +53,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     <div className="fixed inset-0 flex flex-col">
       {/* A row of its own above the screen, only while a new version is on offer (issue 231). */}
       <RefreshPrompt version={deployedVersion(process.env)} />
+      {/* Its magnifier row, where there is no touch input, sits above the screen. The rest of it floats over. */}
+      {pullSearch && <ExtraShell />}
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-      <TabBar extra={friendsTab} />
+      <TabBar extra={friendsTab} noSearch={pullSearch} />
       {/* Signed in only. Each layers over the tab, which loads underneath as usual, and only one shows at a time:
           the home-screen prompt (issue 138) opens first, What's new (issue 231) waits until it is closed, and
           the extra layer (the ask for a username, issue 236, for an account that gets one) waits for both, and
