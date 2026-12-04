@@ -1,12 +1,15 @@
 import type { ReactNode } from "react";
-import { FRIENDS, FRIENDS_HEADING, inviteLine, TAGLINE } from "./copy";
+import { FRIENDS, FRIENDS_HEADING, inviteLine, NOTE, TAGLINE } from "./copy";
 import { DealtDeck } from "./dealt-deck";
 import { FriendsExample } from "./friends-example";
+import { PhoneCode } from "./phone-code";
 
 /**
  * What a signed-out visitor sees: what Potato is, a deck that deals itself
- * over the deck's four buttons (dealt-deck.tsx), and Friends as the one
- * highlight, with sign-in as the one action (issue 145). No database, no TMDB,
+ * over the deck's four buttons (dealt-deck.tsx), Friends as the one
+ * highlight, and a short note from Alex at the end, with sign-in as the one
+ * action (issue 145). On a computer a code under the deck opens the same page
+ * on the visitor's phone (phone-code.tsx); sign-in stays there too. No database, no TMDB,
  * no images but the app's own icon: the deck is a small client loop over
  * drawn posters, and the server HTML is its first still frame. It is drawn
  * with the app's own colors and shapes (the loading card's backs, the deck's
@@ -25,6 +28,9 @@ import { FriendsExample } from "./friends-example";
  * shows (the caller takes it from the app's avatar rule, so it matches the
  * inviter's face in the app). Null shows nothing.
  *
+ * `phoneLink` is the address that code opens: this page's, made in the
+ * browser (signed-out-landing.tsx), so null on the server and on a phone.
+ *
  * It covers the whole screen, tab bar included, and scrolls inside itself
  * because the page body never scrolls (globals.css). The scroller clips
  * sideways, so a dealt card flying off left or right never scrolls the page.
@@ -32,14 +38,16 @@ import { FriendsExample } from "./friends-example";
 export function Landing({
   signIn,
   inviter = null,
+  phoneLink = null,
 }: {
   signIn: ReactNode;
   inviter?: { username: string; letter: string } | null;
+  phoneLink?: string | null;
 }) {
   return (
     <main data-landing className="fixed inset-0 z-50 flex flex-col bg-background">
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
-        <div className="mx-auto grid w-full max-w-md grid-cols-1 gap-x-16 px-5 pt-[calc(env(safe-area-inset-top)+1.25rem)] pb-10 [@media(max-height:600px)_and_(max-width:47.99rem)]:pt-[calc(env(safe-area-inset-top)+0.75rem)] md:min-h-full md:max-w-5xl md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:grid-rows-[auto_auto_1fr] md:content-center md:px-10 md:py-6">
+        <div className="mx-auto grid w-full max-w-md grid-cols-1 gap-x-16 px-5 pt-[calc(env(safe-area-inset-top)+1.25rem)] pb-10 [@media(max-height:600px)_and_(max-width:47.99rem)]:pt-[calc(env(safe-area-inset-top)+0.75rem)] md:min-h-full md:max-w-5xl md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:grid-rows-[auto_auto_auto_1fr] md:content-center md:px-10 md:py-6">
           <header className="md:col-start-1">
             {inviter && (
               <p
@@ -70,8 +78,9 @@ export function Landing({
 
           <div className="hidden md:col-start-1 md:mt-8 md:flex md:flex-col md:items-start md:gap-2">{signIn}</div>
 
-          <div className="mt-6 [@media(max-height:600px)_and_(max-width:47.99rem)]:mt-3 md:col-start-2 md:row-span-3 md:row-start-1 md:mt-0 md:self-center">
+          <div className="mt-6 [@media(max-height:600px)_and_(max-width:47.99rem)]:mt-3 md:col-start-2 md:row-span-4 md:row-start-1 md:mt-0 md:self-center">
             <DealtDeck />
+            <PhoneCode link={phoneLink} />
           </div>
 
           <section
@@ -86,6 +95,8 @@ export function Landing({
               <FriendsExample />
             </div>
           </section>
+
+          <p className="mt-10 px-1 text-[0.9375rem] leading-relaxed text-pretty text-muted md:col-start-1 md:max-w-xl md:self-start">{NOTE}</p>
         </div>
       </div>
 

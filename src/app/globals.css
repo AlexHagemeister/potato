@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* A computer: a wide window with a mouse or trackpad. Not a phone, even one turned sideways. Used by `computer:` classes. */
+@custom-variant computer (@media (min-width: 48rem) and (hover: hover) and (pointer: fine));
+
 :root {
   --background: #0b0b0c;
   --foreground: #ededed;
@@ -22,6 +25,8 @@
    */
   --screen-pad-left: max(1rem, env(safe-area-inset-left));
   --screen-pad-right: max(1rem, env(safe-area-inset-right));
+  /* The app's width: the screen's, except on a computer, where it is a phone-width column (.app-shell). */
+  --app-width: 100vw;
   color-scheme: dark;
 }
 
@@ -77,6 +82,23 @@ input,
 select,
 textarea {
   font-size: 16px;
+}
+
+/*
+ * Potato is made for phones. On a wide screen with a mouse or trackpad, the signed-in app is a phone-width column in
+ * the middle of the window, not stretched across it. The column is the containing block for its fixed layers too
+ * (`contain: layout`), so its sheets, toasts and hints stay inside it. A phone (narrow, or turned sideways, where the
+ * pointer is touch) is untouched. The signed-out landing (src/app/(app)/_landing) has its own wide layout, so a shell
+ * that holds it is not capped.
+ */
+@media (min-width: 48rem) and (hover: hover) and (pointer: fine) {
+  .app-shell:not(:has([data-landing])) {
+    --app-width: 28rem;
+    max-width: var(--app-width);
+    margin-inline: auto;
+    contain: layout;
+    box-shadow: 0 0 0 1px var(--hairline);
+  }
 }
 
 img {

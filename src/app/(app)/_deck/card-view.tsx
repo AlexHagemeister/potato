@@ -242,10 +242,10 @@ export function CardView({ card }: { card: Card }) {
           width={500}
           height={750}
           decoding="async"
-          className="mx-auto block aspect-[2/3] h-[min(52svh,calc((100vw-2rem)*1.5))] w-auto rounded-2xl bg-surface object-cover shadow-lg"
+          className="mx-auto block aspect-[2/3] h-[min(52svh,calc((var(--app-width)-2rem)*1.5))] w-auto rounded-2xl bg-surface object-cover shadow-lg"
         />
       ) : (
-        <div className="mx-auto flex aspect-[2/3] h-[min(52svh,calc((100vw-2rem)*1.5))] items-center justify-center rounded-2xl bg-surface p-6 text-center text-xl font-semibold text-muted">
+        <div className="mx-auto flex aspect-[2/3] h-[min(52svh,calc((var(--app-width)-2rem)*1.5))] items-center justify-center rounded-2xl bg-surface p-6 text-center text-xl font-semibold text-muted">
           {card.title}
         </div>
       )}

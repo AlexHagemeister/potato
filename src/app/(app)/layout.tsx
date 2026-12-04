@@ -58,7 +58,7 @@ async function shell(children: ReactNode) {
   const ask = askOnThisStart(asking.ask, { noteShowing: notes.length > 0 });
 
   return (
-    <div className="fixed inset-0 flex flex-col">
+    <div className="app-shell fixed inset-0 flex flex-col">
       {/* A row of its own above the screen, only while a new version is on offer (issue 231). */}
       <RefreshPrompt version={deployedVersion(process.env)} />
       {/* Its magnifier row, where there is no touch input, sits above the screen. The rest of it floats over. */}

@@ -1,8 +1,8 @@
 // The landing page's words, in one place so the page, the link preview image
 // (src/app/opengraph-image.tsx), and the tests read the same text. The
 // headline and the Friends words are the ones Alex approved for the landing
-// redesign: change them only on his word. Plain and short: no pricing, no
-// sign-up pitch.
+// redesign, and the phone line and the note are his words as he wrote them:
+// change any of them only on his word. Plain and short: no sign-up pitch.
 
 export const TAGLINE = "Build your watchlist, rate and review.";
 
@@ -33,6 +33,13 @@ export const FRIENDS_HEADING = "Friends";
 
 /** The page's one highlight, under the deck (VISION "Friends"). */
 export const FRIENDS = "See the titles on both your Watchlists and snoop on their ratings and reviews.";
+
+/** Beside the code a computer shows for opening the page on a phone (phone-code.tsx). Alex's words, 2026-12-04. */
+export const PHONE_LINE = "Potato is made for your phone. Scan to open it there.";
+
+/** A short note from Alex at the end of the page, his words exactly as he wrote them (2026-12-04). */
+export const NOTE =
+  "Hi. Welcome to Potato. I built this for myself because other apps didn't do it for me. But, I started sharing with friends and it's now becoming a thing. So I've opened it up for public beta for free. Enjoy.";
 
 /**
  * The titles the landing's deck deals: invented, with invented scores, so nothing on the page comes from TMDB or
