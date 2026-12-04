@@ -79,7 +79,6 @@ export function Landing({ signIn }: { signIn: ReactNode }) {
               ))}
             </ul>
           </section>
-
         </div>
       </div>
 
