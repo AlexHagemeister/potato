@@ -45,3 +45,12 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# The offline bench (bench/): its Python venv and any output. Datasets and TMDB fixtures live outside the repo.
+/bench/.venv/
+/bench/out/
+/bench/data/
+*.parquet
+ml-32m*
+*.sqlite
+__pycache__/
