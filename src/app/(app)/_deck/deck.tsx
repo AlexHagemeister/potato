@@ -7,6 +7,7 @@ import { Screen } from "../_shell/screen";
 import type { SortKind } from "./saves";
 import { CardView } from "./card-view";
 import { LoadingCard } from "./loading-card";
+import { useDeckHandoff } from "./deck-handoff";
 import { ExtraNote, ExtraReviews } from "../_components/extra-reviews";
 import { Reviews } from "../_components/reviews";
 import { DeckButtons } from "./deck-buttons";
@@ -16,7 +17,6 @@ import { ModePicker } from "./mode-picker";
 import { NoticePill, UndoPill } from "../_components/toast-pills";
 import type { DeckPageCard } from "@/core/deck-service/types";
 import { DEFAULT_FILTER_CHOICE, describeFilterChoice, isDefaultFilterChoice, type DeckChoice } from "@/core/filters";
-import type { DiscoveryMode } from "@/core/types";
 import {
   chooseDeck,
   chooseMode,
@@ -66,12 +66,10 @@ function ClearFilters({ onClear }: { onClear: () => void }) {
 
 function Body({
   view,
-  mode,
   filters,
   onClearFilters,
 }: {
   view: Exclude<DeckView, { kind: "card" }>;
-  mode: DiscoveryMode;
   filters: FilterNote;
   onClearFilters: () => void;
 }) {
@@ -100,7 +98,8 @@ function Body({
   }
   switch (view.kind) {
     case "loading":
-      return <LoadingCard mode={mode} />;
+      // The deck renders the loading card itself, in a slot that outlives the wait (deck-handoff.tsx).
+      return null;
     case "error":
       return (
         <EmptyState title="Couldn't load titles" action={<PillButton onClick={retry}>Try again</PillButton>}>
@@ -232,6 +231,8 @@ export function Deck({
 
   // Each new card starts at its top, even if the last one was scrolled to the trailer.
   const key = card ? titleKey(card) : view.kind;
+  const stage = useRef<HTMLDivElement>(null);
+  const handoff = useDeckHandoff(stage, view.kind === "loading", card ? titleKey(card) : null);
   useLayoutEffect(() => {
     top.current?.closest("main")?.scrollTo({ top: 0 });
   }, [key]);
@@ -245,7 +246,7 @@ export function Deck({
   }
 
   return (
-    <Screen actions={<DeckButtons disabled={!card || seenCard !== null || state.undoing} onTap={onTap} />}>
+    <Screen actions={<DeckButtons disabled={!card || handoff.holding || seenCard !== null || state.undoing} onTap={onTap} />}>
       <div ref={top} />
       {/*
         The Undo toast shows in this row, clear of the card and the four buttons (issue 50). While it shows it
@@ -277,31 +278,46 @@ export function Deck({
         </div>
       )}
 
-      {card ? (
-        <>
-          {/*
-            A frame around the card, not keyed by it, so it stays from card to card. A layer of the shell can sit in
-            it over the top of the poster and scroll with the card, clear of the title, the IMDb rating, and the four
-            buttons (_shell/extra-layer.tsx). It adds nothing to the layout.
-          */}
-          <div data-slot="card-frame" className="relative">
-            <CardView key={titleKey(card)} card={card} />
+      {/*
+        The card's place. The loading card has its own slot here, so it stays the same element when the card arrives:
+        it becomes an overlay under the card for the handoff, then goes (deck-handoff.tsx).
+      */}
+      <div ref={stage} data-slot="deck-stage" data-handoff={handoff.step ?? undefined} className="relative">
+        {handoff.showLoading && (
+          <div
+            key={handoff.slotKey}
+            data-slot="deck-loading"
+            aria-hidden={handoff.step ? true : undefined}
+            className={handoff.step ? "pointer-events-none absolute inset-x-0 top-0 z-0" : undefined}
+          >
+            <LoadingCard mode={choice.mode} />
           </div>
-          {/*
-            Below everything else on the card, like a title screen's Reviews (Alex's ruling on PR 233). It loads after
-            the card and sits under it, so the card and the four buttons never wait for it or move (VISION invariant
-            4). Not keyed by the card: it stays mounted from card to card and reads the queued cards together.
-          */}
-          {extra && <Reviews yours={null} more={<ExtraReviews title={card} ahead={state.queue.cards.slice(1)} />} />}
-        </>
-      ) : (
-        <Body
-          view={view as Exclude<DeckView, { kind: "card" }>}
-          mode={choice.mode}
-          filters={filterNote}
-          onClearFilters={() => chooseDeck({ ...choice, filters: { ...DEFAULT_FILTER_CHOICE, genres: [] } })}
-        />
-      )}
+        )}
+        {card ? (
+          <>
+            {/*
+              A frame around the card, not keyed by it, so it stays from card to card. A layer of the shell can sit in
+              it over the top of the poster and scroll with the card, clear of the title, the IMDb rating, and the four
+              buttons (_shell/extra-layer.tsx). It adds nothing to the layout.
+            */}
+            <div data-slot="card-frame" className="relative">
+              <CardView key={titleKey(card)} card={card} />
+            </div>
+            {/*
+              Below everything else on the card, like a title screen's Reviews (Alex's ruling on PR 233). It loads after
+              the card and sits under it, so the card and the four buttons never wait for it or move (VISION invariant
+              4). Not keyed by the card: it stays mounted from card to card and reads the queued cards together.
+            */}
+            {extra && <Reviews yours={null} more={<ExtraReviews title={card} ahead={state.queue.cards.slice(1)} />} />}
+          </>
+        ) : (
+          <Body
+            view={view as Exclude<DeckView, { kind: "card" }>}
+            filters={filterNote}
+            onClearFilters={() => chooseDeck({ ...choice, filters: { ...DEFAULT_FILTER_CHOICE, genres: [] } })}
+          />
+        )}
+      </div>
 
       {seenCard && (
         <RatingSheet

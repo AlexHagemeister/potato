@@ -576,3 +576,76 @@ img {
     display: none;
   }
 }
+
+/*
+ * The handoff from the loading card to the card it delivers (src/app/(app)/_deck/deck-handoff.tsx). `data-handoff` on
+ * the deck's stage says which: `hold` while the poster decodes, `flip` when the motion was showing, `fade` after a fast
+ * load, `cross` under reduced motion. The poster turns with `perspective()` in its own transform and carries no opacity,
+ * nor does anything around it, because Safari flattens a 3D turn under opacity; the rest of the card fades as siblings.
+ */
+[data-handoff="hold"] [data-slot="card-frame"],
+[data-handoff="hold"] [data-slot="card-frame"] ~ * {
+  visibility: hidden;
+}
+
+/* The flip: the stack settles (deck-handoff.tsx gathers the backs), then fades and sinks while the poster turns up. */
+[data-handoff="flip"] [data-slot="deck-loading"] {
+  animation: deck-hand-leave 0.22s ease-in 0.06s both;
+}
+
+[data-handoff="flip"] [data-slot="card-frame"] article > :first-child {
+  animation: deck-hand-flip 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.14s both;
+}
+
+[data-handoff="flip"] [data-slot="card-frame"] article > :not(:first-child),
+[data-handoff="flip"] [data-slot="card-frame"] ~ * {
+  animation: deck-hand-rise 0.3s cubic-bezier(0.22, 1, 0.36, 1) 0.26s both;
+}
+
+@keyframes deck-hand-leave {
+  to {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+/* From edge-on, a little smaller and lower, where the front card back sat; set from the live layout as --hand-*. */
+@keyframes deck-hand-flip {
+  from {
+    transform: translate(var(--hand-x, 0px), var(--hand-y, 12px)) scale(var(--hand-s, 0.8)) perspective(800px) rotateY(90deg);
+  }
+  to {
+    transform: translate(0px, 0px) scale(1) perspective(800px) rotateY(0deg);
+  }
+}
+
+@keyframes deck-hand-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* After a fast load, and the card's half of the crossfade under reduced motion. */
+[data-handoff="fade"] [data-slot="card-frame"],
+[data-handoff="fade"] [data-slot="card-frame"] ~ *,
+[data-handoff="cross"] [data-slot="card-frame"],
+[data-handoff="cross"] [data-slot="card-frame"] ~ * {
+  animation: deck-hand-in 0.15s ease-out both;
+}
+
+[data-handoff="cross"] [data-slot="deck-loading"] {
+  animation: deck-hand-out 0.18s ease-out both;
+}
+
+@keyframes deck-hand-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes deck-hand-out {
+  to {
+    opacity: 0;
+  }
+}
