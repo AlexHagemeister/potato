@@ -737,7 +737,7 @@ describe("getTitleDetailsMany", () => {
 
   test("gives what getTitleDetails gives, once per title, with null for a title TMDB does not know", async () => {
     const { client, calls } = setup({ "/movie/603": json(matrixDetails), "/tv/1396": json(breakingBadDetails), "/movie/404": notFound });
-    const map = await client.getTitleDetailsMany(ids, 8);
+    const map = await client.getTitleDetailsMany(ids, "US", 8);
     expect([...map.keys()].sort()).toEqual(["movie:404", "movie:603", "tv:1396"]);
     expect(map.get("movie:404")).toEqual({ ok: true, value: null });
     const matrix = map.get("movie:603");
@@ -749,36 +749,48 @@ describe("getTitleDetailsMany", () => {
   test("reads a warm cache in one batch, with no per-title reads and no requests", async () => {
     const { cache, reads } = counting();
     const { client, calls } = setup({ "/movie/603": json(matrixDetails), "/tv/1396": json(breakingBadDetails) }, cache);
-    await client.getTitleDetailsMany(ids.slice(0, 2), 8); // cold: fills the cache
+    await client.getTitleDetailsMany(ids.slice(0, 2), "US", 8); // cold: fills the cache
     reads.get = 0;
     reads.getMany = 0;
-    const warm = await client.getTitleDetailsMany(ids.slice(0, 2), 8);
+    const warm = await client.getTitleDetailsMany(ids.slice(0, 2), "US", 8);
     expect(warm.get("tv:1396")?.ok).toBe(true);
     expect(reads).toEqual({ get: 0, getMany: 1 });
     expect(calls).toHaveLength(2);
+  });
+
+  test("a warm read gives the providers of the asked country only, and {} where the title streams nowhere there", async () => {
+    const { client } = setup({ "/movie/603": json(matrixDetails), "/tv/1396": json(breakingBadDetails) });
+    await client.getTitleDetailsMany(ids.slice(0, 2), "US", 8); // cold: fills the cache with every country
+    const us = await client.getTitleDetailsMany(ids.slice(0, 2), "US", 8);
+    const bb = us.get("tv:1396");
+    expect(bb?.ok && bb.value?.providersByCountry && Object.keys(bb.value.providersByCountry)).toEqual(["US"]);
+    const gb = await client.getTitleDetailsMany(ids.slice(1, 2), "GB", 8);
+    const known = gb.get("tv:1396");
+    expect(known?.ok && known.value?.providersByCountry).toEqual({}); // known, streams nowhere in GB: not null
+    await expect(client.getTitleDetailsMany(ids, "us", 8)).rejects.toThrow("Invalid country code");
   });
 
   test("refreshes only stale providers, and serves stale details when the refetch fails", async () => {
     const { cache } = counting();
     const routes: Parameters<typeof setup>[0] = { "/movie/603": json(matrixDetails) };
     const { client, calls, advance } = setup(routes, cache);
-    await client.getTitleDetailsMany([ids[0]], 8);
+    await client.getTitleDetailsMany([ids[0]], "US", 8);
     advance(TMDB_TTL_MS.titleProviders + HOUR);
     routes["/movie/603/watch/providers"] = json(matrixDetails["watch/providers"]);
-    const providersOnly = await client.getTitleDetailsMany([ids[0]], 8);
+    const providersOnly = await client.getTitleDetailsMany([ids[0]], "US", 8);
     expect(providersOnly.get("movie:603")?.ok).toBe(true);
     expect(calls.at(-1)?.path).toBe("/movie/603/watch/providers");
     advance(TMDB_TTL_MS.details + HOUR);
     routes["/movie/603"] = status(500);
     routes["/movie/603/watch/providers"] = status(500);
-    const stale = await quietly(() => client.getTitleDetailsMany([ids[0]], 8));
+    const stale = await quietly(() => client.getTitleDetailsMany([ids[0]], "US", 8));
     const got = stale.get("movie:603");
     expect(got?.ok && got.value?.title).toBe("The Matrix");
   });
 
   test("gives a title's error in its own entry, and the other titles still resolve", async () => {
     const { client } = setup({ "/movie/603": json(matrixDetails), "/tv/1396": status(400) });
-    const map = await quietly(() => client.getTitleDetailsMany(ids.slice(0, 2), 8));
+    const map = await quietly(() => client.getTitleDetailsMany(ids.slice(0, 2), "US", 8));
     expect(map.get("movie:603")?.ok).toBe(true);
     const failed = map.get("tv:1396");
     expect(failed?.ok).toBe(false);
@@ -794,7 +806,7 @@ describe("getTitleDetailsMany", () => {
     };
     const { client, calls } = setup({ "/movie/603": json(matrixDetails) }, broken);
     await client.getTitleDetails("movie", 603);
-    const map = await quietly(() => client.getTitleDetailsMany([ids[0]], 8));
+    const map = await quietly(() => client.getTitleDetailsMany([ids[0]], "US", 8));
     expect(map.get("movie:603")?.ok).toBe(true);
     expect(calls).toHaveLength(1); // served from the per-title reads
   });

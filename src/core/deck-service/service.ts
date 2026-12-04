@@ -295,9 +295,10 @@ export function createDeckService(deps: DeckServiceDeps) {
       for (const key of unique.keys()) lookedUp.add(key);
       const before = new Set(details.keys());
       let detailFailures = 0;
-      // One cache read for the whole page's titles, then TMDB for the misses only, DETAILS_CONCURRENCY at a time.
+      // One cache read for the whole page's titles (their providers in the user's country only), then TMDB for the misses
+      // only, DETAILS_CONCURRENCY at a time.
       stats.detailLookups += unique.size;
-      const looked = await tmdb.getTitleDetailsMany([...unique.values()], DETAILS_CONCURRENCY);
+      const looked = await tmdb.getTitleDetailsMany([...unique.values()], country, DETAILS_CONCURRENCY);
       for (const key of unique.keys()) {
         const result = looked.get(key);
         if (result?.ok) {

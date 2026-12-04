@@ -7,6 +7,16 @@ export interface CacheEntry {
   expiresAt: Date;
 }
 
+/**
+ * For a batch read: the keys whose stored value is an object of which only one field is wanted. Their entries come
+ * back as `{ [field]: value }`, or `{}` when the object has no such field, so a large value (a title's streaming
+ * providers in every country) is not read whole for one country.
+ */
+export interface CachePick {
+  keys: readonly string[];
+  field: string;
+}
+
 export interface CacheStore {
   /** The stored entry, expired or not. The caller decides what expired means, so it can use its own clock. */
   get(key: string): Promise<CacheEntry | null>;
@@ -14,7 +24,7 @@ export interface CacheStore {
    * Many entries in one read, keyed by cache key. Missing keys are absent.
    * Optional: callers fall back to one get per key without it.
    */
-  getMany?(keys: readonly string[]): Promise<Map<string, CacheEntry>>;
+  getMany?(keys: readonly string[], pick?: CachePick): Promise<Map<string, CacheEntry>>;
   /** Insert or replace. */
   set(key: string, data: unknown, expiresAt: Date): Promise<void>;
 }
@@ -29,11 +39,18 @@ export class MemoryCacheStore implements CacheStore {
     return { data: JSON.parse(entry.json), expiresAt: entry.expiresAt };
   }
 
-  async getMany(keys: readonly string[]): Promise<Map<string, CacheEntry>> {
+  async getMany(keys: readonly string[], pick?: CachePick): Promise<Map<string, CacheEntry>> {
+    const picked = new Set(pick?.keys);
     const out = new Map<string, CacheEntry>();
     for (const key of keys) {
       const entry = await this.get(key);
-      if (entry) out.set(key, entry);
+      if (!entry) continue;
+      if (pick && picked.has(key)) {
+        const value = (entry.data as Record<string, unknown> | null)?.[pick.field];
+        out.set(key, { data: value === undefined || value === null ? {} : { [pick.field]: value }, expiresAt: entry.expiresAt });
+      } else {
+        out.set(key, entry);
+      }
     }
     return out;
   }

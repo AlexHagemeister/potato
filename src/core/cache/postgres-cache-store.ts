@@ -4,7 +4,7 @@
 import { eq, inArray, sql } from "drizzle-orm";
 import { getDb, type Db } from "@/db/client";
 import { tmdbCache } from "@/db/schema";
-import type { CacheEntry, CacheStore } from "./cache-store";
+import type { CacheEntry, CachePick, CacheStore } from "./cache-store";
 
 export class PostgresCacheStore implements CacheStore {
   /** `db` defaults to the shared lazy client, so constructing the store opens no connection. */
@@ -19,12 +19,20 @@ export class PostgresCacheStore implements CacheStore {
     return rows[0] ?? null;
   }
 
-  /** One statement for the whole batch, so a list of titles costs one round trip, not one per title. */
-  async getMany(keys: readonly string[]): Promise<Map<string, CacheEntry>> {
+  /**
+   * One statement for the whole batch, so a list of titles costs one round trip, not one per title. Picked keys
+   * (CachePick) send only their one field over the wire: jsonb_strip_nulls turns a missing field into `{}`.
+   */
+  async getMany(keys: readonly string[], pick?: CachePick): Promise<Map<string, CacheEntry>> {
     const out = new Map<string, CacheEntry>();
     if (keys.length === 0) return out;
+    const picked = pick ? [...new Set(pick.keys)] : [];
+    const data =
+      pick && picked.length > 0
+        ? sql<unknown>`case when ${inArray(tmdbCache.key, picked)} then jsonb_strip_nulls(jsonb_build_object(${pick.field}::text, ${tmdbCache.data} -> ${pick.field}::text)) else ${tmdbCache.data} end`
+        : sql<unknown>`${tmdbCache.data}`;
     const rows = await this.db()
-      .select({ key: tmdbCache.key, data: tmdbCache.data, expiresAt: tmdbCache.expiresAt })
+      .select({ key: tmdbCache.key, data, expiresAt: tmdbCache.expiresAt })
       .from(tmdbCache)
       .where(inArray(tmdbCache.key, [...new Set(keys)]));
     for (const { key, data, expiresAt } of rows) out.set(key, { data, expiresAt });

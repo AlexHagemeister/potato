@@ -2,7 +2,7 @@
 // rule 4). Every response goes through the cache store. A title is always
 // addressed by (media type, TMDB ID) (rule 1).
 
-import type { CacheEntry, CacheStore } from "../cache/cache-store";
+import type { CacheEntry, CachePick, CacheStore } from "../cache/cache-store";
 import { mapWithConcurrency } from "../concurrency";
 import { formatTitleKey } from "../title-id";
 import type { Candidate, MediaType, TitleId } from "../types";
@@ -103,10 +103,10 @@ export function createTmdbClient(options: TmdbClientOptions) {
    * Many entries in one read when the store supports it, keyed by cache key. Missing keys are absent. Null when the
    * store has no batch read or the batch read failed, so the caller reads one key at a time as before.
    */
-  async function readCacheEntries(keys: readonly string[]): Promise<Map<string, CachedEntry<unknown>> | null> {
+  async function readCacheEntries(keys: readonly string[], pick?: CachePick): Promise<Map<string, CachedEntry<unknown>> | null> {
     if (!cache.getMany || keys.length === 0) return null;
     try {
-      const rows = await cache.getMany(keys);
+      const rows = await cache.getMany(keys, pick);
       const at = now().getTime();
       return new Map([...rows].map(([key, entry]) => [key, { data: entry.data, fresh: entry.expiresAt.getTime() > at }]));
     } catch (err) {
@@ -234,18 +234,23 @@ export function createTmdbClient(options: TmdbClientOptions) {
   }
 
   /**
-   * Everything a card shows, for many titles at once, keyed by formatTitleKey. Each value is what getTitleDetails
-   * would give for that title: its details, null when TMDB has no such title, or the error its lookup threw, so the
-   * caller can tell a title TMDB will never serve from an outage. The cache is read in one round trip for the whole
-   * batch, not two per title. Misses and stale entries then take the same path as getTitleDetails (a refetch, or the
+   * Everything a card shows in one country, for many titles at once, keyed by formatTitleKey. Each value is what
+   * getTitleDetails would give for that title, except that providersByCountry is only sure to hold `country` (a
+   * title's providers in every country average about 26 KB, and a deck page reads dozens): its details, null when
+   * TMDB has no such title, or the error its lookup threw, so the caller can tell a title TMDB will never serve from
+   * an outage. The cache is read in one round trip for the whole batch, not two per title, with only `country` of
+   * each providers entry. Misses and stale entries then take the same path as getTitleDetails (a refetch, or the
    * stale copy when TMDB fails), `concurrency` at a time.
    */
   async function getTitleDetailsMany(
     ids: readonly TitleId[],
+    country: string,
     concurrency: number,
   ): Promise<Map<string, { ok: true; value: TitleDetails | null } | { ok: false; error: unknown }>> {
+    const region = checkCountry(country);
     const unique = [...new Map(ids.map((id) => [formatTitleKey(id), id])).values()];
-    const prefetched = await readCacheEntries(unique.flatMap((id) => [detailsKey(id), providersKey(id)]));
+    const providerKeys = unique.map(providersKey);
+    const prefetched = await readCacheEntries([...unique.map(detailsKey), ...providerKeys], { keys: providerKeys, field: region });
     const out = new Map<string, { ok: true; value: TitleDetails | null } | { ok: false; error: unknown }>();
     await mapWithConcurrency(unique, concurrency, async (id) => {
       try {
