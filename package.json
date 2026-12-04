@@ -34,6 +34,7 @@
     "bench:eval": "bun --no-env-file bench/src/eval.ts",
     "bench:serve": "bun --no-env-file bench/src/serve.ts",
     "bench:tune": "bench/.venv/bin/python -I bench/py/tune.py",
+    "bench:diagnose": "bun --no-env-file bench/src/diagnose.ts",
     "bench:accounts": "bun --no-env-file bench/src/accounts.ts dev",
     "bench:accounts:prod": "bun --no-env-file bench/src/accounts.ts prod"
   },
