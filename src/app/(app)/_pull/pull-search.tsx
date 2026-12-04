@@ -1,24 +1,28 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type TouchEvent as ReactTouchEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type TouchEvent as ReactTouchEvent } from "react";
 import { flushSync } from "react-dom";
 import { useInstallState } from "../_install/store";
 import { useOnboarding } from "../_onboarding/store";
 import { layerPending, useLayerGate } from "../_shell/layer-gate";
 import { useWhatsNew } from "../_whats-new/store";
 import { forgetKeptResults, SearchScreen } from "../search/search-screen";
-import { IDLE, isMainScreen, pullProgress, pullStep, type Pull } from "./gesture";
+import { holdsScroll, IDLE, isMainScreen, PULL_SLOP, pullDropped, pullStep, revealFor, type Pull } from "./gesture";
 
 /**
  * Search by pulling down (issue 252), behind the `pull-search` flag. Loaded through _shell/extra-shell.tsx only for
  * an account that has the flag on, so none of this, its words included, reaches anyone else. For those accounts the
  * tab bar has no Search tab (the layout leaves it out).
  *
- * On a main screen (the four tabs), a pull down from the very top of the screen's scroller, with no sheet or menu
- * open, opens search over the screen with the box focused. The rules of the pull are in gesture.ts. The screen stays
- * mounted underneath, so Cancel (or pulling back up on an empty box) finds it just as it was: the same card, the same
- * scroll. Search itself is the Search page's screen (search/search-screen.tsx), run over this screen.
+ * The search bar is tucked above the screen. On a main screen (the four tabs), a pull down from the very top of the
+ * screen's scroller, with no sheet or menu open, slides the screen down with the finger and shows the bar above it
+ * (the rules of the pull are in gesture.ts). Let go far enough and the bar stays, with the box focused and the screen
+ * still there below it, pushed down and dimmed. Let go short of that and the screen springs back. While the box is
+ * empty, the screen below is the screen: a tap on it, or a pull back up, puts it back in its place. Once there is text,
+ * the results take the space below the bar; clearing the text shows the screen again. Cancel puts the screen back just
+ * as it was: only a transform moves it, so the same card and the same scroll are there. Search itself is the Search
+ * page's screen (search/search-screen.tsx), placed in the bar and the space below it.
  *
  * A result opens its title card as before. The history entry of the screen search was opened over is marked with the
  * query first, so Back from the card brings search back over that screen with the same query, rows, and scroll (the
@@ -41,7 +45,15 @@ const MARK = "__pullSearch";
 /** Marks this device as having been shown the hint. */
 const HINT_KEY = "potato:pull-search-hint";
 
-type Open = { query: string; on: string; focus: boolean };
+/** The spring the screen and the bar settle with after a release, a tap, or Cancel. */
+const SPRING_MS = 280;
+const SPRING = `transform ${SPRING_MS}ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity ${SPRING_MS}ms cubic-bezier(0.2, 0.8, 0.2, 1)`;
+
+/** How dark the screen gets under the open bar. */
+const DIM = 0.35;
+
+/** `animate`: the screen slides into place (a pull, a tap); false when it should just be there (Back from a card). */
+type Open = { query: string; on: string; animate: boolean };
 
 function markOf(state: unknown): string | null {
   if (!state || typeof state !== "object") return null;
@@ -83,6 +95,15 @@ function somethingOpen(): boolean {
   return document.querySelector('[aria-modal="true"], [role="menu"]') !== null;
 }
 
+/** The layout's wrapper around the current screen: what a pull slides down. */
+function screenEl(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('[data-slot="screen"]');
+}
+
+function reducedMotion(): boolean {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 function useCoarsePointer(): boolean {
   return useSyncExternalStore(
     (onChange) => {
@@ -111,35 +132,122 @@ export default function PullSearch() {
   useEffect(() => {
     openRef.current = open;
   }, [open]);
+  // Bumped each time search closes, so the next opening starts from an empty box.
+  const [generation, setGeneration] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const indicator = useRef<HTMLDivElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const dim = useRef<HTMLDivElement>(null);
+  // A finger is moving the screen: nothing else puts it anywhere until it lets go.
+  const dragging = useRef(false);
+  // How the next close leaves: sliding back (Cancel, a tap, a pull up) or at once (a navigation).
+  const exit = useRef<"slide" | "instant">("instant");
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hint = useHint(pathname, open !== null);
   const endHint = hint.end;
 
-  // Search is over one screen. A navigation to another (a result's card) takes it down; Back to the screen it was
-  // marked on brings it back (the popstate listener below).
+  // Search is over one screen. A navigation to another (a result's card, a tab) takes it down; Back to the screen it
+  // was marked on brings it back (the popstate listener below).
   const [seenPath, setSeenPath] = useState(pathname);
   if (pathname !== seenPath) {
     setSeenPath(pathname);
-    if (open && open.on !== pathname) setOpen(null);
+    if (open && open.on !== pathname) {
+      setOpen(null);
+      setGeneration((n) => n + 1);
+    }
   }
 
+  // The only writers of the screen's, the bar's, and the dim's positions. Only transform and opacity move, so a phone
+  // runs them on the compositor.
+
+  /** The screen `reveal` pixels down, and the bar and the dim following it. */
+  const paint = useCallback((reveal: number, animate: boolean) => {
+    clearTimeout(settleTimer.current);
+    const screen = screenEl();
+    const height = bar.current?.offsetHeight ?? 0;
+    const transition = animate && !reducedMotion() ? SPRING : "none";
+    if (screen) {
+      screen.style.transition = transition;
+      screen.style.transform = `translate3d(0, ${reveal}px, 0)`;
+      screen.style.willChange = "transform";
+    }
+    if (frame.current) {
+      frame.current.style.transition = transition;
+      frame.current.style.visibility = "visible";
+      frame.current.style.transform = `translate3d(0, ${Math.min(reveal, height) - height}px, 0)`;
+    }
+    if (dim.current) {
+      dim.current.style.transition = transition;
+      dim.current.style.opacity = String(height > 0 ? Math.min(1, reveal / height) * DIM : 0);
+    }
+  }, []);
+
+  /** Everything at rest with search closed. The screen keeps no transform: one would move the fixed sheets inside it. */
+  const rest = useCallback(() => {
+    clearTimeout(settleTimer.current);
+    const screen = screenEl();
+    if (screen) {
+      screen.style.transition = "";
+      screen.style.transform = "";
+      screen.style.willChange = "";
+    }
+    if (frame.current) {
+      frame.current.style.transition = "";
+      frame.current.style.transform = "translate3d(0, -100%, 0)";
+      frame.current.style.visibility = "hidden";
+    }
+    if (dim.current) {
+      dim.current.style.transition = "";
+      dim.current.style.opacity = "0";
+    }
+  }, []);
+
+  /** Closed: the screen slides back up and then rests, or rests now. A timer, not transitionend, so it always finishes. */
+  const settleClosed = useCallback(
+    (slide: boolean) => {
+      if (!slide || reducedMotion()) return rest();
+      paint(0, true);
+      settleTimer.current = setTimeout(rest, SPRING_MS + 40);
+    },
+    [paint, rest],
+  );
+
+  /** Puts everything where `open` says, whenever it or the screen changes. A finger moving the screen goes first. */
+  useLayoutEffect(() => {
+    if (dragging.current) return;
+    if (open && open.on === pathname) {
+      paint(bar.current?.offsetHeight ?? 0, open.animate);
+    } else {
+      const slide = exit.current === "slide";
+      exit.current = "instant";
+      settleClosed(slide);
+    }
+  }, [open, pathname, paint, settleClosed]);
+
+  // Leaving the screen, the screen is put back.
+  useLayoutEffect(() => rest, [rest]);
+
   /** Opens search over this screen. Inside a tap or a pull, `focus` brings the keyboard up: the focus must happen now, in the gesture. */
-  const openRefFn = useRef<(query: string, focus: boolean) => void>(() => {});
-  useEffect(() => {
-    openRefFn.current = (query: string, focus: boolean) => {
-      flushSync(() => setOpen({ query, on: window.location.pathname, focus }));
+  const openSearch = useCallback(
+    (query: string, focus: boolean) => {
+      dragging.current = false;
+      if (layer.current) layer.current.inert = false;
+      flushSync(() => setOpen({ query, on: window.location.pathname, animate: true }));
       if (focus) inputRef.current?.focus({ preventScroll: true });
       endHint();
-    };
-  }, [endHint]);
+    },
+    [endHint],
+  );
 
-  function close() {
+  const close = useCallback(() => {
     inputRef.current?.blur();
     forgetKeptResults();
     writeMark(null);
+    exit.current = "slide";
     setOpen(null);
-  }
+    setGeneration((n) => n + 1);
+  }, []);
 
   // A mark left on this entry by an earlier page load (a reload keeps history state) would bring search back on a
   // later Back. This load starts without it.
@@ -153,32 +261,25 @@ export default function PullSearch() {
     const onPop = () => {
       const query = markOf(window.history.state);
       if (query !== null && isMainScreen(window.location.pathname)) {
-        setOpen({ query, on: window.location.pathname, focus: false });
+        setOpen({ query, on: window.location.pathname, animate: false });
       } else if (openRef.current) {
         forgetKeptResults();
         setOpen(null);
+        setGeneration((n) => n + 1);
       }
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  // The pull. Passive listeners: they never hold up a scroll, and the browser's own bounce at the top stays.
+  const onMain = isMainScreen(pathname);
+
+  // The pull down. Listening only on a main screen. touchmove is not passive: once a touch at the top of the screen
+  // heads down, the browser's own bounce is stopped, so the screen moves with the finger once, not twice.
   useEffect(() => {
+    if (!onMain) return;
     let pull: Pull = IDLE;
-    const show = (progress: number) => {
-      const el = indicator.current;
-      if (!el) return;
-      el.style.opacity = String(progress);
-      el.style.transform = `translate(-50%, ${Math.round(progress * 56) - 48}px)`;
-      el.dataset.ready = progress >= 1 ? "true" : "false";
-    };
-    const step = (event: Parameters<typeof pullStep>[1]) => {
-      const result = pullStep(pull, event);
-      pull = result.next;
-      show(pullProgress(pull));
-      return result.fire;
-    };
+    let height = 0;
     const main = () => document.querySelector("main");
     // A tap outside the deck's mode menu closes it on pointerdown, which comes before touchstart. So what was open is
     // read at pointerdown too (capture, ahead of the menu's own listener): a touch that closes a menu is not a pull.
@@ -198,26 +299,56 @@ export default function PullSearch() {
         !somethingOpen() &&
         atTop(e.target, scroller);
       openAtDown = false;
-      step({ kind: "start", x: touch?.clientX ?? 0, y: touch?.clientY ?? 0, canPull, fingers: e.touches.length });
+      if (canPull) height = bar.current?.offsetHeight ?? 0;
+      const before = pull;
+      pull = pullStep(pull, { kind: "start", x: touch?.clientX ?? 0, y: touch?.clientY ?? 0, canPull, fingers: e.touches.length }).next;
+      // A second finger mid-pull ends it: the screen goes back.
+      if (pullDropped(before, pull)) {
+        dragging.current = false;
+        settleClosed(true);
+      }
     };
     const onMove = (e: TouchEvent) => {
       const touch = e.touches[0];
       if (!touch) return;
       const scroller = main();
-      step({ kind: "move", x: touch.clientX, y: touch.clientY, atTop: scroller !== null && atTop(e.target, scroller) });
+      const before = pull;
+      pull = pullStep(pull, { kind: "move", x: touch.clientX, y: touch.clientY, atTop: scroller !== null && atTop(e.target, scroller) }).next;
+      if (pull.kind === "pulling") {
+        dragging.current = true;
+        paint(revealFor(pull, height), false);
+      } else if (pullDropped(before, pull)) {
+        // The content scrolled after all: the pull is over.
+        dragging.current = false;
+        settleClosed(true);
+      }
+      // A pull, or a touch at the top already a few pixels on its way down (nothing can scroll that way, and the bounce
+      // would start now). A smaller move, the jitter of a tap or the start of a flick up, is left to the browser.
+      if (holdsScroll(pull, touch.clientX, touch.clientY) && e.cancelable) e.preventDefault();
     };
     const onEnd = (e: TouchEvent) => {
       const scroller = main();
-      const fire = step({ kind: "end", atTop: scroller !== null && atTop(e.target, scroller), fingers: e.touches.length });
+      const wasPulling = pull.kind === "pulling";
+      const result = pullStep(pull, { kind: "end", atTop: scroller !== null && atTop(e.target, scroller), fingers: e.touches.length });
+      pull = result.next;
       // In the touchend itself, so the focus counts as the person's own and the keyboard comes up.
-      if (fire) openRefFn.current("", true);
+      if (result.fire) openSearch("", true);
+      else if (wasPulling) {
+        dragging.current = false;
+        settleClosed(true);
+      }
     };
     const onCancel = () => {
-      step({ kind: "cancel" });
+      const wasPulling = pull.kind === "pulling";
+      pull = pullStep(pull, { kind: "cancel" }).next;
+      if (wasPulling) {
+        dragging.current = false;
+        settleClosed(true);
+      }
     };
     document.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
     document.addEventListener("touchstart", onStart, { passive: true });
-    document.addEventListener("touchmove", onMove, { passive: true });
+    document.addEventListener("touchmove", onMove, { passive: false });
     document.addEventListener("touchend", onEnd, { passive: true });
     document.addEventListener("touchcancel", onCancel, { passive: true });
     return () => {
@@ -226,8 +357,12 @@ export default function PullSearch() {
       document.removeEventListener("touchmove", onMove);
       document.removeEventListener("touchend", onEnd);
       document.removeEventListener("touchcancel", onCancel);
+      if (dragging.current) {
+        dragging.current = false;
+        rest();
+      }
     };
-  }, []);
+  }, [onMain, paint, rest, settleClosed, openSearch]);
 
   // An in-app link to the Search page (the deck's "Find titles to rate") opens search here, with the keyboard up.
   useEffect(() => {
@@ -240,11 +375,11 @@ export default function PullSearch() {
       if (to.origin !== window.location.origin || to.pathname !== "/search") return;
       e.preventDefault();
       e.stopPropagation();
-      openRefFn.current((to.searchParams.get("q") ?? "").trim(), true);
+      openSearch((to.searchParams.get("q") ?? "").trim(), true);
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
-  }, []);
+  }, [openSearch]);
 
   // Escape closes search, as it closes a sheet.
   useEffect(() => {
@@ -254,28 +389,48 @@ export default function PullSearch() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  });
+  }, [open, close]);
 
-  // Pulling back up on an empty box closes search.
+  // Pulling back up on an empty box (on the bar or the screen below it) slides the screen back up with the finger,
+  // and closes search once it has gone far enough.
   const upPull = useRef<Pull>(IDLE);
-  const upStep = (event: Parameters<typeof pullStep>[1]) => {
-    const result = pullStep(upPull.current, event, "up");
-    upPull.current = result.next;
-    if (result.fire) close();
-  };
+  const upHeight = useRef(0);
   const onUpStart = (e: ReactTouchEvent) => {
     const touch = e.touches[0];
     const empty = (inputRef.current?.value ?? "").trim() === "";
-    upStep({ kind: "start", x: touch?.clientX ?? 0, y: touch?.clientY ?? 0, canPull: empty, fingers: e.touches.length });
+    const before = upPull.current;
+    upPull.current = pullStep(upPull.current, { kind: "start", x: touch?.clientX ?? 0, y: touch?.clientY ?? 0, canPull: empty, fingers: e.touches.length }, "up").next;
+    // A second finger mid-pull ends it: search stays open, and the screen goes back under the bar.
+    if (pullDropped(before, upPull.current)) {
+      dragging.current = false;
+      paint(upHeight.current, true);
+      return;
+    }
+    upHeight.current = bar.current?.offsetHeight ?? 0;
   };
   const onUpMove = (e: ReactTouchEvent) => {
     const touch = e.touches[0];
-    if (touch) upStep({ kind: "move", x: touch.clientX, y: touch.clientY, atTop: true });
+    if (!touch) return;
+    upPull.current = pullStep(upPull.current, { kind: "move", x: touch.clientX, y: touch.clientY, atTop: true }, "up").next;
+    if (upPull.current.kind === "pulling") {
+      dragging.current = true;
+      paint(Math.max(0, upHeight.current - Math.max(0, upPull.current.distance - PULL_SLOP)), false);
+    }
   };
-  const onUpEnd = (e: ReactTouchEvent) => upStep({ kind: "end", atTop: true, fingers: e.touches.length });
+  const onUpEnd = (e: ReactTouchEvent | null) => {
+    const wasPulling = upPull.current.kind === "pulling";
+    const result = e
+      ? pullStep(upPull.current, { kind: "end", atTop: true, fingers: e.touches.length }, "up")
+      : pullStep(upPull.current, { kind: "cancel" }, "up");
+    upPull.current = result.next;
+    if (!wasPulling) return;
+    dragging.current = false;
+    if (result.fire) close();
+    else paint(upHeight.current, true);
+  };
 
-  const onMain = isMainScreen(pathname);
   const showing = open !== null && open.on === pathname;
+  const shownQuery = showing ? open.query : "";
 
   return (
     <>
@@ -286,7 +441,7 @@ export default function PullSearch() {
             <button
               type="button"
               aria-label="Search"
-              onClick={() => openRefFn.current("", true)}
+              onClick={() => openSearch("", true)}
               className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-surface hover:text-foreground"
             >
               <MagnifierIcon size={22} />
@@ -294,17 +449,6 @@ export default function PullSearch() {
           </div>
         </div>
       )}
-
-      {/* Follows the finger during a pull, and fills in once letting go would open search. */}
-      <div
-        ref={indicator}
-        aria-hidden
-        data-ready="false"
-        style={{ opacity: 0, transform: "translate(-50%, -48px)" }}
-        className="pointer-events-none fixed top-[env(safe-area-inset-top)] left-1/2 z-30 flex h-10 w-10 items-center justify-center rounded-full bg-surface-raised text-muted shadow-lg shadow-black/40 data-[ready=true]:bg-accent data-[ready=true]:text-background"
-      >
-        <MagnifierIcon />
-      </div>
 
       {onMain && hint.up && !showing && (
         // Below each screen's top row (the deck's controls, a tab's title), with its arrow running up to the top edge,
@@ -333,13 +477,15 @@ export default function PullSearch() {
         </div>
       )}
 
-      {showing && (
+      {onMain && (
+        // Always here on a main screen, tucked above it, so a pull can show it and focus its box in the same touch.
+        // Closed, it is inert, and it carries no dialog role (a pull never starts while a dialog is open).
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Search"
-          // The top inset is outside the scroller, so rows scrolled up go under the box and never show above it.
-          className="fixed inset-0 z-[45] flex flex-col bg-background pt-[calc(env(safe-area-inset-top)+0.75rem)]"
+          ref={layer}
+          role={showing ? "dialog" : undefined}
+          aria-modal={showing ? "true" : undefined}
+          aria-label={showing ? "Search" : undefined}
+          inert={!showing}
           onClickCapture={(e) => {
             // A result is about to open its card: mark this entry, so Back brings search back here.
             const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
@@ -348,21 +494,49 @@ export default function PullSearch() {
           onTouchStart={onUpStart}
           onTouchMove={onUpMove}
           onTouchEnd={onUpEnd}
-          onTouchCancel={() => upStep({ kind: "cancel" })}
+          onTouchCancel={() => onUpEnd(null)}
         >
+          {/* Over the screen (and the tab bar) below the bar. A tap on it closes search. */}
           <div
-            data-search-scroller
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
+            ref={dim}
+            aria-hidden
+            onClick={close}
+            style={{ opacity: 0 }}
+            className={`fixed inset-0 z-[44] bg-black ${showing ? "" : "pointer-events-none"}`}
+          />
+          <div
+            ref={frame}
+            style={{ transform: "translate3d(0, -100%, 0)", visibility: "hidden" }}
+            className="pointer-events-none fixed inset-0 z-[45] flex flex-col"
           >
             <SearchScreen
-              key={`${open.on}:${open.query}`}
-              initialQuery={open.query}
+              key={`${generation}:${shownQuery}`}
+              initialQuery={shownQuery}
               overlay={{
                 inputRef,
                 trailing: (
                   <button type="button" onClick={close} className="-mr-2 h-11 shrink-0 px-2 font-medium text-accent">
                     Cancel
                   </button>
+                ),
+                frame: (box, results) => (
+                  <>
+                    <div
+                      ref={bar}
+                      className={`shrink-0 bg-background pt-[calc(env(safe-area-inset-top)+0.75rem)] pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] ${showing ? "pointer-events-auto" : ""}`}
+                    >
+                      {box}
+                    </div>
+                    {results !== null && (
+                      // The rows scroll here, below the bar, in the space the screen had.
+                      <div
+                        data-search-scroller
+                        className="pointer-events-auto min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
+                      >
+                        {results}
+                      </div>
+                    )}
+                  </>
                 ),
               }}
             />

@@ -86,7 +86,7 @@ The app opens directly on the deck. A tab bar along the bottom holds the main pl
 - **Friends:** find people, answer requests, and see your friends
 - **Profile:** your settings and account
 
-Search has no tab. Pulling down from the top of any of these screens opens a search box over it, and leaving search puts you back where you were.
+Search has no tab: pull down on any of these screens to search.
 
 The four card buttons sit just above the tab bar. Both rows are within thumb reach on a phone.
 

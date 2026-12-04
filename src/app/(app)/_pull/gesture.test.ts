@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { IDLE, isMainScreen, PULL_OPEN, PULL_SLOP, pullProgress, pullStep, type Pull, type PullDirection, type PullEvent } from "./gesture";
+import { IDLE, isMainScreen, PULL_OPEN, PULL_SLOP, PULL_HOLD, PULL_RESISTANCE, holdsScroll, pullDropped, pullStep, revealFor, type Pull, type PullDirection, type PullEvent } from "./gesture";
 
 /** Runs the events from idle, and says whether any step fired and where it ended. */
 function run(events: PullEvent[], direction: PullDirection = "down"): { state: Pull; fired: boolean } {
@@ -113,11 +113,62 @@ describe("pull up to close", () => {
   });
 });
 
-describe("pullProgress", () => {
-  test("0 when not pulling, the share of PULL_OPEN while pulling, never above 1", () => {
-    expect(pullProgress(IDLE)).toBe(0);
-    expect(pullProgress({ kind: "pulling", x: 0, y: 0, distance: PULL_OPEN / 2 })).toBe(0.5);
-    expect(pullProgress({ kind: "pulling", x: 0, y: 0, distance: PULL_OPEN * 3 })).toBe(1);
+describe("holdsScroll", () => {
+  const deciding: Pull = { kind: "deciding", x: 100, y: 100 };
+  test("a jitter or a slightly dragged tap is left alone", () => {
+    expect(holdsScroll(deciding, 100, 101)).toBe(false);
+    expect(holdsScroll(deciding, 100, 100 + PULL_HOLD - 1)).toBe(false);
+    expect(holdsScroll(deciding, 100, 98)).toBe(false);
+  });
+  test("a touch heading down past the hold is held, and so is a pull", () => {
+    expect(holdsScroll(deciding, 100, 100 + PULL_HOLD)).toBe(true);
+    expect(holdsScroll(deciding, 100 + PULL_HOLD * 2, 100 + PULL_HOLD)).toBe(false);
+    expect(holdsScroll({ kind: "pulling", x: 0, y: 0, distance: 30 }, 0, 0)).toBe(true);
+    expect(holdsScroll(IDLE, 0, 50)).toBe(false);
+    expect(holdsScroll({ kind: "ignored" }, 0, 50)).toBe(false);
+  });
+});
+
+describe("pullDropped", () => {
+  test("a second finger mid-pull drops the pull, so the screen goes back", () => {
+    let state: Pull = IDLE;
+    state = pullStep(state, { kind: "start", x: 0, y: 100, canPull: true, fingers: 1 }).next;
+    state = pullStep(state, { kind: "move", x: 0, y: 100 + PULL_OPEN, atTop: true }).next;
+    const second = pullStep(state, { kind: "start", x: 50, y: 50, canPull: true, fingers: 2 }).next;
+    expect(pullDropped(state, second)).toBe(true);
+  });
+  test("the same for a pull up", () => {
+    let state: Pull = IDLE;
+    state = pullStep(state, { kind: "start", x: 0, y: 300, canPull: true, fingers: 1 }, "up").next;
+    state = pullStep(state, { kind: "move", x: 0, y: 300 - PULL_OPEN, atTop: true }, "up").next;
+    expect(pullDropped(state, pullStep(state, { kind: "start", x: 50, y: 50, canPull: true, fingers: 2 }, "up").next)).toBe(true);
+  });
+  test("a release or a pull still under way is not a drop", () => {
+    const pulling: Pull = { kind: "pulling", x: 0, y: 0, distance: 30 };
+    expect(pullDropped(pulling, IDLE)).toBe(false);
+    expect(pullDropped(pulling, { ...pulling, distance: 40 })).toBe(false);
+    expect(pullDropped({ kind: "deciding", x: 0, y: 0 }, { kind: "ignored" })).toBe(false);
+  });
+});
+
+describe("revealFor", () => {
+  const at = (distance: number): Pull => ({ kind: "pulling", x: 0, y: 0, distance });
+  test("nothing moves unless a pull is under way", () => {
+    expect(revealFor(IDLE, 100)).toBe(0);
+    expect(revealFor({ kind: "deciding", x: 0, y: 0 }, 100)).toBe(0);
+    expect(revealFor({ kind: "ignored" }, 100)).toBe(0);
+  });
+  test("the finger leads by the slop, then the screen follows it one to one", () => {
+    expect(revealFor(at(PULL_SLOP), 100)).toBe(0);
+    expect(revealFor(at(PULL_SLOP + 30), 100)).toBe(30);
+    expect(revealFor(at(PULL_SLOP + 100), 100)).toBe(100);
+  });
+  test("past the bar's height the pull meets resistance", () => {
+    expect(revealFor(at(PULL_SLOP + 150), 100)).toBe(100 + 50 * PULL_RESISTANCE);
+    expect(revealFor(at(PULL_SLOP + 300), 100)).toBeLessThan(300);
+  });
+  test("a release that opens search has already shown some of the bar", () => {
+    expect(revealFor(at(PULL_OPEN), 115)).toBeGreaterThan(0);
   });
 });
 
