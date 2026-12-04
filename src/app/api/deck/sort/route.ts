@@ -12,7 +12,10 @@ import { handleJsonPost } from "@/lib/json-post";
 // The deck sends each sort the moment it is tapped, with fetch's keepalive,
 // so the request outlives the page.
 //
-//   POST /api/deck/sort   { kind: "pass" | "skip" | "watchlist", title: { mediaType, tmdbId } }
+//   POST /api/deck/sort   { kind: "pass" | "skip" | "watchlist", title: { mediaType, tmdbId }, deck?: { mode, source } }
+//
+// `deck` is the deck the card was dealt from, which core logs the sort with (issue 284). A client from before it
+// sends none, and the sort saves with nothing logged.
 //
 // 200 DeckActionResult      saved, or refused with the message the screen shows
 // 400, 403, 415             refused before saving (src/lib/json-post): not JSON, cross-site, not sent as JSON
@@ -23,6 +26,8 @@ const NOT_SAVED: DeckActionResult = { ok: false, error: "Couldn't save. Try agai
 type SortArgs = Parameters<typeof sortDeckCardAction>;
 
 export function POST(request: Request): Promise<Response> {
-  // Core refuses an unknown kind or a malformed title, and the function words it.
-  return handleJsonPost(request, NOT_SAVED, ({ kind, title }) => sortDeckCardAction(kind as SortArgs[0], title as SortArgs[1]));
+  // Core refuses an unknown kind or a malformed title, and the function words it. A malformed deck context saves without logging.
+  return handleJsonPost(request, NOT_SAVED, ({ kind, title, deck }) =>
+    sortDeckCardAction(kind as SortArgs[0], title as SortArgs[1], deck as SortArgs[2]),
+  );
 }

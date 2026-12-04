@@ -12,7 +12,10 @@ import { handleJsonPost } from "@/lib/json-post";
 // /api/deck/sort gives: a save sent as a server action could wait in the
 // browser behind another one, and was lost if the page closed meanwhile.
 //
-//   POST /api/deck/seen   { title: { mediaType, tmdbId }, rating, review: string | null }
+//   POST /api/deck/seen   { title: { mediaType, tmdbId }, rating, review: string | null, deck?: { mode, source } }
+//
+// `deck` comes only from a Discover card: the deck it was dealt from, which core logs the sort with (issue 284). A
+// title card sends none, and nothing is logged.
 //
 // 200 DeckActionResult      saved, or refused with the message the screen shows
 // 400, 403, 415             refused before saving (src/lib/json-post): not JSON, cross-site, not sent as JSON
@@ -23,7 +26,7 @@ const NOT_SAVED: DeckActionResult = { ok: false, error: "Couldn't save. Try agai
 type Args = Parameters<typeof markSeenAction>;
 
 export function POST(request: Request): Promise<Response> {
-  return handleJsonPost(request, NOT_SAVED, ({ title, rating, review }) =>
-    markSeenAction(title as Args[0], rating as Args[1], review as Args[2]),
+  return handleJsonPost(request, NOT_SAVED, ({ title, rating, review, deck }) =>
+    markSeenAction(title as Args[0], rating as Args[1], review as Args[2], deck as Args[3]),
   );
 }

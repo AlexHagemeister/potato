@@ -9,6 +9,7 @@ import {
   UNDO_CLOCK_ALLOWANCE_MS,
   UNDO_DATE_FLOOR,
   UNDO_SKIP_ALLOWANCE_MS,
+  validateDeckContext,
   validateRating,
   validateReview,
   validateTitleRef,
@@ -294,5 +295,39 @@ describe("parseTitleRecord (undo input)", () => {
       const deckReadsIt = rowVisible(ref, { status: "skipped", skipUntil: text }, late);
       expect([text, parseTitleRecord({ ...skipped, skipUntil: text }, ref, now).ok]).toEqual([text, deckReadsIt]);
     }
+  });
+});
+
+describe("a save's deck context (issue 284)", () => {
+  test("none: undefined or null, so the save logs nothing", () => {
+    expect(validateDeckContext(undefined)).toEqual({ ok: true, value: null });
+    expect(validateDeckContext(null)).toEqual({ ok: true, value: null });
+  });
+
+  test("a single mode with its own pool, and the blend with any pool", () => {
+    for (const mode of ["popular", "deep_cuts", "top_rated", "for_you"] as const) {
+      expect(validateDeckContext({ mode, source: mode })).toEqual({ ok: true, value: { mode, source: mode } });
+      expect(validateDeckContext({ mode: "blend", source: mode })).toEqual({ ok: true, value: { mode: "blend", source: mode } });
+    }
+  });
+
+  test("keeps only mode and source, so nothing else the caller sent rides along", () => {
+    expect(validateDeckContext({ mode: "for_you", source: "for_you", position: 3, userId: "x" })).toEqual({
+      ok: true,
+      value: { mode: "for_you", source: "for_you" },
+    });
+  });
+
+  test("anything else is not a context, and the problem names the part that is wrong", () => {
+    const problem = (deck: unknown) => {
+      const r = validateDeckContext(deck);
+      return r.ok ? null : r.problem;
+    };
+    expect(problem("for_you")).toBe("deck must be an object with mode and source");
+    expect(problem({})).toBe("deck.mode is not a discovery mode");
+    expect(problem({ mode: "box_office", source: "popular" })).toBe("deck.mode is not a discovery mode");
+    expect(problem({ mode: "blend", source: "blend" })).toBe("deck.source is not a pool");
+    expect(problem({ mode: "blend" })).toBe("deck.source is not a pool");
+    expect(problem({ mode: "for_you", source: "popular" })).toBe("deck.source must be deck.mode unless the mode is blend");
   });
 });

@@ -16,6 +16,7 @@
     "test:db:whats-new": "bun --no-env-file scripts/whats-new-integration.ts",
     "test:db:photos": "bun --no-env-file scripts/photos-integration.ts",
     "test:db:feedback": "bun --no-env-file scripts/feedback-integration.ts",
+    "test:db:deck-sorts": "bun --no-env-file scripts/deck-sorts-integration.ts",
     "dev:user": "bun --no-env-file scripts/dev-user.ts",
     "flags": "bun --no-env-file scripts/flags.ts dev",
     "flags:prod": "bun --no-env-file scripts/flags.ts prod",
