@@ -11,6 +11,7 @@ import { pickFirstUsernameAction } from "../profile/actions";
 import { UsernameForm } from "../profile/username-form";
 import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions";
 import { ExtraShare } from "./extra-share";
+import { ExtraTogether } from "./extra-together";
 
 /** What a friend can see, in one line (VISION § Friends, and Alex's ruling of 2026-12-02 that friends see reviews: issue 229). */
 const WHAT_FRIENDS_SEE =
@@ -274,6 +275,8 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
               </p>
             </div>
           )}
+          {/* Keyed on your friends, so it reads again when they change. */}
+          <ExtraTogether key={friends.map((p) => p.username).join(" ")} hasFriends={friends.length > 0} />
           <p className="mt-6 px-1 text-sm text-muted">{WHAT_FRIENDS_SEE}</p>
         </>
       )}

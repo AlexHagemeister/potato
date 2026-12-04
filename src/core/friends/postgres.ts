@@ -10,6 +10,7 @@ import { getDb } from "@/db/client";
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from "../pg-error";
 import type { FriendStore, PairAction, PairRow } from "./friends";
 import type { FriendRatingRow, FriendRatingStore } from "./on-title";
+import type { SharedTitleRow, WatchTogetherStore } from "./together";
 import { escapeLike } from "./rule";
 
 const FLAG = "friends";
@@ -315,6 +316,41 @@ export const postgresFriendRatingStore: FriendRatingStore = {
       photo: r.photo,
       rating: Number(r.rating),
       review: r.review,
+    }));
+  },
+};
+
+/**
+ * The store behind Watch together (together.ts, issue 285). One statement: the user's friends (friendsOf), joined to
+ * their Watchlist rows on the titles of the user's own Watchlist, grouped by title, ordered, and capped by title, so
+ * the limit never cuts a friend off a row. The user's rows come by the (user_id, status) index and each friend's by
+ * the primary key (user_id, media_type, tmdb_id). The friend's id is used for the join and not selected.
+ */
+/** The statement postgresWatchTogetherStore runs. Exported for the database checks, which EXPLAIN it. */
+export function sharedWatchlistQuery(userId: string, released: boolean, limit: number): SQL {
+  return sql`
+    select mine.media_type, mine.tmdb_id,
+           json_agg(json_build_object('username', fr.username, 'name', fr.name, 'photo', fr.photo)
+                    order by lower(fr.name), fr.username) as friends
+    from title_status mine
+    join title_status theirs
+      on theirs.media_type = mine.media_type and theirs.tmdb_id = mine.tmdb_id and theirs.status = 'watchlist'
+    join (${friendsOf(userId, released)}) fr on fr.id = theirs.user_id
+    where mine.user_id = ${userId} and mine.status = 'watchlist'
+    group by mine.media_type, mine.tmdb_id, mine.updated_at
+    order by count(*) desc, mine.updated_at desc, mine.media_type, mine.tmdb_id
+    limit ${limit}`;
+}
+
+export const postgresWatchTogetherStore: WatchTogetherStore = {
+  async sharedWatchlist(userId, released, limit) {
+    const result = await getDb().execute(sharedWatchlistQuery(userId, released, limit));
+    return (
+      result.rows as unknown as { media_type: SharedTitleRow["mediaType"]; tmdb_id: number; friends: SharedTitleRow["friends"] }[]
+    ).map((r) => ({
+      mediaType: r.media_type,
+      tmdbId: Number(r.tmdb_id),
+      friends: r.friends.map((f) => ({ username: f.username, name: f.name, photo: f.photo ?? null })),
     }));
   },
 };

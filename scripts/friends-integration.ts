@@ -34,6 +34,9 @@ const { FEATURE_FLAGS } = await import("../src/core/flags");
 const admin = await import("../src/core/flags/admin");
 const friends = await import("../src/core/friends");
 const { pgErrorCode } = await import("../src/core/pg-error");
+const { isFlagOn, requireFlag } = await import("../src/core/flags");
+const { postgresWatchTogetherStore, sharedWatchlistQuery } = await import("../src/core/friends/postgres");
+const { createWatchTogether, MAX_SHARED_TITLES } = await import("../src/core/friends/together");
 
 const db = getDb();
 const live = (await db.execute<{ name: string }>(sql`select current_database() as name`)).rows[0]?.name;
@@ -416,6 +419,85 @@ try {
   assert.deepEqual(await onTitles(A.id), { ok: true, value: [] });
   await db.insert(usernames).values({ userId: B.id, username: handle("b") });
   check("unfriending and a revoked grant stop the reads at once: lists, Show more, and ratings on a card alike");
+
+  // 10d. Watch together (issue 285): titles on your Watchlist and a friend's. The app's own store and flag check, with
+  // a TMDB lookup that knows no title, so no network is needed. A and B are friends again. A and C are not (A declined
+  // A), and D's request to A is pending. B already has 603 on their Watchlist.
+  const together = createWatchTogether({
+    requireFlag: (u) => requireFlag(u, "friends"),
+    isReleased: () => isFlagOn(null, "friends"),
+    store: postgresWatchTogetherStore,
+    lookup: async () => new Map(),
+  });
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000);
+  await db.insert(titleStatus).values([
+    { userId: A.id, mediaType: "movie", tmdbId: 603, status: "watchlist", updatedAt: at(30) },
+    { userId: A.id, mediaType: "movie", tmdbId: 801, status: "watchlist", updatedAt: at(10) },
+    { userId: A.id, mediaType: "movie", tmdbId: 803, status: "watchlist", updatedAt: at(5) },
+    { userId: A.id, mediaType: "movie", tmdbId: 804, status: "watchlist", updatedAt: at(4) },
+    { userId: A.id, mediaType: "movie", tmdbId: 805, status: "watchlist", updatedAt: at(3) },
+    { userId: A.id, mediaType: "tv", tmdbId: 802, status: "watchlist", updatedAt: at(2) },
+    { userId: A.id, mediaType: "movie", tmdbId: 806, status: "skipped", skipUntil: new Date(Date.now() + 86_400_000) },
+    { userId: B.id, mediaType: "movie", tmdbId: 801, status: "watchlist" },
+    { userId: B.id, mediaType: "movie", tmdbId: 802, status: "watchlist" }, // a movie: not A's series 802
+    { userId: B.id, mediaType: "movie", tmdbId: 803, status: "seen", rating: 5 },
+    { userId: B.id, mediaType: "movie", tmdbId: 804, status: "skipped", skipUntil: new Date(Date.now() + 86_400_000) },
+    { userId: B.id, mediaType: "movie", tmdbId: 806, status: "skipped", skipUntil: new Date(Date.now() + 86_400_000) },
+    { userId: C.id, mediaType: "movie", tmdbId: 801, status: "watchlist" },
+    { userId: D.id, mediaType: "movie", tmdbId: 805, status: "watchlist" },
+    { userId: E.id, mediaType: "movie", tmdbId: 801, status: "watchlist" },
+  ]);
+  const shared = async (who: string) => {
+    const r = await together.getWatchTogether(who);
+    if (!r.ok) return r;
+    return { ok: true, value: r.value.map((t) => [`${t.mediaType}:${t.tmdbId}`, t.friends.map((f) => f.username)]) };
+  };
+  const bOnly = [handle("b")];
+  assert.deepEqual(await shared(A.id), { ok: true, value: [["movie:801", bOnly], ["movie:603", bOnly]] });
+  check("watch together: only a friend's Watchlist counts; their Seen and Skipped, a declined or pending person's Watchlist, and the other media type don't");
+  const fromB = await shared(B.id);
+  assert.deepEqual(fromB.ok && fromB.value.map(([key, who]) => [key, who]).sort(), [["movie:603", [handle("a")]], ["movie:801", [handle("a")]]]);
+  assert.deepEqual(await shared(D.id), { ok: true, value: [] }, "a pending requester reads nothing of A's");
+  assert.deepEqual(await shared(C.id), { ok: true, value: [] }, "nor does a declined one");
+  assert.deepEqual(await shared(E.id), OFF);
+  const shape = await together.getWatchTogether(A.id);
+  const text = JSON.stringify(shape);
+  assert.ok(!text.includes(B.id) && !text.includes(B.email), "no account id or email in the answer");
+  assert.deepEqual(shape.ok && Object.keys(shape.value[0].friends[0]).sort(), ["name", "photo", "username"]);
+  check("watch together is mutual, a pending or declined person reads nothing, no flag is refused, and no id or email leaves core");
+
+  // A new friend who shares a title moves it up: most friends first, each row's friends by name.
+  assert.deepEqual(await friends.actOnFriend(A.id, target("c"), "send"), { ok: true, value: "friends" });
+  // By name: "Bravo …" before "zq… Charlie".
+  assert.deepEqual(await shared(A.id), { ok: true, value: [["movie:801", [handle("b"), handle("c")]], ["movie:603", bOnly]] });
+  // Most friends beats most recent: 603 (older) gains C and passes 801 (one friend once B leaves 801).
+  await db.insert(titleStatus).values({ userId: C.id, mediaType: "movie", tmdbId: 603, status: "watchlist" });
+  await db.execute(sql`delete from title_status where user_id = ${B.id} and tmdb_id = 801`);
+  const ranked = await shared(A.id);
+  assert.deepEqual(ranked.ok && ranked.value.map(([key, who]) => [key, (who as string[]).length]), [["movie:603", 2], ["movie:801", 1]]);
+  await friends.actOnFriend(A.id, target("c"), "unfriend");
+  assert.deepEqual(await shared(A.id), { ok: true, value: [["movie:603", bOnly]] }, "an unfriend leaves at once");
+  check("watch together orders by most friends, then your newest; a row's friends go by name; an unfriend leaves at once");
+
+  // The plan on a big Watchlist: A gets 2,000 more Watchlist rows, B shares 500 of them.
+  const many = Array.from({ length: 2000 }, (_, i) => 900_000 + i);
+  await db.insert(titleStatus).values(many.map((tmdbId) => ({ userId: A.id, mediaType: "movie" as const, tmdbId, status: "watchlist" as const })));
+  await db.insert(titleStatus).values(many.slice(0, 500).map((tmdbId) => ({ userId: B.id, mediaType: "movie" as const, tmdbId, status: "watchlist" as const })));
+  await db.execute(sql`analyze title_status`);
+  const big = await together.getWatchTogether(A.id);
+  assert.equal(big.ok && big.value.length, MAX_SHARED_TITLES, "capped by title");
+  const started = performance.now();
+  await together.getWatchTogether(A.id);
+  const ms = Math.round(performance.now() - started);
+  if (process.env.SHOW_PLAN) {
+    // The statement the store runs, under EXPLAIN ANALYZE (for the PR, not a check).
+    const plan = await db.execute<{ "QUERY PLAN": string }>(
+      sql`explain analyze ${sharedWatchlistQuery(A.id, await isFlagOn(null, "friends"), MAX_SHARED_TITLES)}`,
+    );
+    console.log(plan.rows.map((r) => r["QUERY PLAN"]).join("\n"));
+  }
+  await db.execute(sql`delete from title_status where user_id in (${A.id}, ${B.id}) and tmdb_id >= 900000`);
+  check(`watch together on a 2,000-title Watchlist with 500 shared: capped at ${MAX_SHARED_TITLES} titles, ${ms} ms`);
 
   // 11. A deleted account takes its rows with it.
   await db.delete(users).where(inArray(users.id, [B.id]));
