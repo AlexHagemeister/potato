@@ -13,6 +13,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { featureFlagGrants, featureFlagReleases, users } from "@/db/schema";
+import { neverReleaseReason } from "./registry";
 
 export type FlagAdminResult<T> = { ok: true; value: T } | { ok: false; reason: string };
 
@@ -124,6 +125,9 @@ export async function releaseFlag(
   flag: string,
 ): Promise<FlagAdminResult<"released" | "already_released">> {
   if (!names.includes(flag)) return refuse(unknownFlag(names, flag));
+  // Before the database is reached: a permission flag is never released, whatever the caller's approval says.
+  const never = neverReleaseReason(flag);
+  if (never) return refuse(never);
   const inserted = await getDb()
     .insert(featureFlagReleases)
     .values({ flag })

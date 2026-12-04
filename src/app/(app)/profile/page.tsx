@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { isFlagOn } from "@/core/flags";
 import { getProfileSettings } from "@/core/settings/profile";
 import { getFriendSettings } from "@/core/friends";
 import { suggestUsername } from "@/core/friends/rule";
@@ -6,6 +8,7 @@ import { Screen, ScreenTitle } from "../_shell/screen";
 import { SignedOutScreen } from "../_shell/signed-out";
 import { Attribution } from "./attribution";
 import { EarlyRow } from "./early-row";
+import { FeedbackRow } from "./feedback-row";
 import { InstallRow } from "./install-row";
 import { SettingsForm } from "./settings-form";
 import { SignOutButton } from "./sign-out-button";
@@ -20,11 +23,17 @@ export default async function ProfilePage() {
   // The rows are optional, and every account's Profile load makes this read.
   // So when it fails (the flag tables or the Friends tables can't be read)
   // the rows are left out and the rest of the tab still opens.
-  const [result, friends] = await Promise.all([
+  // The link to the feedback inbox (issue 255) shows only for an account with the `feedback-inbox` flag, and is
+  // rendered here on the server, so no other account's page holds it. A failed read leaves it out.
+  const [result, friends, inbox] = await Promise.all([
     getProfileSettings(user.id),
     getFriendSettings(user.id).catch((error: unknown) => {
       console.error("profile: the friends settings could not be read:", error);
       return null;
+    }),
+    isFlagOn(user.id, "feedback-inbox").catch((error: unknown) => {
+      console.error("profile: the feedback-inbox flag could not be read:", error);
+      return false;
     }),
   ]);
   // A signed-in user whose settings can't load is a broken state (a session
@@ -57,6 +66,16 @@ export default async function ProfilePage() {
       />
 
       <InstallRow />
+
+      <FeedbackRow />
+      {inbox && (
+        <Link href="/feedback" className="mt-3 flex min-h-14 w-full items-center rounded-2xl bg-surface px-4 py-2">
+          <span className="min-w-0 flex-1">Read the feedback inbox</span>
+          <span aria-hidden className="text-muted">
+            ›
+          </span>
+        </Link>
+      )}
 
       <Attribution />
     </Screen>

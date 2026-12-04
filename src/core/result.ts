@@ -4,6 +4,7 @@
 // broken invariant), never bad input.
 
 import type { TitleStatus } from "./types";
+import type { FeedbackProblem } from "./feedback/rule";
 import type { DisplayNameProblem } from "./friends/rule";
 import type { PhotoProblem } from "./photos/rule";
 import type { UsernameProblem } from "./usernames/rule";
@@ -98,6 +99,10 @@ export type CoreError =
   | { code: "invalid_photo"; reason: PhotoProblem }
   /** The account has uploaded as many photos as it may in a day (photos/rule.ts, PHOTO_UPLOADS_PER_DAY). */
   | { code: "too_many_photos" }
+  /** A feedback report is not text the app takes (feedback/rule.ts). `reason` says how. */
+  | { code: "invalid_feedback"; reason: FeedbackProblem }
+  /** The account has sent as many feedback reports as it may in a day (feedback/rule.ts, FEEDBACK_PER_DAY). */
+  | { code: "too_much_feedback" }
   /** No photo with this id that this reader may see: none, removed, replaced, or not theirs to see. */
   | { code: "photo_not_found" }
   /** The photo store can't be reached, or is not set up here (no token: CI, previews). */

@@ -3,7 +3,8 @@
 // that deletes one later must come through here.
 //
 // The user row's foreign keys cascade to everything in Postgres (sessions,
-// title rows, settings, the username, Friends rows, flag grants, photo rows).
+// title rows, settings, the username, Friends rows, flag grants, photo rows,
+// and the feedback the account sent with its daily count: issue 255).
 // A profile photo's bytes are in Vercel Blob (issue 223), which no cascade
 // reaches, so they go first: if the store can't be reached this throws and
 // the account stays, whole, to try again. The nightly sweep
