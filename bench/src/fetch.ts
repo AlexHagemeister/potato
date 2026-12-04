@@ -12,6 +12,8 @@
 //             highest-rated first): what a taste profile and signed votes over every sorted title will read.
 //   discover  Discover pages by each user's most frequent people, keywords, networks and companies among their
 //             liked inputs (needs profile first), and the combined credits of their most frequent people.
+//   foryou    Everything the new For You reads (bench/src/rankers/for-you.ts): every input title's record, page 1
+//             of each voter's recommendations, the planned discover and credits lookups, the shortlist's records.
 //
 // Resumable: anything already on the tape is not asked again. --dry counts what is missing without asking TMDB.
 
@@ -26,6 +28,7 @@ import { asDeal, forYouToday, popular, type RankContext } from "./rankers";
 import { buildPath } from "../../src/core/tmdb/http";
 import { TMDB_LANGUAGE } from "../../src/core/tmdb/constants";
 import { discoverBy, personCredits, titleRecord, type DiscoverBy, type TitleRecord } from "./tmdb";
+import { prepare as prepareForYou } from "./rankers/for-you";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
@@ -105,7 +108,12 @@ for (const dataset of datasets) {
     let failedPages = 0;
     await mapWithConcurrency(users, USER_CONCURRENCY, async (user) => {
       // Each page and each deal is tried on its own: one failure is logged and the rest of the user still records.
-      for (const id of seedTitles(user, ctx)) failedPages += await recommendationPages(id, user.id);
+      // Await first, then add: `failedPages += await ...` reads the total before the await, so concurrent users
+      // would overwrite each other's counts.
+      for (const id of seedTitles(user, ctx)) {
+        const n = await recommendationPages(id, user.id);
+        failedPages += n;
+      }
       let userFailed = false;
       for (let d = 0; d < DEALS; d++) {
         for (const r of [forYouToday, popular]) {
@@ -219,6 +227,22 @@ for (const dataset of datasets) {
         progress("discover", ++done, queries.size);
       });
     }
+  }
+
+  if (want.includes("foryou")) {
+    // What the new For You reads (bench/src/rankers/for-you.ts), with and without discover: every input title's
+    // record, page 1 of each voter's recommendations, the planned discover and credits lookups, and the shortlist's
+    // records. Fixed by the user and PLAN_PARAMS, so one pass covers every tuning trial.
+    let done = 0;
+    let missing = 0;
+    await mapWithConcurrency(users, dry ? 16 : 6, async (user) => {
+      for (const useDiscover of [true, false]) {
+        const p = await prepareForYou({ tmdb, mode: dry ? "replay" : "record" }, rankerView(user), ctx, useDiscover);
+        missing += p.misses;
+      }
+      progress("foryou", ++done, users.length);
+    });
+    console.log(`[${dataset}] foryou: ${users.length} users, ${missing} requests ${dry ? "missing from the tape" : "failed"}`);
   }
 }
 

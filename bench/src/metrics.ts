@@ -36,6 +36,8 @@ export const VARIETY = {
 export interface UserMetrics {
   /** Hidden positives in the top K. */
   hits: number;
+  /** Hidden against-signals in the top K. With hits, the pooled miss ratio the bar's third condition reads. */
+  passes: number;
   /** hits / min(K, hidden positives): 1 when the deck is all hits or holds every hidden positive. */
   recall: number;
   ndcg: number;
@@ -113,6 +115,7 @@ export function scoreUser(
 
   return {
     hits,
+    passes,
     recall: ideal ? hits / ideal : 0,
     ndcg: idcg ? dcg / idcg : 0,
     passRate: against.size ? (n ? passes / n : 0) : null,
@@ -275,22 +278,91 @@ export function coverage(decks: readonly (readonly string[])[], catalogueSize: n
  * The third condition was first an absolute pass rate. Offline, an against-signal is a title the person chose to
  * watch and then rated low, so it is still close to their taste: a ranker that finds more of what someone watches
  * finds more of those too, and an absolute pass rate penalises exactly that ranker (orchestrator's call,
- * 2026-12-04). The miss ratio asks instead: of the hidden titles a deck finds, is a larger share disliked? It is
- * paired by user over users where both decks hit a hidden title, and fails only when the 95% interval of
- * candidate minus baseline lies wholly above zero. With no such users it cannot fail.
+ * 2026-12-04). The miss ratio asks instead: of the hidden titles a deck finds, is a larger share disliked?
+ *
+ * It is pooled: each ranker's against-hits summed over all users, over its hidden hits (targets and
+ * against-signals) summed over all users, with the two rankers' ratios bootstrapped together by user. Pooling
+ * checks every user, including those the baseline never hits, which a per-user ratio paired over users where both
+ * decks hit left out (the #311 re-check, carried into the ranker PR). It fails only when the 95% interval of
+ * candidate minus baseline lies wholly above zero. When either ranker hits nothing hidden at all it cannot fail
+ * (the recall conditions decide).
  */
 export const BAR = { minRelativeGain: 0.25 } as const;
+
+/**
+ * The pooled ratio of two summed counts (num over den, summed over users) for two rankers on the same users, a
+ * minus b, with a 95% bootstrap interval that resamples users once per round for both. Every user counts, one
+ * whose deck hits nothing included (it adds 0 to both sums). A round where either denominator is 0 is skipped.
+ */
+export function pooledRatioDifference(
+  aNum: readonly number[],
+  aDen: readonly number[],
+  bNum: readonly number[],
+  bDen: readonly number[],
+  rounds = BOOTSTRAP_ROUNDS,
+  seed = 284,
+): { a: number; b: number; diff: Estimate } {
+  const n = aNum.length;
+  if (aDen.length !== n || bNum.length !== n || bDen.length !== n) {
+    throw new Error("pooledRatioDifference: the two rankers must be scored on the same users");
+  }
+  const sum = (xs: readonly number[]) => xs.reduce((s, x) => s + x, 0);
+  const ratio = (num: number, den: number) => (den > 0 ? num / den : Number.NaN);
+  const a = ratio(sum(aNum), sum(aDen));
+  const b = ratio(sum(bNum), sum(bDen));
+  if (n === 0 || Number.isNaN(a) || Number.isNaN(b)) return { a, b, diff: { mean: Number.NaN, lo: Number.NaN, hi: Number.NaN, n } };
+  const r = rng(seed);
+  const diffs: number[] = [];
+  for (let k = 0; k < rounds; k++) {
+    let an = 0;
+    let ad = 0;
+    let bn = 0;
+    let bd = 0;
+    for (let i = 0; i < n; i++) {
+      const j = Math.floor(r() * n);
+      an += aNum[j];
+      ad += aDen[j];
+      bn += bNum[j];
+      bd += bDen[j];
+    }
+    if (ad > 0 && bd > 0) diffs.push(an / ad - bn / bd);
+  }
+  diffs.sort((x, y) => x - y);
+  return { a, b, diff: { mean: a - b, lo: quantile(diffs, 0.025), hi: quantile(diffs, 0.975), n } };
+}
 
 export function clearsBar(args: {
   candidateRecall: readonly (number | null)[];
   baselineRecall: readonly (number | null)[];
-  candidateMissRatio: readonly (number | null)[];
-  baselineMissRatio: readonly (number | null)[];
-}): { clears: boolean; relative: number; diff: Estimate; missDiff: Estimate; gain: boolean; separated: boolean; missOk: boolean } {
+  /** Per user: hidden positives in the deck, averaged over deals. */
+  candidateHits: readonly number[];
+  /** Per user: hidden against-signals in the deck, averaged over deals. */
+  candidatePasses: readonly number[];
+  baselineHits: readonly number[];
+  baselinePasses: readonly number[];
+}): {
+  clears: boolean;
+  relative: number;
+  diff: Estimate;
+  missDiff: Estimate;
+  candidateMiss: number;
+  baselineMiss: number;
+  gain: boolean;
+  separated: boolean;
+  missOk: boolean;
+} {
   const { diff, relative } = pairedDifference(args.candidateRecall, args.baselineRecall);
-  const missDiff = pairedDifference(args.candidateMissRatio, args.baselineMissRatio).diff;
+  const den = (h: readonly number[], p: readonly number[]) => h.map((x, i) => x + p[i]);
+  const pooled = pooledRatioDifference(
+    args.candidatePasses,
+    den(args.candidateHits, args.candidatePasses),
+    args.baselinePasses,
+    den(args.baselineHits, args.baselinePasses),
+  );
+  const missDiff = pooled.diff;
   const gain = relative.mean >= BAR.minRelativeGain;
   const separated = diff.lo > 0;
-  const missOk = !(missDiff.n > 0 && missDiff.lo > 0);
-  return { clears: gain && separated && missOk, relative: relative.mean, diff, missDiff, gain, separated, missOk };
+  // A tolerance far below any real difference: equal ratios can differ in the last bits of a float.
+  const missOk = !(missDiff.lo > 1e-9);
+  return { clears: gain && separated && missOk, relative: relative.mean, diff, missDiff, candidateMiss: pooled.a, baselineMiss: pooled.b, gain, separated, missOk };
 }

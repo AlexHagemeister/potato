@@ -19,9 +19,16 @@ For You is clearly better only if all three hold:
 3. Its **miss ratio** is no higher than that baseline's. The miss ratio is
    the share of a deck's hidden hits that are against-signals: among the top
    20 titles that are any hidden title (a target or an against-signal), the
-   share that are against-signals. It is paired by user, over users where both
-   decks hit a hidden title, and the condition fails only when the 95%
-   interval of candidate minus baseline lies wholly above zero.
+   share that are against-signals. It is **pooled**: each ranker's
+   against-hits summed over every held-out user, over its hidden hits summed
+   the same way, with the two rankers' ratios bootstrapped together by user.
+   The condition fails only when the 95% interval of candidate minus baseline
+   lies wholly above zero.
+
+Pooling replaced a per-user ratio paired over users where both decks hit
+something hidden (the #311 re-check, applied in the ranker PR). That version
+never checked the users the baseline hits nothing for, which on MovieLens was
+about half a candidate's users and on Trakt about three quarters.
 
 Condition 3 is the orchestrator's call, changed on 2026-12-04 from "a pass
 rate@20 no higher". The reason: offline, an against-signal is a title the
@@ -72,10 +79,27 @@ bun run bench:tune -- --ranker dummy --dataset letterboxd --trials 100
 bun run bench:accounts:prod    # real accounts, read only, terminal output only
 ```
 
+**Held-out discipline.** Look at held-out users once, at the end, after the
+settings are chosen (#284). For every development run, use
+`bench:eval --groups=tune` (the bar check it prints is labelled as on tuning
+users, not the bar) and `bench:tune` without `--heldout`. `--fixed='{"balance":0}'`
+holds settings fixed through a tuning run, for a variant.
+
+`bun run bench:diagnose` prints, for the new ranker's shortlisted candidates
+of tuning users, how well each part of its score (votes, each kind of detail,
+quality, popularity) separates hidden positives from the rest: an AUC per
+feature and an L2 logistic regression's coefficients. A diagnostic only; it
+sets no weight.
+
 Further `bench:fetch` phases record what a taste-profile ranker will read:
 `profile` (records and recommendations for users' input titles, capped per user)
 and `discover` (discover pages by each user's most frequent people, keywords,
-networks and companies). `--dry` counts what is missing without asking TMDB.
+networks and companies). `foryou` records everything the new For You reads:
+every input title's record, page 1 of each voter's recommendations, the
+planned discover and credits lookups, and the shortlist's records, with and
+without discover. What it reads is fixed by the user and `PLAN_PARAMS`, never
+by the tuned settings, so one pass covers every tuning trial. `--dry` counts
+what is missing without asking TMDB.
 
 ## TMDB answers: the tape
 
@@ -148,6 +172,18 @@ nothing hidden.
   first runs its top 20 were all head titles, so its tail recall is 0.
 - `dummy`: a stand-in with two settings that proves the tuning loop. Not a
   candidate.
+- `for_you_new`: the new For You (`src/core/for-you`) at `FOR_YOU_PARAMS`, fed
+  from the tape by `src/rankers/for-you.ts` the way the app's service will feed
+  it from its caches. Scored on the average over 4 deal seeds, like today's.
+  Its variants run through the same harness: `fy_votes_only`,
+  `fy_profile_only`, `fy_recs_only` (no discover), `fy_soft_caps` (no hard
+  caps), `fy_fame` (a fame penalty, which the tuner set to 0), `fy_untuned`
+  (the hand-set values before tuning), and ablations `fy_no_profile` (every
+  detail weight 0), `fy_no_against`,
+  `fy_no_watchlist`, `fy_no_quality` and `fy_no_<detail>` for each kind of
+  detail. IMDb ratings are
+  not in the bench data, so its quality term reads TMDB's vote average and
+  count instead, through the same interface the app fills with IMDb.
 
 Movie-only datasets deal movie-only decks (the media-type filter), or Popular
 would spend half its cards on series. Decks run as country US with no

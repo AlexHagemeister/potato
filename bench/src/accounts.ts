@@ -1,4 +1,4 @@
-// Today's For You and Popular, scored on real accounts with the same hide-and-find split.
+// Today's For You, Popular and the new For You (issue 284), scored on real accounts with the same hide-and-find split.
 //
 //   bun run bench:accounts         -> potato_dev (reads .env.development.local)
 //   bun run bench:accounts:prod    -> neondb, PRODUCTION (reads .env.local)
@@ -24,6 +24,8 @@ import { averageDeals, bootstrapMean, pairedDifference, rng, scoreUser, type Tit
 import { REPO_ROOT } from "./paths";
 import { infoFromRecord, openTmdb, titleRecord, type TitleRecord } from "./tmdb";
 import { idOf } from "./data";
+import { FOR_YOU_PARAMS, rankForYou } from "../../src/core/for-you";
+import { prepare as prepareForYou } from "./rankers/for-you";
 
 function fail(message: string): never {
   console.error(message);
@@ -112,7 +114,7 @@ console.log(`${users.length} accounts scored, ${skipped} skipped (fewer than 10 
 const records = new Map<string, TitleRecord | null | undefined>();
 const info = (k: string): TitleInfo | undefined => infoFromRecord(records.get(k));
 const deck = createBenchDeck(tmdb.client, (k) => records.get(k)?.collection);
-const results: { fy: number; pop: number; fyPass: number | null; popPass: number | null }[] = [];
+const results: { fy: number; pop: number; neu: number; fyPass: number | null; popPass: number | null; neuPass: number | null; inputSize: number }[] = [];
 
 for (const user of users) {
   const scores: Record<"for_you" | "popular", ReturnType<typeof averageDeals>> = {} as never;
@@ -125,11 +127,20 @@ for (const user of users) {
     }
     scores[mode] = averageDeals(per);
   }
+  // The new For You (src/core/for-you) at its tuned settings, fed through the tape in record mode.
+  const prep = await prepareForYou({ tmdb, mode: "record" }, rankerView(user), { mediaTypes: ["movie", "tv"] }, true);
+  const perNew = [];
+  for (let d = 0; d < DEALS; d++) {
+    const dealt = rankForYou(prep.input, FOR_YOU_PARAMS, `${user.id}d${d}`).order.slice(0, 20);
+    for (const k of dealt) if (!records.has(k)) records.set(k, await titleRecord(tmdb, idOf(k), "record"));
+    perNew.push(scoreUser(dealt, new Set(user.targets), new Set(user.against), new Set(), info));
+  }
+  const neu = averageDeals(perNew);
   const fy = scores.for_you;
   const pop = scores.popular;
-  results.push({ fy: fy.recall ?? 0, pop: pop.recall ?? 0, fyPass: fy.passRate, popPass: pop.passRate });
+  results.push({ fy: fy.recall ?? 0, pop: pop.recall ?? 0, neu: neu.recall ?? 0, fyPass: fy.passRate, popPass: pop.passRate, neuPass: neu.passRate, inputSize: user.input.length });
   console.log(
-    `${user.id}: input ${user.input.length}, hidden ${user.targets.length} positives and ${user.against.length} against | For You recall@20 ${pct(fy.recall)}, pass ${pct(fy.passRate)} | Popular recall@20 ${pct(pop.recall)}, pass ${pct(pop.passRate)}`,
+    `${user.id}: input ${user.input.length}, hidden ${user.targets.length} positives and ${user.against.length} against | For You recall@20 ${pct(fy.recall)}, pass ${pct(fy.passRate)} | Popular recall@20 ${pct(pop.recall)}, pass ${pct(pop.passRate)} | new For You recall@20 ${pct(neu.recall)}, pass ${pct(neu.passRate)}`,
   );
 }
 
@@ -145,4 +156,11 @@ if (results.length) {
   console.log(`  For You recall@20 ${pct(fy.mean)} [${pct(fy.lo)}, ${pct(fy.hi)}], pass rate ${pct(bootstrapMean(results.map((r) => r.fyPass)).mean)}`);
   console.log(`  Popular recall@20 ${pct(pop.mean)} [${pct(pop.lo)}, ${pct(pop.hi)}], pass rate ${pct(bootstrapMean(results.map((r) => r.popPass)).mean)}`);
   console.log(`  For You minus Popular: ${(d.mean * 100).toFixed(1)} pts [${(d.lo * 100).toFixed(1)}, ${(d.hi * 100).toFixed(1)}]`);
+  const neu = bootstrapMean(results.map((r) => r.neu));
+  const span = (e: { mean: number; lo: number; hi: number }) => `${(e.mean * 100).toFixed(1)} pts [${(e.lo * 100).toFixed(1)}, ${(e.hi * 100).toFixed(1)}]`;
+  console.log(`  New For You recall@20 ${pct(neu.mean)} [${pct(neu.lo)}, ${pct(neu.hi)}], pass rate ${pct(bootstrapMean(results.map((r) => r.neuPass)).mean)}`);
+  console.log(`  New minus today's For You: ${span(pairedDifference(results.map((r) => r.neu), results.map((r) => r.fy)).diff)}`);
+  console.log(`  New minus Popular: ${span(pairedDifference(results.map((r) => r.neu), results.map((r) => r.pop)).diff)}`);
+  const sizes = results.map((r) => r.inputSize).sort((a, b) => a - b);
+  console.log(`  Input size: median ${sizes[sizes.length >> 1]}`);
 }
