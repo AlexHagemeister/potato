@@ -32,6 +32,10 @@
 //   - Cancelling a request that was never answered, and unfriending, are
 //     silent, take effect for both people, and leave nothing behind, so
 //     either can ask again later.
+//   - Your friends come back twice: all of them by name, and the newest few
+//     (at most RECENT_FRIENDS_MAX, newest friendship first) for the strip at
+//     the top of the Friends tab (issue 227). A friendship's age is when its
+//     row became `friends`: nothing touches that row's time after the accept.
 //   - A friend's lists (friend-lists.ts) are read through findFriend, which
 //     knows a person only while the two of you are friends. To anyone else,
 //     and from the moment either unfriends, they are a person who can't be
@@ -53,7 +57,7 @@
 // createFriends binds the rules to a flag check and a store. The app binds the
 // real ones in index.ts. Tests bind a test flag and a store in memory.
 import { fail, ok, validateUserId, type Result } from "../result";
-import { readPeopleQuery, SEARCH_MAX_RESULTS, validateDisplayName, type PeopleQuery } from "./rule";
+import { readPeopleQuery, RECENT_FRIENDS_MAX, SEARCH_MAX_RESULTS, validateDisplayName, type PeopleQuery } from "./rule";
 
 /** Where another person stands with you. */
 export type Relation =
@@ -104,6 +108,8 @@ export interface FriendsOverview {
   outgoing: Person[];
   /** Your friends, by name. */
   friends: Person[];
+  /** Your newest friends, newest friendship first, at most RECENT_FRIENDS_MAX: the strip at the top of the Friends tab (issue 227). */
+  recent: Person[];
 }
 
 /** What the store reads for one row of the friendships table, seen from one user. */
@@ -327,11 +333,15 @@ export function createFriends(deps: {
     const person = (row: PairRow): Person => ({ username: row.username, key: row.key, name: row.name, photo: row.photo, relation: relationOf(row) });
     const incoming = rows.filter((r) => relationOf(r) === "incoming").sort(newestFirst).map(person);
     const outgoing = rows.filter((r) => relationOf(r) === "requested").sort(newestFirst).map(person);
-    const friends = rows
-      .filter((r) => r.status === "friends")
-      .map(person)
-      .sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.username.localeCompare(b.username));
-    return ok({ me: me.value, incoming, outgoing, friends });
+    const byName = (a: Person, b: Person) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.username.localeCompare(b.username);
+    const friendRows = rows.filter((r) => r.status === "friends");
+    const friends = friendRows.map(person).sort(byName);
+    // Newest friendship first. Two made in the same moment go by name, so the strip never shuffles between reads.
+    const recent = [...friendRows]
+      .sort((a, b) => newestFirst(a, b) || byName(person(a), person(b)))
+      .slice(0, RECENT_FRIENDS_MAX)
+      .map(person);
+    return ok({ me: me.value, incoming, outgoing, friends, recent });
   }
 
   /** The user's username, or `username_required` when they have none. */
