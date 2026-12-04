@@ -118,7 +118,7 @@ img {
 }
 
 .loading-words {
-  animation: loading-words-in 0.3s ease-out;
+  animation: loading-words-in 0.6s ease-in;
 }
 
 @keyframes loading-sheen {
