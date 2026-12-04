@@ -270,8 +270,7 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
             <div className="rounded-2xl bg-surface p-4">
               <p className="font-semibold">Find your friends</p>
               <p className="mt-1 text-muted">
-                Search for them by name or username above, or send them your username with Share. When they accept, you
-                can see each other&apos;s lists.
+                Search for them by name or username above. When they accept, you can see each other&apos;s lists.
               </p>
             </div>
           )}
