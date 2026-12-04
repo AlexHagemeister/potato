@@ -68,7 +68,7 @@ const memoryBlobs: BlobStore = {
   },
   async read(pathname) {
     const blob = blobs.get(pathname);
-    return blob ? { stream: new Blob([blob.bytes as BlobPart]).stream(), size: blob.bytes.byteLength } : null;
+    return blob ? { stream: new Blob([blob.bytes as BlobPart]).stream() } : null;
   },
   async delete(pathnames) {
     for (const p of pathnames) blobs.delete(p);

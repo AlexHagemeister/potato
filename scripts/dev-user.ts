@@ -42,8 +42,10 @@ if (!url) fail(`${ENV_FILE} has no DATABASE_URL.`);
 const urlRefusal = devDatabaseRefusal(databaseNameFromUrl(url), `The database in ${ENV_FILE}`);
 if (urlRefusal) fail(`Refusing to run: ${urlRefusal}.`);
 process.env.DATABASE_URL = url;
-// The dev blob store's token, from the same file only. Without it, reset and delete stop before deleting anything.
-process.env.BLOB_READ_WRITE_TOKEN = parseEnv(readFileSync(ENV_FILE, "utf8")).BLOB_READ_WRITE_TOKEN ?? "";
+// The dev blob store's token, from the same file only. Without it, reset and delete still work for a user with no
+// photo, and stop before deleting anything for one with a photo (blobsReachable below).
+const blobToken = parseEnv(readFileSync(ENV_FILE, "utf8")).BLOB_READ_WRITE_TOKEN ?? "";
+process.env.BLOB_READ_WRITE_TOKEN = blobToken;
 
 const { getDb } = await import("../src/db/client");
 const { friendProfiles, friendships, profilePhotos, titleStatus, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
@@ -52,6 +54,21 @@ const { deleteAccount } = await import("../src/core/account/delete");
 const { skipUntilFrom } = await import("../src/core/deck/constants");
 
 const db = getDb();
+
+/**
+ * Whether to go through the blob store for this user. With the token, yes. Without it, no when the user has no photo
+ * (nothing of theirs is in the store, and the nightly sweep would take a stray one), and a stop naming the missing
+ * token when they have one, so a blob is never left behind silently.
+ */
+async function blobsReachable(userId: string): Promise<boolean> {
+  if (blobToken) return true;
+  const [row] = await db.select({ pathname: profilePhotos.pathname }).from(profilePhotos).where(eq(profilePhotos.userId, userId));
+  if (row?.pathname) {
+    fail(`This user has a profile photo, and ${ENV_FILE} has no BLOB_READ_WRITE_TOKEN to delete it with. Copy it from the main checkout's ${ENV_FILE}.`);
+  }
+  console.log(`  (${ENV_FILE} has no BLOB_READ_WRITE_TOKEN; this user has no photo, so the photo store is skipped)`);
+  return false;
+}
 const live = (await db.execute<{ name: string }>(sql`select current_database() as name`)).rows[0]?.name;
 const liveRefusal = devDatabaseRefusal(live, "The connected database");
 if (liveRefusal) fail(`Refusing to run: ${liveRefusal}.`);
@@ -131,7 +148,7 @@ switch (target.command) {
       break;
     }
     // Its photo first (issue 223): the blobs, then the row, which also resets its uploads for the day.
-    const photoBlobs = await deleteAllPhotosOf(userId);
+    const photoBlobs = (await blobsReachable(userId)) ? await deleteAllPhotosOf(userId) : 0;
     const photoRows = await db.delete(profilePhotos).where(eq(profilePhotos.userId, userId)).returning({ userId: profilePhotos.userId });
     const titles = await db
       .delete(titleStatus)
@@ -194,8 +211,14 @@ switch (target.command) {
     }
     // Its photo blobs first, then the user row, from which sessions, title rows, settings, the username, flag
     // grants, the photo row, and closed What's-new notes cascade (core/account/delete.ts).
-    await deleteAccount(userId);
-    console.log("  deleted the user and everything it owned, its photo blobs included");
+    if (await blobsReachable(userId)) {
+      await deleteAccount(userId);
+      console.log("  deleted the user and everything it owned, its photo blobs included");
+    } else {
+      // No token and no photo: no blob to delete, so the user row goes on its own (everything else cascades).
+      await db.delete(users).where(eq(users.id, userId));
+      console.log("  deleted the user and everything it owned (it had no photo)");
+    }
     break;
   }
 }

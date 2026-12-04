@@ -32,6 +32,16 @@ export const postgresPhotoStore: PhotoStore = {
     }
   },
 
+  async dayIsFull(userId, max) {
+    // The same day rule as countUpload, read only.
+    const result = await getDb().execute(sql`
+      select 1 from profile_photos
+      where user_id = ${userId}
+        and uploads_window_started_at > now() - interval '1 day'
+        and uploads_in_window >= ${max}`);
+    return result.rows.length > 0;
+  },
+
   async setPhoto(userId, photo) {
     // RETURNING old.* (Postgres 18) is the row as this update found it. When
     // two changes land at once, the second waits for the first's row lock and

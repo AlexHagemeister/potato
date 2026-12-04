@@ -21,7 +21,7 @@ function memoryBlobs(now: () => number) {
       check();
       const blob = blobs.get(pathname);
       if (!blob) return null;
-      return { stream: new Blob([blob.bytes as BlobPart]).stream(), size: blob.bytes.byteLength };
+      return { stream: new Blob([blob.bytes as BlobPart]).stream() };
     },
     async delete(pathnames) {
       check();
@@ -51,6 +51,9 @@ function memoryStore(accounts: Map<string, Account>) {
       if (row.count >= max) return "too_many";
       rows.set(userId, { ...row, count: row.count + 1 });
       return "counted";
+    },
+    async dayIsFull(userId, max) {
+      return (rows.get(userId)?.count ?? 0) >= max;
     },
     async setPhoto(userId, photo) {
       const row = rows.get(userId);
@@ -90,6 +93,7 @@ function setup() {
   const blob = memoryBlobs(now);
   const mem = memoryStore(accounts);
   let n = 0;
+  let decoded = 0;
   const logged: string[] = [];
   const photos = createPhotos({
     requireFlag: async (userId) => (accounts.get(userId as string)?.feature ? ok(null) : fail({ code: "feature_off" })),
@@ -97,13 +101,13 @@ function setup() {
     store: mem.store,
     blobs: blob.store,
     toStoredPhoto: async (bytes): Promise<Result<Uint8Array>> =>
-      bytes instanceof Uint8Array && bytes.byteLength > 0 ? ok(new Uint8Array([1, 2, 3])) : fail({ code: "invalid_photo", reason: "empty" }),
+      ++decoded && bytes instanceof Uint8Array && bytes.byteLength > 0 ? ok(new Uint8Array([1, 2, 3])) : fail({ code: "invalid_photo", reason: "empty" }),
     newPhotoId: () => (++n).toString(16).padStart(32, "0"),
     folderOf: (userId) => `f-${userId}`,
     now,
     log: (message) => void logged.push(message),
   });
-  return { photos, blob, mem, accounts, logged, advance: (ms: number) => (clock += ms) };
+  return { photos, blob, mem, accounts, logged, decodes: () => decoded, advance: (ms: number) => (clock += ms) };
 }
 
 const upload = new Uint8Array([9]);
@@ -173,10 +177,13 @@ describe("photos", () => {
   });
 
   test(`at most ${PHOTO_UPLOADS_PER_DAY} uploads a day`, async () => {
-    const { photos, blob } = setup();
+    const { photos, blob, decodes } = setup();
     for (let i = 0; i < PHOTO_UPLOADS_PER_DAY; i++) expect((await photos.setPhoto("alice", upload)).ok).toBe(true);
+    expect(decodes()).toBe(PHOTO_UPLOADS_PER_DAY);
     expect(await photos.setPhoto("alice", upload)).toEqual({ ok: false, error: { code: "too_many_photos" } });
     expect(blob.blobs.size).toBe(1);
+    // A full day is refused before the image is decoded.
+    expect(decodes()).toBe(PHOTO_UPLOADS_PER_DAY);
   });
 
   test("the store down: the upload answers unavailable, and a photo read too", async () => {

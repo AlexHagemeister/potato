@@ -394,7 +394,8 @@ export const friendships = pgTable(
  * operations are few, and running out stops Blob for everyone.
  *
  * Deleting the user deletes the row (cascade) but not the blob. Code that
- * deletes a user calls core/photos first (deleteUserAndPhotos), and the
+ * deletes a user calls core first (deleteAccount in
+ * core/account/delete.ts, which calls deleteAllPhotosOf), and the
  * nightly sweep deletes any blob no row names.
  */
 export const profilePhotos = pgTable(

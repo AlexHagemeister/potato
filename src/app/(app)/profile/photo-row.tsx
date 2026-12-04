@@ -7,7 +7,7 @@ import type { PhotoError, PhotoResponse } from "@/app/api/photos/route";
 import { Avatar } from "../_components/avatar";
 
 /**
- * Your profile photo (issue 223): add one, change it, or remove it. Until you add one, friends see the first letter
+ * Your profile photo (issue 223): add one, change it, or remove it. Until you add one, people see the first letter
  * of your username on a colored circle. Part of Friends, so it is loaded with the other Friends rows (early-row.tsx)
  * and only for an account with the feature.
  *
@@ -51,9 +51,11 @@ export function PhotoRow({ username, name, initial }: { username: string | null;
     // The same file picked again must fire a change too.
     event.target.value = "";
     if (!file || busy) return;
-    const body = await shrink(file);
+    const { body, drawn } = await shrink(file);
     if (body.size > MAX_PHOTO_UPLOAD_BYTES) {
-      setError(messageFor("too_big", "POST"));
+      // A file the browser couldn't draw is most likely not a photo the server takes either (a HEIC on a desktop
+      // browser, say), so its kind is the problem to name, not its size.
+      setError(messageFor(drawn ? "too_big" : "not_an_image", "POST"));
       return;
     }
     await send("POST", body);
@@ -89,7 +91,7 @@ export function PhotoRow({ username, name, initial }: { username: string | null;
       </div>
       <input ref={input} type="file" accept="image/*" onChange={(e) => void onPick(e)} className="hidden" aria-hidden tabIndex={-1} />
       <p className="mt-2 px-1 text-sm text-muted">
-        Friends see it next to your name. Its location and camera details are removed.
+        People see it next to your name in Friends. Its location and camera details are removed.
       </p>
       {error && (
         <p role="alert" className="mt-2 px-1 text-sm text-red-400">
@@ -122,21 +124,27 @@ function messageFor(error: PhotoError, method: "POST" | "DELETE"): string {
 const SEND_SIDE = 1024;
 
 /**
- * The photo as a JPEG no bigger than SEND_SIDE, turned upright. A file the browser can't draw (not an image, or a
- * kind it doesn't read) goes as it is, and the server answers for it.
+ * The photo as a JPEG no bigger than SEND_SIDE, turned upright, with `drawn` true. A file the browser can't draw (not
+ * an image, or a kind it doesn't read) goes as it is, with `drawn` false, and the server answers for it.
  */
-async function shrink(file: File): Promise<Blob> {
+async function shrink(file: File): Promise<{ body: Blob; drawn: boolean }> {
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
     const scale = Math.min(1, SEND_SIDE / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const context = canvas.getContext("2d");
+    if (context) {
+      // JPEG has no transparency, and a transparent pixel would come out black: a cut-out PNG goes on white.
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    }
     bitmap.close();
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
-    return blob ?? file;
+    return blob ? { body: blob, drawn: true } : { body: file, drawn: false };
   } catch {
-    return file;
+    return { body: file, drawn: false };
   }
 }

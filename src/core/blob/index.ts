@@ -28,7 +28,6 @@ export class BlobUnavailableError extends Error {
 /** A blob's bytes, as read. */
 export interface BlobRead {
   stream: ReadableStream<Uint8Array>;
-  size: number;
 }
 
 /** A blob, as listed. */
@@ -85,7 +84,7 @@ export const vercelBlobStore: BlobStore = {
   async read(pathname) {
     const result = await call("get", (t) => get(pathname, { access: "private", token: t }));
     if (result === null || result.statusCode !== 200) return null;
-    return { stream: result.stream, size: result.blob.size };
+    return { stream: result.stream };
   },
 
   async delete(pathnames) {

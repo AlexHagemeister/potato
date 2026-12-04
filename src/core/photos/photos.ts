@@ -47,6 +47,12 @@ export interface PhotoStore {
    */
   countUpload(userId: string, max: number): Promise<"counted" | "too_many" | "unknown_user">;
   /**
+   * Whether the account has made `max` uploads in its current day already, by
+   * the same rule as countUpload, without counting anything. A cheap read
+   * before the image is decoded; countUpload still decides.
+   */
+  dayIsFull(userId: string, max: number): Promise<boolean>;
+  /**
    * Makes `photo` the user's photo, or clears it (null), in one statement,
    * and returns the pathname of the photo it replaced (null: none), or
    * `unknown_user` when the user has no row (countUpload makes it; a user
@@ -150,6 +156,9 @@ export function createPhotos(deps: PhotoDeps): Photos {
   async function setPhoto(userId: unknown, bytes: unknown): Promise<Result<{ photo: string }>> {
     const u = await gate(userId);
     if (!u.ok) return u;
+    // A full day is refused before the image is decoded, so an account past the cap can't make the server decode
+    // anything. The count after the decode is the one that decides, atomically, when uploads land at once.
+    if (await store.dayIsFull(u.value, PHOTO_UPLOADS_PER_DAY)) return fail({ code: "too_many_photos" });
     const made = await deps.toStoredPhoto(bytes);
     if (!made.ok) return made;
     // Counted before the upload, so a failed one still counts: the store's operations are what the cap protects.

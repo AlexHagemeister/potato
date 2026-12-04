@@ -38,7 +38,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       headers: {
         // Always the type core stored, never one a blob claims, and never sniffed by the browser.
         "Content-Type": read.value.contentType,
-        "Content-Length": String(read.value.size),
+        // No Content-Length: the store's reported size can be 0 (a chunked answer) or the compressed length, and a
+        // length that doesn't match the stream breaks the image. The runtime frames the stream itself.
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
         // The reader's own browser only: never a shared cache, which would not ask core who is reading.

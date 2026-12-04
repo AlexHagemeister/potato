@@ -1,12 +1,15 @@
 // The app's profile photos: the rules in photos.ts, behind the `friends`
 // flag, on Postgres and Vercel Blob. Start at photos.ts for the rules.
 //
-// This file reaches the database, the blob store, and sharp. Client code
-// imports rule.ts instead.
+// This file reaches the database and the blob store. Client code imports
+// rule.ts instead.
+//
+// sharp (image.ts) is loaded only when an upload is made into a photo, never
+// when this file loads. The nightly IMDb job imports the sweep from here, and
+// a sharp that fails to load must cost an upload, not the IMDb load.
 import { createHash, randomBytes } from "node:crypto";
 import { vercelBlobStore } from "../blob";
 import { isFlagOn, requireFlag } from "../flags";
-import { toStoredPhoto } from "./image";
 import { createPhotos } from "./photos";
 import { postgresPhotoStore } from "./postgres";
 
@@ -18,7 +21,7 @@ const photos = createPhotos({
   isReleased: () => isFlagOn(null, "friends"),
   store: postgresPhotoStore,
   blobs: vercelBlobStore,
-  toStoredPhoto,
+  toStoredPhoto: async (bytes) => (await import("./image")).toStoredPhoto(bytes),
   newPhotoId: () => randomBytes(16).toString("hex"),
   // The same hash as Person.key (friends/postgres.ts keyOf), so the folder never shows the account's id.
   folderOf: (userId) => createHash("md5").update(userId).digest("hex"),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { defaultAvatar } from "@/core/photos/rule";
 
 // A person's picture (issue 223): their profile photo, or until they upload
@@ -13,7 +13,12 @@ import { defaultAvatar } from "@/core/photos/rule";
 // Only screens for an account with the `friends` feature render it. The photo
 // comes from the app's own route, which asks core whether this reader may
 // see it. When that fails (the photo store is down or out of its month's
-// quota, or the photo changed a moment ago), the default picture shows.
+// quota, or the photo changed a moment ago), the default picture shows, and
+// the photo is tried once more RETRY_MS later: a store that was down for a
+// moment costs a minute of the letter, not the photo for good. One retry, so
+// a photo that is really gone asks the server twice, not on a loop.
+
+const RETRY_MS = 60_000;
 
 export function Avatar({
   username,
@@ -30,9 +35,15 @@ export function Avatar({
   /** The circle's width and height, in CSS pixels. */
   size?: number;
 }) {
-  // The photo id that failed to load, so a new photo gets its own try.
-  const [failed, setFailed] = useState<string | null>(null);
-  if (photo && failed !== photo) {
+  // The photo id that failed to load, and how many times, so a new photo gets its own tries.
+  const [failed, setFailed] = useState<{ id: string; times: number; showing: boolean } | null>(null);
+  useEffect(() => {
+    if (!failed?.showing || failed.times > 1) return;
+    const timer = setTimeout(() => setFailed({ ...failed, showing: false }), RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [failed]);
+  if (photo && !(failed?.id === photo && failed.showing)) {
+    const fail = () => setFailed({ id: photo, times: failed?.id === photo ? failed.times + 1 : 1, showing: true });
     return (
       // A plain img: the photo route answers per reader from the session cookie, which the image optimizer would not send.
       // eslint-disable-next-line @next/next/no-img-element
@@ -44,7 +55,12 @@ export function Avatar({
         height={size}
         decoding="async"
         draggable={false}
-        onError={() => setFailed(photo)}
+        onError={fail}
+        // An image from the server's HTML can fail before React is listening, and then onError never fires. A
+        // finished image with no width failed, so it counts as one when React takes the element over.
+        ref={(img) => {
+          if (img?.complete && img.naturalWidth === 0) fail();
+        }}
         style={{ width: size, height: size }}
         className="shrink-0 rounded-full bg-surface-raised object-cover"
       />
