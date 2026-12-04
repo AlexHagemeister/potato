@@ -46,9 +46,9 @@ function keyOf(userIdColumn: SQL): SQL {
  * one statement of who may read something of whose. An account is in it only
  * while its friendships row with the user is `friends` and it has the feature
  * and a username. Every read on a friend's behalf selects from this
- * (findFriend, ratingsOnTitles), so they can't come to differ. The user's own
+ * (findFriend, ratingsOnTitles, sharedWatchlistQuery), so they can't come to differ. The user's own
  * feature is checked before any of them runs (the flag gate in friends.ts and
- * on-title.ts). The friendships_order_check constraint keeps a row's two
+ * on-title.ts, and together.ts). The friendships_order_check constraint keeps a row's two
  * accounts different, so the user is never their own friend.
  */
 function friendsOf(userId: string, released: boolean): SQL {

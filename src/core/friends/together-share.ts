@@ -1,7 +1,7 @@
 // Asking a friend to watch a title together (issue 285): the link to the title's card and the words that go with it.
 // Plain strings only, so the Friends screen in the browser and any later caller (the AI connection) build the same
-// message. A file of its own, not share.ts: a module's strings ship in every chunk that imports it, and share.ts
-// reaches screens that a flag-off account can load (issue 262).
+// message. A file of its own, not share.ts: a module's strings ship in every chunk that imports it, so this message
+// stays out of the chunks that only share a username (a friend's page, a shared link).
 
 /** The path of a title's full card: the link a Watch together message carries. */
 export function titlePath(ref: { mediaType: "movie" | "tv"; tmdbId: number }): string {

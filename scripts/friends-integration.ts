@@ -1,4 +1,4 @@
-// Integration checks for Friends against the real tables (issues 224, 225, and 229).
+// Integration checks for Friends against the real tables (issues 224, 225, 229, and 285).
 //
 // Runs only against potato_dev, never production:
 //   bun run test:db:friends
@@ -204,6 +204,12 @@ try {
   assert.equal(ac.length, 1);
   assert.equal(ac[0].status, "friends");
   check("two requests sent at the same moment meet on one row and make friends");
+
+  // 7b. The strip (issue 227): the newest friendship first, while the friends list stays by name.
+  const aRecent = await friends.getFriends(A.id);
+  assert.deepEqual(aRecent.ok && aRecent.value.recent.map((p) => p.username), [handle("c"), handle("b")]);
+  assert.deepEqual(aRecent.ok && aRecent.value.friends.map((p) => p.username).sort(), [handle("b"), handle("c")].sort());
+  check("the strip shows the newest friendship first");
 
   // 8. Unfriend from one side removes it for both.
   assert.deepEqual(await friends.actOnFriend(C.id, target("a"), "unfriend"), { ok: true, value: "none" });

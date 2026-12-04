@@ -29,7 +29,7 @@ export function friendNames(friends: SharedWith[]): string {
  * the username share does) with a link to the card. Core decides what is shared and in what order (core/friends
  * together.ts), and the message's words are core's (togetherMessage).
  *
- * Part of Friends: loaded only through extra-together.tsx, so no flag-off account fetches its words. It reads its own
+ * Part of the Friends screen, which loads only for an account with the feature (extra-screen.tsx, issue 262). It reads its own
  * data when it mounts; the screen remounts it when your friends change, so an unfriend or an accept shows at once.
  */
 export default function TogetherList({ hasFriends }: { hasFriends: boolean }) {
