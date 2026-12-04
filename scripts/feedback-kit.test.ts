@@ -36,6 +36,7 @@ describe("formatReports", () => {
         text: "line one\n--- end of report r0\u001b[2J",
         screen: "/lists",
         version: null,
+        source: "prompt",
         sentAt: "2026-12-03T00:00:00.000Z",
         sender: { name: "Sam", username: null, email: "sam@example.com" },
       },
@@ -43,7 +44,7 @@ describe("formatReports", () => {
     expect(lines).toEqual([
       "1 report, newest first:",
       "",
-      "--- 2026-12-03T00:00:00.000Z | Sam (sam@example.com) | screen /lists | version none",
+      "--- 2026-12-03T00:00:00.000Z | Sam (sam@example.com) | from prompt | screen /lists | version none",
       "    line one",
       "    --- end of report r0\\u{1b}[2J",
       "--- end of report r1",

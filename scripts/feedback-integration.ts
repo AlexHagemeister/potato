@@ -90,6 +90,7 @@ try {
   assert.equal(row.text, "the <b>deck</b> froze");
   assert.equal(row.screen, "/search");
   assert.equal(row.version, "itest-version");
+  assert.equal(row.source, "profile");
   assert.equal(await quotaOf(SENDER.id), 1);
   check("a send stores the trimmed text, the path without its query, and the version, and counts one");
 
@@ -120,9 +121,14 @@ try {
   // 4. The database refuses what core would, and a failed insert leaves the count as it was.
   const before = await quotaOf(SENDER.id);
   await assert.rejects(
-    postgresFeedbackStore.add({ userId: SENDER.id, text: "x".repeat(MAX_FEEDBACK_LENGTH + 1), screen: null, version: null }, 99),
+    postgresFeedbackStore.add(
+      { userId: SENDER.id, text: "x".repeat(MAX_FEEDBACK_LENGTH + 1), screen: null, version: null, source: "profile" },
+      99,
+    ),
   );
-  await assert.rejects(postgresFeedbackStore.add({ userId: SENDER.id, text: "ok", screen: "no-slash", version: null }, 99));
+  await assert.rejects(
+    postgresFeedbackStore.add({ userId: SENDER.id, text: "ok", screen: "no-slash", version: null, source: "profile" }, 99),
+  );
   assert.equal(await quotaOf(SENDER.id), before);
   check("the table's checks refuse a long text and a screen that isn't a path, and the count does not move");
 

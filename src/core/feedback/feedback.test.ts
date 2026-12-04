@@ -83,6 +83,7 @@ function memoryStore() {
             text: r.text,
             screen: r.screen,
             version: r.version,
+            source: r.source,
             sentAt: new Date(0).toISOString(),
             sender: { name: r.userId, username: null, email: `${r.userId}@example.com` },
           }),
@@ -114,7 +115,17 @@ describe("sendFeedback", () => {
     const { feedback, added } = setup();
     const result = await feedback.sendFeedback("u1", { text: "  hi  ", screen: "/search?q=secret" });
     expect(result.ok).toBe(true);
-    expect(added).toEqual([{ userId: "u1", text: "hi", screen: "/search", version: "abc123" }]);
+    expect(added).toEqual([{ userId: "u1", text: "hi", screen: "/search", version: "abc123", source: "profile" }]);
+  });
+
+  test("keeps where it was written: the prompt when it says so, Profile otherwise", async () => {
+    const { feedback, added } = setup();
+    await feedback.sendFeedback("u1", { text: "a", source: "prompt" });
+    await feedback.sendFeedback("u1", { text: "b", source: "profile" });
+    await feedback.sendFeedback("u1", { text: "c", source: "elsewhere" });
+    await feedback.sendFeedback("u1", { text: "d", source: 7 });
+    await feedback.sendFeedback("u1", { text: "e" });
+    expect(added.map((r) => r.source)).toEqual(["prompt", "profile", "profile", "profile", "profile"]);
   });
 
   test("refuses a bad user or bad text before the store is asked", async () => {

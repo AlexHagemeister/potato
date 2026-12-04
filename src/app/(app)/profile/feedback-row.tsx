@@ -1,37 +1,17 @@
 "use client";
 
 import { useId, useRef, useState, type FormEvent } from "react";
-import type { FeedbackError, FeedbackResponse } from "@/app/api/feedback/route";
+import type { FeedbackError } from "@/app/api/feedback/route";
 import { checkFeedbackText, FEEDBACK_COUNTER_FROM, feedbackLength, MAX_FEEDBACK_LENGTH } from "@/core/feedback/rule";
+import { FEEDBACK_PROBLEM as PROBLEM, postFeedback } from "./feedback-send";
 
 type Phase = "closed" | "open" | "sending" | "sent";
-
-const PROBLEM: Record<FeedbackError, string> = {
-  empty: "Write something first.",
-  too_long: `That's over ${MAX_FEEDBACK_LENGTH} characters. Trim it a little.`,
-  invalid: "Something in that text can't be sent. Try rewording it.",
-  too_many: "That's a lot of feedback for one day. Try again tomorrow.",
-  signed_out: "You're signed out. Sign in again, then send it.",
-  failed: "That didn't go through. Your words are still here, so try again.",
-};
-
-function isSent(answer: unknown): boolean {
-  return typeof answer === "object" && answer !== null && (answer as FeedbackResponse).ok === true;
-}
-
-/**
- * Why a send failed, as the form words it. Anything it doesn't know (no answer, an error page, a code from a
- * newer deploy, a proxy's own JSON) reads as `failed`, which keeps the text and offers a retry.
- */
-function problemOf(answer: unknown): FeedbackError {
-  const error = typeof answer === "object" && answer !== null ? (answer as { error?: unknown }).error : undefined;
-  return typeof error === "string" && Object.hasOwn(PROBLEM, error) ? (error as FeedbackError) : "failed";
-}
 
 /**
  * Profile's way to tell Alex about a bug, a snag, or a wish (issue 255). A row that opens into a short form in
  * place. It sends to POST /api/feedback with the screen it was opened on (the path only), and keeps the text when
- * a send fails so a retry needs no retyping. The server checks everything again (core/feedback).
+ * a send fails so a retry needs no retyping. The server checks everything again (core/feedback). The weekly ask
+ * (issue 317, _feedback-ask) sends the same way (feedback-send.ts).
  */
 export function FeedbackRow() {
   const [phase, setPhase] = useState<Phase>("closed");
@@ -64,24 +44,13 @@ export function FeedbackRow() {
     inFlight.current = true;
     setPhase("sending");
     setProblem(null);
-    let answer: unknown;
-    try {
-      const response = await fetch("/api/feedback", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, screen: screen.current }),
-      });
-      answer = await response.json();
-    } catch {
-      // No answer at all (no connection, a deploy mid-flight), or one that isn't JSON (an error page).
-      answer = null;
-    }
+    const failed = await postFeedback({ text, screen: screen.current, source: "profile" });
     inFlight.current = false;
-    if (isSent(answer)) {
+    if (failed === null) {
       setText("");
       setPhase("sent");
     } else {
-      setProblem(problemOf(answer));
+      setProblem(failed);
       setPhase("open");
     }
   }

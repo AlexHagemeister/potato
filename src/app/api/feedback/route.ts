@@ -13,7 +13,10 @@ import { handleJsonPost } from "@/lib/json-post";
 // call the new deployment's server actions, and a report about a stale app
 // is exactly the kind that must still arrive.
 //
-//   POST /api/feedback   { text: string, screen?: string }
+//   POST /api/feedback   { text: string, screen?: string, source?: "profile" | "prompt" }
+//
+// source is where it was written: Profile's row (the default) or the weekly
+// prompt (issue 317). Anything else is stored as "profile".
 //
 // 200 { ok: true }                        stored.
 // 200 { ok: false, error: "signed_out" }  no session. Nothing stored.
@@ -37,7 +40,7 @@ export async function POST(request: Request): Promise<Response> {
     const user = await getCurrentUserForRequest();
     if (!user) return { ok: false, error: "signed_out" };
     try {
-      const result = await sendFeedback(user.id, { text: fields.text, screen: fields.screen });
+      const result = await sendFeedback(user.id, { text: fields.text, screen: fields.screen, source: fields.source });
       if (result.ok) return { ok: true };
       const { error } = result;
       if (error.code === "invalid_feedback") {

@@ -16,13 +16,16 @@
 //     flag is a standing permission, not a feature waiting for release: it
 //     must never be released, since a release would show every report, and
 //     who sent it, to every account. Everyone else gets `feature_off`.
+//   - Each report keeps where it was written: Profile's row ("profile") or
+//     the weekly prompt ("prompt", issue 317, ask.ts). Anything else the
+//     caller says is "profile" (rule.ts feedbackSource).
 //   - The reports leave with the account that sent them (a cascade on the
 //     user row, core/account/delete.ts).
 //
 // createFeedback binds the rules to a flag check, a store, and the version.
 // The app binds the real ones in index.ts. Tests bind them in memory.
 import { fail, ok, validateUserId, type Result } from "../result";
-import { checkFeedbackText, FEEDBACK_PER_DAY, screenPath } from "./rule";
+import { checkFeedbackText, FEEDBACK_PER_DAY, feedbackSource, screenPath, type FeedbackSource } from "./rule";
 
 /** One report as the inbox shows it. */
 export interface FeedbackReport {
@@ -32,6 +35,8 @@ export interface FeedbackReport {
   screen: string | null;
   /** The commit the server that took the report ran, or null (a local run). */
   version: string | null;
+  /** Where it was written: Profile's row, or the weekly prompt. */
+  source: FeedbackSource;
   /** When it was sent, as an ISO string. */
   sentAt: string;
   sender: {
@@ -49,6 +54,7 @@ export interface NewFeedback {
   text: string;
   screen: string | null;
   version: string | null;
+  source: FeedbackSource;
 }
 
 export interface FeedbackStore {
@@ -78,15 +84,24 @@ export function createFeedback(deps: FeedbackDeps) {
   /**
    * Stores a report from this user. `text` and `screen` come straight from
    * the caller and are checked here: invalid text is `invalid_feedback`, and
-   * a screen that is not an in-app path is stored as null (rule.ts).
+   * a screen that is not an in-app path is stored as null, and a source other than "prompt" as "profile" (rule.ts).
    */
-  async function sendFeedback(userId: unknown, input: { text: unknown; screen?: unknown }): Promise<Result<{ id: string }>> {
+  async function sendFeedback(
+    userId: unknown,
+    input: { text: unknown; screen?: unknown; source?: unknown },
+  ): Promise<Result<{ id: string }>> {
     const user = validateUserId(userId);
     if (!user.ok) return user;
     const checked = checkFeedbackText(input.text);
     if (!checked.ok) return fail({ code: "invalid_feedback", reason: checked.reason });
     const added = await deps.store.add(
-      { userId: user.value, text: checked.text, screen: screenPath(input.screen), version: deps.version() },
+      {
+        userId: user.value,
+        text: checked.text,
+        screen: screenPath(input.screen),
+        version: deps.version(),
+        source: feedbackSource(input.source),
+      },
       FEEDBACK_PER_DAY,
     );
     if (added === "too_many") return fail({ code: "too_much_feedback" });

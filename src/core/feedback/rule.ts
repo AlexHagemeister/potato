@@ -16,6 +16,17 @@ export const FEEDBACK_COUNTER_FROM = 200;
  */
 export const FEEDBACK_PER_DAY = 20;
 
+/** Where a report was written: Profile's feedback row, or the weekly prompt (issue 317). The database allows the same two. */
+export type FeedbackSource = "profile" | "prompt";
+
+/**
+ * The source as it is stored. Anything but "prompt" is "profile": that was the only way in before the prompt, an
+ * older app's sends carry no source, and a report is never refused for where it says it was written.
+ */
+export function feedbackSource(source: unknown): FeedbackSource {
+  return source === "prompt" ? "prompt" : "profile";
+}
+
 /** The longest screen path kept. A longer one is not a path the app has, and is dropped. */
 export const MAX_SCREEN_LENGTH = 200;
 

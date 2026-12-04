@@ -63,7 +63,8 @@ function Report({ report }: { report: FeedbackReport }) {
       </p>
       <p className="mt-2 break-words whitespace-pre-wrap">{report.text}</p>
       <p className="mt-2 text-xs break-all text-muted">
-        {report.screen ?? "no screen"} · {report.version ? report.version.slice(0, 7) : "no version"}
+        {report.source === "prompt" ? "weekly ask" : "Profile"} · {report.screen ?? "no screen"} ·{" "}
+        {report.version ? report.version.slice(0, 7) : "no version"}
       </p>
     </li>
   );

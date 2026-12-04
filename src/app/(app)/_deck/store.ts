@@ -183,6 +183,8 @@ export interface DeckState {
    * put back after a failed save, or an Undo offered again, gets a new toast id but is not a sort.
    */
   sorts: number;
+  /** Seen it's sheet is open on Discover (holdReload): a sort is under way. Read only, for the feedback ask (issue 317). */
+  sheetOpen: boolean;
 }
 
 function initialState(userId: string | null, settingsKey: string | null, choice: DeckChoice = DEFAULT_DECK_CHOICE): DeckState {
@@ -198,6 +200,7 @@ function initialState(userId: string | null, settingsKey: string | null, choice:
     notice: null,
     undoing: false,
     sorts: 0,
+    sheetOpen: false,
   };
 }
 
@@ -683,6 +686,7 @@ function reloadWhenClear() {
  */
 export function holdReload(held: boolean) {
   reloadHeld = held;
+  if (state.sheetOpen !== held) set({ sheetOpen: held });
   if (held || !reloadPending) return;
   reloadPending = false;
   window.location.reload();

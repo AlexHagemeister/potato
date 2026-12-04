@@ -22,8 +22,8 @@ import {
 } from "drizzle-orm/pg-core";
 
 // The value lists live in constants.ts (see there for why). Re-exported here for server code.
-import { FRIENDSHIP_STATUSES, MEDIA_TYPES, REVIEW_VISIBILITIES, TITLE_STATUSES } from "./constants";
-export { FRIENDSHIP_STATUSES, MEDIA_TYPES, REVIEW_VISIBILITIES, TITLE_STATUSES };
+import { FEEDBACK_SOURCES, FRIENDSHIP_STATUSES, MEDIA_TYPES, REVIEW_VISIBILITIES, TITLE_STATUSES } from "./constants";
+export { FEEDBACK_SOURCES, FRIENDSHIP_STATUSES, MEDIA_TYPES, REVIEW_VISIBILITIES, TITLE_STATUSES };
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -475,7 +475,10 @@ export const profilePhotos = pgTable(
  * them (code points), the same count as core/feedback/rule.ts. screen is the
  * path of the screen the form was opened on, with no query string, or null.
  * version is the commit the server that took the report was running
- * (VERCEL_GIT_COMMIT_SHA), or null locally.
+ * (VERCEL_GIT_COMMIT_SHA), or null locally. source is where it was written:
+ * Profile's feedback row, or the weekly prompt (issue 317). Its default is
+ * 'profile', so every report from before the column, and a send from a server
+ * still running older code, reads as what it was.
  *
  * Deleting the user deletes its reports (cascade): a report can hold personal
  * things, and they leave with the account.
@@ -492,6 +495,7 @@ export const feedback = pgTable(
     text: text("text").notNull(),
     screen: text("screen"),
     version: text("version"),
+    source: text("source", { enum: FEEDBACK_SOURCES }).notNull().default("profile"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -500,6 +504,7 @@ export const feedback = pgTable(
     check("feedback_text_check", sql`char_length(${t.text}) between 1 and 2000`),
     check("feedback_screen_check", sql`${t.screen} is null or (char_length(${t.screen}) <= 200 and left(${t.screen}, 1) = '/')`),
     check("feedback_version_check", sql`${t.version} is null or char_length(${t.version}) <= 64`),
+    check("feedback_source_check", sql`${t.source} in ('profile', 'prompt')`),
   ],
 );
 
@@ -523,6 +528,19 @@ export const feedbackQuota = pgTable(
   },
   (t) => [check("feedback_quota_sent_check", sql`${t.sentInWindow} >= 0`)],
 );
+
+/**
+ * One row per user the app has asked for feedback (issue 317): the last time
+ * the weekly prompt showed. core/feedback owns it (ask.ts has the rule). No
+ * row means the app has never asked. On the server, not on the device, so
+ * "at most once a week" holds across a person's devices, like username_asks.
+ */
+export const feedbackAsks = pgTable("feedback_asks", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  askedAt: timestamp("asked_at", { withTimezone: true }).notNull(),
+});
 
 /**
  * The sort log for the Discover deck (issue 284): one row per sort made from a

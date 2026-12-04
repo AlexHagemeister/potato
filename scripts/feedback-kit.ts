@@ -73,7 +73,7 @@ export function formatReports(reports: readonly FeedbackReport[]): string[] {
     const who = report.sender.username ? `@${report.sender.username}` : (report.sender.email ?? "?");
     lines.push(
       "",
-      `--- ${report.sentAt} | ${printable(report.sender.name)} (${printable(who)}) | screen ${printable(report.screen ?? "none")} | version ${report.version ?? "none"}`,
+      `--- ${report.sentAt} | ${printable(report.sender.name)} (${printable(who)}) | from ${report.source} | screen ${printable(report.screen ?? "none")} | version ${report.version ?? "none"}`,
       ...printable(report.text)
         .split("\n")
         .map((line) => `    ${line}`),

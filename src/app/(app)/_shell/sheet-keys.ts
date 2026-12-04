@@ -26,7 +26,7 @@ export function useSheetKeys(sheetRef: RefObject<HTMLElement | null>, onClose: (
       if (e.key !== "Tab") return;
       const sheet = sheetRef.current;
       if (!sheet) return;
-      const stops = Array.from(sheet.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled])"));
+      const stops = Array.from(sheet.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])"));
       const first = stops[0];
       const last = stops[stops.length - 1];
       if (!first || !last) return;
