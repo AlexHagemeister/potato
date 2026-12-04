@@ -586,7 +586,8 @@ async function fill() {
   try {
     // A failed fetch doesn't stop later fills: the next sort or tab visit tries again.
     while (state.userId && (!state.gate || gateRecheck) && needsMore(state.queue)) {
-      // A new deal gets its seed here, once. The queue keeps it until the next new deal.
+      // A new deal gets its seed here, once, unless the page gave the first deal's (reset). The queue keeps it until
+      // the next new deal.
       if (state.queue.shuffleSeed === null) set({ queue: withShuffleSeed(state.queue, newShuffleSeed) });
       const epoch = fetchEpoch;
       const body = await fetchPage(state.queue, state.choice);
