@@ -39,8 +39,8 @@ import { Reviews } from "../../../_components/reviews";
 // The full card for one title, opened from Search, Lists, or another title's "You might also like" row. The same card and
 // the same four buttons as the deck, except on a Seen title, which shows only
 // Edit rating (issue 43), and shows the user's own rating (the status line) and the whole of their review (at the very
-// bottom of the screen), readable without opening the editor (issue 228). The other difference: the card stays on screen
-// after a tap, showing where the title now is, since there is no next card.
+// bottom of the screen, with their stars again, issue 329), readable without opening the editor (issue 228). The
+// other difference: the card stays on screen after a tap, showing where the title now is, since there is no next card.
 // Any title's screen ends with the ratings and reviews of friends who have seen it, in the same Reviews section as the
 // user's own review and below it, for an account with the `friends` flag (issue 229). The deck's cards end the same way.
 // Each button sends its save to a JSON route the moment it is tapped, in the
@@ -771,10 +771,12 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
       <SimilarRow mediaType={card.mediaType} tmdbId={card.tmdbId} />
       {/*
         Reviews go last, below everything else (Alex's ruling on PR 233), so other people's reviews join the user's
-        own here (issue 229). From `state`, not the card as loaded: a saved edit, an Undo, or Remove rating shows at once.
+        own here (issue 229), each with its stars (issue 329). From `state`, not the card as loaded: a saved edit, an
+        Undo, or Remove rating shows at once.
       */}
       <Reviews
         yours={state?.status === "seen" ? state.review : null}
+        rating={state?.status === "seen" ? state.rating : null}
         more={extra ? <ExtraReviews title={{ mediaType: card.mediaType, tmdbId: card.tmdbId }} /> : undefined}
       />
 
