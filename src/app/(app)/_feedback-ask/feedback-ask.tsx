@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { feedbackAskShows } from "@/core/feedback/ask-show";
 import { viewOf, useDeck } from "../_deck/store";
 import { useInstallState } from "../_install/store";
@@ -81,20 +81,21 @@ export function FeedbackAsk({ due, userId }: { due: boolean; userId: string }) {
   if (may && phase === "waiting") setPhase("claiming");
   if (may && phase === "claimed") setPhase("up");
 
+  const claimed = useRef(false);
   useEffect(() => {
-    if (phase !== "claiming") return;
-    let live = true;
+    // Once per page: a second claim would answer "not this week" and bury the ask the first one won.
+    if (phase !== "claiming" || claimed.current) return;
+    claimed.current = true;
+    // No cleanup: the answer must land even if this effect re-runs (React's dev double run), or the ask would stay
+    // claimed and never show. A set after the shell has gone is a no-op.
     // keepalive: the record still goes out if the app is closed right away.
     fetch("/api/feedback/asked", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true })
       .then((response) => response.json() as Promise<unknown>)
       .catch(() => null)
       .then((answer) => {
         const counts = typeof answer === "object" && answer !== null && (answer as { counts?: unknown }).counts === true;
-        if (live) setPhase(counts ? "claimed" : "done");
+        setPhase(counts ? "claimed" : "done");
       });
-    return () => {
-      live = false;
-    };
   }, [phase]);
 
   if (phase !== "up" || Sheet === null) return null;
