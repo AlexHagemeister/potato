@@ -332,8 +332,9 @@ function SearchResults({
   }
   return (
     <ul aria-label="People" className="divide-y divide-hairline overflow-hidden rounded-2xl bg-surface">
+      {/* A friend opens their lists, as in the friends list below the search. Anyone else has only the button. */}
       {view.people.map((p) => (
-        <PersonRow key={p.username} person={p} as="li">
+        <PersonRow key={p.username} person={p} as="li" href={p.relation === "friends" ? `/friends/${p.username}` : undefined}>
           <RelationButton person={p} busy={busy.has(p.username)} onAct={onAct} />
         </PersonRow>
       ))}
