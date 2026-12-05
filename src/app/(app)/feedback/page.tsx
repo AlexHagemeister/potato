@@ -6,7 +6,7 @@ import { LocalTime } from "../_components/local-time";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import { SignedOutScreen } from "../_shell/signed-out";
 
-// The feedback inbox (issue 255): what people sent from Profile, newest first. Only an account with the
+// The feedback inbox (issue 255): what people sent from Profile or the weekly ask (issue 317), newest first. Only an account with the
 // `feedback-inbox` flag reads it. For anyone else this is the Not Found screen, and core refuses the read too
 // (listFeedback answers feature_off).
 //
@@ -63,7 +63,8 @@ function Report({ report }: { report: FeedbackReport }) {
       </p>
       <p className="mt-2 break-words whitespace-pre-wrap">{report.text}</p>
       <p className="mt-2 text-xs break-all text-muted">
-        {report.screen ?? "no screen"} · {report.version ? report.version.slice(0, 7) : "no version"}
+        {report.source === "prompt" ? "weekly ask" : "Profile"} · {report.screen ?? "no screen"} ·{" "}
+        {report.version ? report.version.slice(0, 7) : "no version"}
       </p>
     </li>
   );

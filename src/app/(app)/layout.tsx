@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { askOnThisStart as feedbackAskOnThisStart, getFeedbackAskForShell } from "@/core/feedback";
 import { isFlagOn } from "@/core/flags";
 import { measure } from "@/core/timing";
 import { getIsNewAccount } from "@/core/onboarding/new-account";
@@ -6,6 +7,7 @@ import { askOnThisStart, getUsernameAskForShell } from "@/core/usernames";
 import { deployedVersion } from "@/core/version/refresh";
 import { getUnseenNotesForShell } from "@/core/whats-new";
 import { getCurrentUserForRequest } from "@/lib/current-user";
+import { FeedbackAsk } from "./_feedback-ask/feedback-ask";
 import { InstallPrompt } from "./_install/install-sheet";
 import { Onboarding } from "./_onboarding/onboarding";
 import { RefreshPrompt } from "./_refresh/refresh-prompt";
@@ -42,7 +44,9 @@ async function shell(children: ReactNode) {
   // the flag, and for one that has a username. Whether to ask, and when, is core's rule (core/usernames/ask.ts).
   // Search by pulling down (issue 252) is for an account with the `pull-search` flag: it has no Search tab, and the
   // pull's code loads for it alone (extra-shell.tsx). A failed read leaves the app as it was, Search tab included.
-  const [isNew, notes, friendsTab, asking, pullSearch] = await Promise.all([
+  // The weekly ask for feedback (issue 317) is for every account, with no flag. Core says whether it is due
+  // (core/feedback/ask.ts), and never on a start where a note shows or a username ask is due.
+  const [isNew, notes, friendsTab, asking, pullSearch, feedbackDue] = await Promise.all([
     getIsNewAccount(user.id),
     getUnseenNotesForShell(user.id),
     isFlagOn(user.id, "friends").catch((error: unknown) => {
@@ -54,8 +58,10 @@ async function shell(children: ReactNode) {
       console.error("shell: the pull-search flag could not be read:", error);
       return false;
     }),
+    getFeedbackAskForShell(user.id),
   ]);
   const ask = askOnThisStart(asking.ask, { noteShowing: notes.length > 0 });
+  const askFeedback = feedbackAskOnThisStart(feedbackDue, { noteShowing: notes.length > 0, usernameAsking: ask !== null });
 
   return (
     <div className="app-shell fixed inset-0 flex flex-col">
@@ -77,6 +83,9 @@ async function shell(children: ReactNode) {
       <WhatsNew userId={user.id} notes={notes} />
       <ExtraLayer userId={user.id} initial={ask} over={asking.settled} />
       <Onboarding key={user.id} userId={user.id} isNew={isNew} />
+      {/* The weekly ask for feedback (issue 317) waits for all of the above, and comes up only on Discover between
+          cards (core/feedback/ask-show.ts). Keyed per user: its answer is kept for the page load. */}
+      <FeedbackAsk key={`feedback-ask:${user.id}`} userId={user.id} due={askFeedback} />
       <InstallPrompt />
     </div>
   );

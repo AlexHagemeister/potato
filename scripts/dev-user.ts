@@ -1,7 +1,7 @@
 // The walk kit: manage a per-agent test user in potato_dev (issue 59).
 //
 //   bun run dev:user show  <slug>   count the user's rows
-//   bun run dev:user reset <slug>   delete its title rows, settings, username, username ask, Friends name and requests, photo, closed What's-new notes, feedback, and Discover sort log
+//   bun run dev:user reset <slug>   delete its title rows, settings, username, username ask, Friends name and requests, photo, closed What's-new notes, feedback, feedback ask, and Discover sort log
 //   bun run dev:user seed  <slug>   write two titles to each list (overwrites rows for those titles)
 //   bun run dev:user delete <slug>  delete the user and everything it owns, its photo's blobs included
 //
@@ -48,7 +48,7 @@ const blobToken = parseEnv(readFileSync(ENV_FILE, "utf8")).BLOB_READ_WRITE_TOKEN
 process.env.BLOB_READ_WRITE_TOKEN = blobToken;
 
 const { getDb } = await import("../src/db/client");
-const { deckSortEvents, feedback, feedbackQuota, friendProfiles, friendships, profilePhotos, titleStatus, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
+const { deckSortEvents, feedback, feedbackAsks, feedbackQuota, friendProfiles, friendships, profilePhotos, titleStatus, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
 const { deleteAllPhotosOf } = await import("../src/core/photos");
 const { deleteAccount } = await import("../src/core/account/delete");
 const { skipUntilFrom } = await import("../src/core/deck/constants");
@@ -100,6 +100,7 @@ async function show(userId: string): Promise<void> {
     .where(eq(friendProfiles.userId, userId));
   const photo = await db.select({ photoId: profilePhotos.photoId }).from(profilePhotos).where(eq(profilePhotos.userId, userId));
   const reports = await db.select({ id: feedback.id }).from(feedback).where(eq(feedback.userId, userId));
+  const feedbackAsked = await db.select({ askedAt: feedbackAsks.askedAt }).from(feedbackAsks).where(eq(feedbackAsks.userId, userId));
   const sortsLogged = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(deckSortEvents)
@@ -121,7 +122,7 @@ async function show(userId: string): Promise<void> {
       `photo ${photo[0]?.photoId ? "set" : "none"}; ` +
       `friends ${friendCount}, requests in ${incoming}, requests out ${outgoing}; ` +
       `What's-new notes closed ${closedNotes.length}; ` +
-      `feedback sent ${reports.length}; ` +
+      `feedback sent ${reports.length}, last asked for some ${feedbackAsked[0]?.askedAt.toISOString() ?? "never"}; ` +
       `Discover sorts logged ${sortsLogged[0]?.n ?? 0}`,
   );
 }
@@ -180,6 +181,9 @@ switch (target.command) {
     // Its feedback and its count for the day too (issue 255), so a walk that hit the daily cap can send again.
     const reports = await db.delete(feedback).where(eq(feedback.userId, userId)).returning({ id: feedback.id });
     await db.delete(feedbackQuota).where(eq(feedbackQuota.userId, userId));
+    // When the app last asked it for feedback too (issue 317), as if it never had. The ask is then due again only for an
+    // account past its first week with enough titles sorted (core/feedback/ask.ts), so a reset test user is not.
+    const feedbackAskRows = await db.delete(feedbackAsks).where(eq(feedbackAsks.userId, userId)).returning({ userId: feedbackAsks.userId });
     // Its Discover sort log too (issue 284), so a walk's checks of the log start from none.
     const sortsLogged = await db.delete(deckSortEvents).where(eq(deckSortEvents.userId, userId)).returning({ id: deckSortEvents.id });
     console.log(
@@ -187,6 +191,7 @@ switch (target.command) {
         `${profiles.length} Friends profile, ${pairRows.length} requests and friendships, ` +
         `${photoRows.length} photo row and ${photoBlobs} photo blobs, ` +
         `${notes.length} closed What's-new notes, ${reports.length} feedback reports with the day's count, ` +
+        `${feedbackAskRows.length} feedback ask, ` +
         `and ${sortsLogged.length} logged Discover sorts`,
     );
     await show(userId);

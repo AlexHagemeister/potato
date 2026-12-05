@@ -5,12 +5,14 @@ import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from "../pg-error";
 import type { FeedbackReport, FeedbackStore } from "./feedback";
+import { feedbackSource } from "./rule";
 
 interface ReportRow {
   id: string;
   text: string;
   screen: string | null;
   version: string | null;
+  source: string;
   created_at: Date | string;
   name: string;
   username: string | null;
@@ -39,8 +41,8 @@ export const postgresFeedbackStore: FeedbackStore = {
           where q.window_started_at <= now() - interval '1 day' or q.sent_in_window < ${max}
           returning q.user_id
         )
-        insert into feedback (user_id, text, screen, version)
-        select user_id, ${report.text}, ${report.screen}, ${report.version} from counted
+        insert into feedback (user_id, text, screen, version, source)
+        select user_id, ${report.text}, ${report.screen}, ${report.version}, ${report.source} from counted
         returning id`);
       const row = result.rows[0] as { id: string } | undefined;
       return row ? { id: row.id } : "too_many";
@@ -54,7 +56,7 @@ export const postgresFeedbackStore: FeedbackStore = {
     // The name friends see when the sender set one, else the Google name. The
     // email only when there is no username to tell the sender by.
     const result = await getDb().execute(sql`
-      select f.id, f.text, f.screen, f.version, f.created_at,
+      select f.id, f.text, f.screen, f.version, f.source, f.created_at,
         coalesce(fp.display_name, u.name) as name,
         un.username,
         case when un.username is null then u.email end as email
@@ -70,6 +72,7 @@ export const postgresFeedbackStore: FeedbackStore = {
         text: row.text,
         screen: row.screen,
         version: row.version,
+        source: feedbackSource(row.source),
         sentAt: new Date(row.created_at).toISOString(),
         sender: { name: row.name, username: row.username, email: row.email },
       }),

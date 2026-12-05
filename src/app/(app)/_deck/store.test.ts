@@ -1144,6 +1144,7 @@ describe("a resume keeps what the screen shows until an answer replaces it", () 
     });
     afterEach(() => {
       store.holdReload(false);
+      store.holdReload(false, "feedback-ask");
       if (!hadWindow) delete (globalThis as { window?: unknown }).window;
     });
 
@@ -1163,6 +1164,28 @@ describe("a resume keeps what the screen shows until an answer replaces it", () 
       // The held reload runs once.
       store.holdReload(true);
       store.holdReload(false);
+      expect(reloads).toBe(1);
+    });
+
+    test("the feedback ask with words typed holds it too, without reading as a sort under way (issue 317)", async () => {
+      store.holdReload(true, "feedback-ask");
+      expect(snapshot().sheetOpen).toBe(false);
+      store.resumeDeck();
+      await settle();
+      expect(reloads).toBe(0);
+      store.holdReload(false, "feedback-ask");
+      expect(reloads).toBe(1);
+    });
+
+    test("waits until the last sheet holding it lets go", async () => {
+      store.holdReload(true);
+      store.holdReload(true, "feedback-ask");
+      store.resumeDeck();
+      await settle();
+      store.holdReload(false);
+      expect(snapshot().sheetOpen).toBe(false);
+      expect(reloads).toBe(0);
+      store.holdReload(false, "feedback-ask");
       expect(reloads).toBe(1);
     });
   });

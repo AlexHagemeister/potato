@@ -183,6 +183,8 @@ export interface DeckState {
    * put back after a failed save, or an Undo offered again, gets a new toast id but is not a sort.
    */
   sorts: number;
+  /** Seen it's sheet is open on Discover (holdReload): a sort is under way. Read only, for the feedback ask (issue 317). */
+  sheetOpen: boolean;
 }
 
 function initialState(userId: string | null, settingsKey: string | null, choice: DeckChoice = DEFAULT_DECK_CHOICE): DeckState {
@@ -198,6 +200,7 @@ function initialState(userId: string | null, settingsKey: string | null, choice:
     notice: null,
     undoing: false,
     sorts: 0,
+    sheetOpen: false,
   };
 }
 
@@ -213,8 +216,8 @@ let filling = false;
  * it: a page of cards, or a gate again. A failed answer leaves it.
  */
 let gateRecheck = false;
-/** A sheet with the user's input is open on Discover (holdReload), so a signed-out answer must not reload yet. */
-let reloadHeld = false;
+/** Sheets holding the user's input (holdReload), so a signed-out answer must not reload yet. */
+const reloadHolders = new Set<ReloadHolder>();
 /** A signed-out answer came while the reload was held. The reload runs when the hold ends. */
 let reloadPending = false;
 let lastSort: LastSort | null = null;
@@ -670,20 +673,27 @@ async function fill() {
  * Meanwhile the sheet's Save answers that the user is signed out, with the review still there to copy.
  */
 function reloadWhenClear() {
-  if (reloadHeld) {
+  if (reloadHolders.size > 0) {
     reloadPending = true;
     return;
   }
   window.location.reload();
 }
 
+/** Who holds the reload: Discover's Seen it sheet, or the weekly feedback ask with words typed in it (issue 317). */
+export type ReloadHolder = "seen" | "feedback-ask";
+
 /**
- * Discover's Seen it sheet opened (true) or closed (false). While it is open a signed-out answer does not reload
- * the page (reloadWhenClear). When it closes, a reload held meanwhile runs.
+ * A sheet holding the user's input opened (true) or closed (false): Discover's Seen it sheet by default. While any
+ * holds it, a signed-out answer does not reload the page (reloadWhenClear). When the last lets go, a reload held
+ * meanwhile runs.
  */
-export function holdReload(held: boolean) {
-  reloadHeld = held;
-  if (held || !reloadPending) return;
+export function holdReload(held: boolean, by: ReloadHolder = "seen") {
+  if (held) reloadHolders.add(by);
+  else reloadHolders.delete(by);
+  const seenOpen = reloadHolders.has("seen");
+  if (state.sheetOpen !== seenOpen) set({ sheetOpen: seenOpen });
+  if (reloadHolders.size > 0 || !reloadPending) return;
   reloadPending = false;
   window.location.reload();
 }
