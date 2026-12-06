@@ -3,60 +3,42 @@
 import type { ReactNode } from "react";
 import type { SortKind } from "./saves";
 
-const iconProps = {
-  width: 24,
-  height: 24,
-  viewBox: "0 0 24 24",
-  fill: "none",
-  stroke: "currentColor",
-  strokeWidth: 2,
-  strokeLinecap: "round" as const,
-  strokeLinejoin: "round" as const,
-  "aria-hidden": true,
+/** The four buttons' marks, also drawn on a card as it leaves (sort-ghost.tsx). */
+const PATHS: Record<SortKind, ReactNode> = {
+  pass: <path d="M6 6l12 12M18 6L6 18" />,
+  skip: <path d="M5 12h12M13 7l5 5-5 5" />,
+  watchlist: <path d="M12 5v14M5 12h14" />,
+  seen: (
+    <>
+      <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="2.75" />
+    </>
+  ),
 };
 
-const BUTTONS: { kind: SortKind; label: string; icon: ReactNode; tone: string }[] = [
-  {
-    kind: "pass",
-    label: "Pass",
-    tone: "text-foreground",
-    icon: (
-      <svg {...iconProps}>
-        <path d="M6 6l12 12M18 6L6 18" />
-      </svg>
-    ),
-  },
-  {
-    kind: "skip",
-    label: "Skip",
-    tone: "text-foreground",
-    icon: (
-      <svg {...iconProps}>
-        <path d="M5 12h12M13 7l5 5-5 5" />
-      </svg>
-    ),
-  },
-  {
-    kind: "watchlist",
-    label: "Watchlist",
-    tone: "text-accent",
-    icon: (
-      <svg {...iconProps}>
-        <path d="M12 5v14M5 12h14" />
-      </svg>
-    ),
-  },
-  {
-    kind: "seen",
-    label: "Seen it",
-    tone: "text-foreground",
-    icon: (
-      <svg {...iconProps}>
-        <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
-        <circle cx="12" cy="12" r="2.75" />
-      </svg>
-    ),
-  },
+export function SortIcon({ kind, size = 24, strokeWidth = 2 }: { kind: SortKind; size?: number; strokeWidth?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      {PATHS[kind]}
+    </svg>
+  );
+}
+
+const BUTTONS: { kind: SortKind; label: string; tone: string }[] = [
+  { kind: "pass", label: "Pass", tone: "text-foreground" },
+  { kind: "skip", label: "Skip", tone: "text-foreground" },
+  { kind: "watchlist", label: "Watchlist", tone: "text-accent" },
+  { kind: "seen", label: "Seen it", tone: "text-foreground" },
 ];
 
 /**
@@ -88,7 +70,7 @@ export function DeckButtons({
               pressed ? "bg-accent/15 ring-1 ring-accent/60 disabled:opacity-100" : "bg-surface-raised"
             } ${b.tone}`}
           >
-            {b.icon}
+            <SortIcon kind={b.kind} />
             <span className="text-foreground">{b.label}</span>
           </button>
         );

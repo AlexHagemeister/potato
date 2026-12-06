@@ -14,7 +14,8 @@ import { useLayoutEffect, useState, type RefObject } from "react";
  *   the card fades in quickly, crossfading with whatever of the stack had shown.
  * - Reduced motion: a short crossfade.
  *
- * Only the arrival after a wait changes. A card after a sort, an error, and the end states cut as before.
+ * Only the arrival after a wait is this file's. A card after a sort arrives with the sort's motion (sort-motion.ts),
+ * which stands aside while a handoff runs. An error and the end states cut as before.
  *
  * The loading card stays the same element through its exit: it is rendered from a slot in the deck that outlives the
  * wait (`slotKey`), and on the handoff the slot only becomes an overlay. A remount would restart its one-second delay
@@ -42,8 +43,9 @@ export type HandoffState = { wasLoading: boolean; run: number; hand: Handoff | n
 /**
  * The handoff's state for this render, from the last one: a wait ending on a card starts a handoff for that card, a new
  * wait drops it and counts a new run, and a handoff whose card is no longer on top is dropped for good. So a sort
- * during the handoff shows the next card with the usual cut, and that card coming back (an Undo, a failed save) cuts
- * too, instead of replaying the handoff. Returns `prev` itself when nothing changes.
+ * during the handoff shows the next card with a sort's own motion, and that card coming back (an Undo, a failed save)
+ * comes back with that motion too (sort-motion.ts), instead of replaying the handoff. Returns `prev` itself when nothing
+ * changes.
  */
 export function adjustHandoff(prev: HandoffState, loading: boolean, cardKey: string | null): HandoffState {
   if (loading !== prev.wasLoading) {
