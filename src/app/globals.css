@@ -738,7 +738,9 @@ img {
   box-shadow: 0 24px 40px -16px rgb(0 0 0 / 0.85);
   transform-origin: 50% 60%;
   will-change: transform, opacity;
-  animation: 0.36s both;
+  /* Longhands: a shorthand with no name compiles to `animation: none`, and the fill would be lost. */
+  animation-duration: 0.36s;
+  animation-fill-mode: both;
 }
 
 .sort-ghost-tint {
