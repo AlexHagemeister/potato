@@ -894,7 +894,8 @@ img {
     transform: scale(1.04);
     animation-timing-function: cubic-bezier(0.5, 0, 0.75, 0.3);
   }
-  70% {
+  /* Fades sooner than the others: it rises under the controls row, so it is gone before an edge would show. */
+  45% {
     opacity: 1;
   }
   100% {

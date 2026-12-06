@@ -16,7 +16,7 @@ describe("the handoff from the loading card to the card", () => {
     expect(arrived.hand).toEqual({ key: "a", step: "hold" });
   });
 
-  test("a sort during the handoff, then Undo: the card comes back with a cut, not the handoff again", () => {
+  test("a sort during the handoff, then Undo: the card comes back without the handoff again", () => {
     const states = play(["loading", "a", "b", "a"]);
     expect(states[2].hand).toBeNull();
     expect(states[3].hand).toBeNull();

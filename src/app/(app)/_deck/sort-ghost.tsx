@@ -42,7 +42,7 @@ function SortGhost({ ghost, onDone }: { ghost: Ghost; onDone: (id: number) => vo
     >
       {ghost.posterUrl ? (
         // eslint-disable-next-line @next/next/no-img-element -- the same TMDB poster the card showed, already loaded
-        <img src={ghost.posterUrl} alt="" className="h-full w-full rounded-2xl bg-surface object-cover" />
+        <img src={ghost.posterUrl} alt="" decoding="sync" className="h-full w-full rounded-2xl bg-surface object-cover" />
       ) : (
         <div className="flex h-full w-full items-center justify-center rounded-2xl bg-surface p-6 text-center text-xl font-semibold text-muted">
           {ghost.title}
