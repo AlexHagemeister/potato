@@ -14,7 +14,8 @@ import { useLayoutEffect, useState, type RefObject } from "react";
  *   the card fades in quickly, crossfading with whatever of the stack had shown.
  * - Reduced motion: a short crossfade.
  *
- * Only the arrival after a wait changes. A card after a sort, an error, and the end states cut as before.
+ * Only the arrival after a wait is this file's. A card after a sort arrives with the sort's motion (sort-motion.ts),
+ * which stands aside while a handoff runs. An error and the end states cut as before.
  *
  * The loading card stays the same element through its exit: it is rendered from a slot in the deck that outlives the
  * wait (`slotKey`), and on the handoff the slot only becomes an overlay. A remount would restart its one-second delay

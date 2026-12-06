@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Screen } from "../_shell/screen";
 import type { SortKind } from "./saves";
 import { CardView } from "./card-view";
@@ -11,6 +11,8 @@ import { useDeckHandoff } from "./deck-handoff";
 import { ExtraNote, ExtraReviews } from "../_components/extra-reviews";
 import { Reviews } from "../_components/reviews";
 import { DeckButtons } from "./deck-buttons";
+import { SortGhosts } from "./sort-ghost";
+import { depart, finish, initialMotion, settle } from "./sort-motion";
 import { RatingSheet } from "../_components/rating-sheet";
 import { FilterControl } from "../_components/filter-control";
 import { ModePicker } from "./mode-picker";
@@ -202,6 +204,11 @@ export function Deck({
   const notice = seenCard ? null : state.notice;
   const top = useRef<HTMLDivElement>(null);
   const sheetOpen = seenCard !== null;
+  /** The card the Seen it sheet is open for now, for a save that answers late (its own `seenCard` may be closed). */
+  const openSheet = useRef<DeckPageCard | null>(null);
+  useEffect(() => {
+    openSheet.current = seenCard;
+  }, [seenCard]);
 
   // Read when the deck starts, not a reason to start it again: only a deck starting for a user takes it.
   const firstSeedRef = useRef(firstSeed);
@@ -237,12 +244,29 @@ export function Deck({
     top.current?.closest("main")?.scrollTo({ top: 0 });
   }, [key]);
 
+  // A sort's motion (sort-motion.ts): settled while rendering, so the frame where the next card first shows already
+  // holds its motion, after the handoff above has settled for this render.
+  const topKey = card ? titleKey(card) : null;
+  const [motionState, setMotion] = useState(() => initialMotion(topKey));
+  const motion = settle(motionState, topKey, handoff.step !== null);
+  if (motion !== motionState) setMotion(motion);
+  const arrival = motion.arrival && motion.arrival.key === topKey ? motion.arrival.from : undefined;
+  const ghostDone = useCallback((id: number) => setMotion((m) => finish(m, id)), []);
+  /** The card leaves as a ghost with the mark of `kind`. Called beside the sort itself, never in its way. */
+  function leave(left: DeckPageCard, kind: SortKind, rating: number | null = null) {
+    const ghost = { key: titleKey(left), kind, posterUrl: left.posterUrl, title: left.title, rating };
+    setMotion((m) => depart(m, ghost));
+  }
+
   function onTap(kind: SortKind) {
     if (!card) return;
     if (kind === "seen") {
       seenOpened.current = {};
       setSeenCard(card);
-    } else sortCard(kind, card);
+    } else {
+      leave(card, kind);
+      sortCard(kind, card);
+    }
   }
 
   return (
@@ -283,6 +307,8 @@ export function Deck({
         it becomes an overlay under the card for the handoff, then goes (deck-handoff.tsx).
       */}
       <div ref={stage} data-slot="deck-stage" data-handoff={handoff.step ?? undefined} className="relative">
+        {/* First in the stage, so the handoff's rules for what follows the card frame never reach it. */}
+        <SortGhosts ghosts={motion.ghosts} onDone={ghostDone} />
         {handoff.showLoading && (
           <div
             key={handoff.slotKey}
@@ -298,9 +324,10 @@ export function Deck({
             {/*
               A frame around the card, not keyed by it, so it stays from card to card. A layer of the shell can sit in
               it over the top of the poster and scroll with the card, clear of the title, the IMDb rating, and the four
-              buttons (_shell/extra-layer.tsx). It adds nothing to the layout.
+              buttons (_shell/extra-layer.tsx). It adds nothing to the layout. `data-arrive` plays how the card on top
+              arrives after a sort (sort-motion.ts, globals.css).
             */}
-            <div data-slot="card-frame" className="relative">
+            <div data-slot="card-frame" data-arrive={arrival} className="relative">
               <CardView key={titleKey(card)} card={card} />
             </div>
             {/*
@@ -343,14 +370,19 @@ export function Deck({
                 // The save landed after its wait ran out. The card has left the deck, so its sheet closes, unless
                 // another Save from it is still waiting for its own answer, which the sheet then shows, or the rating
                 // or review was changed since that Save: then the sheet stays open, so nothing typed is dropped.
-                if (late === null && seenWaits.current === 0 && seenEdits.current === edits) {
-                  setSeenCard((open) => (open === seenCard ? null : open));
+                if (late === null && seenWaits.current === 0 && seenEdits.current === edits && openSheet.current === seenCard) {
+                  leave(seenCard, "seen", rating);
+                  setSeenCard(null);
                 }
               },
               seenOpened.current,
             );
             seenWaits.current--;
-            if (!error) setSeenCard(null);
+            if (!error) {
+              // The card leaves as the sheet closes: Seen it's motion plays after the save, not when the sheet opens.
+              leave(seenCard, "seen", rating);
+              setSeenCard(null);
+            }
             return error;
           }}
           onEdit={() => seenEdits.current++}
