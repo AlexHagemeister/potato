@@ -20,7 +20,9 @@
 // exceed ms. The two can overlap each other, so dbMs + tmdbMs can exceed ms.
 // - dbMs: each Neon HTTP query, from sending it until its response headers
 //   arrive (the driver reads the short body after that, uncounted). The TMDB
-//   cache's reads and writes are queries, so they count here, never in tmdbMs.
+//   cache's reads are queries, so they count here, never in tmdbMs. On the
+//   deck its writes land after the response (issue 291), after the line is
+//   printed, so a deck line counts none of them.
 //   Queries over Neon's WebSocket Pool (withTransaction) are not counted; the
 //   deck and the shell send none.
 // - tmdbMs: each request to TMDB's API, body read and any retry with its
