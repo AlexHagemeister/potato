@@ -62,7 +62,15 @@ export interface TmdbClientOptions {
   maxRetries?: number;
   /** Where titles' facts are kept (title_facts in the app). Defaults to memory. */
   facts?: TitleFactsStore;
+  /**
+   * How a cache write is run (issue 291). Given the write, it may put it off until after the response, as long as the
+   * write still runs. Defaults to awaiting the write where it happens (scripts, crons, tests).
+   */
+  defer?: DeferWrite;
 }
+
+/** Runs a cache write now and resolves when it is done, or hands it on to run later and resolves at once. */
+export type DeferWrite = (write: () => Promise<void>) => void | Promise<void>;
 
 export type TmdbClient = ReturnType<typeof createTmdbClient>;
 
@@ -108,6 +116,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     maxRetries: options.maxRetries,
   };
   const cache = options.cache;
+  const defer: DeferWrite = options.defer ?? ((write) => write());
 
   const cacheKey = (kind: string, pathWithQuery: string) => `tmdb:v${TMDB_CACHE_VERSION}:${kind}:${pathWithQuery}`;
 
@@ -147,12 +156,16 @@ export function createTmdbClient(options: TmdbClientOptions) {
     return entry?.fresh ? entry.data : undefined;
   }
 
+  /** Stores an entry through `defer`, so it may land after the response. A failed write is only a warning. */
   async function writeCache(key: string, data: unknown, ttlMs: number): Promise<void> {
-    try {
-      await cache.set(key, data, new Date(now().getTime() + ttlMs));
-    } catch (err) {
-      console.warn(`tmdb cache write failed for ${key}:`, err);
-    }
+    const expiresAt = new Date(now().getTime() + ttlMs);
+    await defer(async () => {
+      try {
+        await cache.set(key, data, expiresAt);
+      } catch (err) {
+        console.warn(`tmdb cache write failed for ${key}:`, err);
+      }
+    });
   }
 
   /** Cache-through GET. A 404 resolves to null and is not cached. */
@@ -752,10 +765,10 @@ export function createTmdbClient(options: TmdbClientOptions) {
 }
 
 /** A client using TMDB_API_READ_TOKEN from the environment. */
-export function createTmdbClientFromEnv(cache: CacheStore, fetchFn?: FetchFn, facts?: TitleFactsStore): TmdbClient {
+export function createTmdbClientFromEnv(cache: CacheStore, fetchFn?: FetchFn, facts?: TitleFactsStore, defer?: DeferWrite): TmdbClient {
   const token = process.env.TMDB_API_READ_TOKEN;
   if (!token) throw new Error("TMDB_API_READ_TOKEN is not set");
-  return createTmdbClient({ token, cache, fetch: fetchFn, facts });
+  return createTmdbClient({ token, cache, fetch: fetchFn, facts, defer });
 }
 
 function poolParams(pool: DiscoverPool): Params {

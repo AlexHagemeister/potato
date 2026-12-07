@@ -175,6 +175,68 @@ describe("getTitleDetails", () => {
   });
 });
 
+describe("cache writes (issue 291)", () => {
+  /** A cache whose writes wait until release() is called. `entered` resolves when the first write starts. */
+  function slowCache(failWrites = false) {
+    const store = new MemoryCacheStore();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => (entered = resolve));
+    const cache: CacheStore = {
+      get: (key) => store.get(key),
+      set: async (key, data, expiresAt) => {
+        entered();
+        await gate;
+        if (failWrites) throw new Error("db down");
+        await store.set(key, data, expiresAt);
+      },
+    };
+    return { store, cache, release, started };
+  }
+
+  test("with a deferrer, a miss answers before its write lands, and the write lands when the deferred work runs", async () => {
+    const { store, cache, release } = slowCache();
+    const scripted = scriptedFetch({ "/movie/603": json(matrixDetails) });
+    const deferred: (() => Promise<void>)[] = [];
+    const client = createTmdbClient({ token: "t", cache, fetch: scripted.fetch, defer: (write) => void deferred.push(write) });
+    const d = await client.getTitleDetails("movie", 603);
+    expect(d?.title).toBe("The Matrix");
+    expect(store.size).toBe(0);
+    expect(deferred).toHaveLength(2); // details and providers
+    const running = Promise.all(deferred.map((write) => write()));
+    release();
+    await running;
+    expect(store.size).toBe(2);
+    await client.getTitleDetails("movie", 603);
+    expect(scripted.calls).toHaveLength(1); // the second read is a hit
+  });
+
+  test("without a deferrer, a miss waits for its write (scripts, crons, tests)", async () => {
+    const { store, cache, release, started } = slowCache();
+    const scripted = scriptedFetch({ "/movie/603": json(matrixDetails) });
+    const client = createTmdbClient({ token: "t", cache, fetch: scripted.fetch });
+    let answered = false;
+    const read = client.getTitleDetails("movie", 603).then(() => (answered = true));
+    await started;
+    await Bun.sleep(10);
+    expect(answered).toBe(false);
+    release();
+    await read;
+    expect(store.size).toBe(2);
+  });
+
+  test("a deferred write that fails is only a warning: it resolves, never rejects", async () => {
+    const { cache, release } = slowCache(true);
+    const scripted = scriptedFetch({ "/movie/603": json(matrixDetails) });
+    const deferred: (() => Promise<void>)[] = [];
+    const client = createTmdbClient({ token: "t", cache, fetch: scripted.fetch, defer: (write) => void deferred.push(write) });
+    await client.getTitleDetails("movie", 603);
+    release();
+    await quietly(() => Promise.all(deferred.map((write) => write())));
+  });
+});
+
 describe("HTTP 429 and errors", () => {
   test("only a 4xx about the request itself is a permanent failure", () => {
     const at = (code: number) => isPermanentTmdbFailure(new TmdbError("x", code, "/p"));

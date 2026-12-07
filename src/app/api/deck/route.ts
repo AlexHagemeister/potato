@@ -1,7 +1,9 @@
 import { getDeck, type DeckPage } from "@/core/deck-service";
 import { deckChoiceFromParams, toDeckFilters } from "@/core/filters";
 import { measure } from "@/core/timing";
+import { withDeferredCacheWrites } from "@/core/tmdb";
 import type { DiscoveryMode } from "@/core/types";
+import { deferAfterResponse } from "@/lib/after-response";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 
 // One page of the signed-in user's deck, for the Discover screen. Thin glue
@@ -36,8 +38,11 @@ function reply(body: DeckResponse, status: number): Response {
 }
 
 // Each call prints one timing line (src/core/timing, issue 292), the session read and every refusal included.
+// TMDB cache writes land after the response (issue 291), so a cold deal doesn't wait on them.
 export function GET(request: Request): Promise<Response> {
-  return measure("deck", () => deckPage(request), { status: (response) => response.status });
+  return measure("deck", () => withDeferredCacheWrites(deferAfterResponse, () => deckPage(request)), {
+    status: (response) => response.status,
+  });
 }
 
 async function deckPage(request: Request): Promise<Response> {
