@@ -664,7 +664,7 @@ describe("saves under way, reloads, and filter loads (issues 156, 167, 168)", ()
     const userId = newUser();
     seed(userId);
     const before = savesStartedCount();
-    // The kept rows take it (the card then asks for no refresh).
+    // The kept rows take it (the card then marks nothing stale).
     expect(applyTitleChange(OTHER_MOVIE, record(OTHER_MOVIE, "passed"))).toBe(true);
     expect(savesStartedCount()).toBe(before + 1);
     // They can't take it (not shown, no dropped row): it counts too.
@@ -759,7 +759,7 @@ describe("a list sorted by a value a row may not carry (an IMDb sort)", () => {
     expect(showMoved(lists, lists.passed.rows[0], "watchlist")).toBe(lists);
   });
 
-  test("a title card's change it can't place is refused, so the card refreshes Lists", () => {
+  test("a title card's change it can't place is refused, so the card marks Lists stale", () => {
     const userId = newUser();
     seed(userId, imdbLists());
     const started = savesStartedCount();
