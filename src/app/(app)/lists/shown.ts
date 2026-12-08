@@ -102,8 +102,8 @@ export function seedShown(renderId: string, from: Shown) {
 }
 
 /*
- * The Lists screen's own saves (issues 137 and 98). A fresh server render of Lists (the Lists tab, a refresh, Back
- * after a card's refresh) can have read the lists before one of them reached the server, or before it answered. Its
+ * The Lists screen's own saves (issues 137 and 98). A fresh server render of Lists (the Lists tab, a refresh, a reload
+ * of the page) can have read the lists before one of them reached the server, or before it answered. Its
  * rows would then show the title where it was before the save, until a reload, while the server holds the save. So
  * the rows of a fresh render take the saves it may be older than:
  *
@@ -388,10 +388,10 @@ export function showMoved(lists: Lists, row: ListRow, to: "watchlist" | "passed"
  * Back opens on the rating and review the card saved. Core decides where the row goes (applyTitleRecord). False when
  * the kept rows neither show the title nor hold a row they dropped for it under the filters they have now, or the row's
  * place in its list's order needs a value it doesn't carry (placeTitleRecord's `unplaced`), so they couldn't take the
- * change: the card then refreshes Lists instead.
+ * change: the card then marks Lists stale instead (markListsStale), so it reads the server when it next mounts.
  *
  * It counts as a change a reload under way can be older than, whether or not the kept rows took it (issue 167): that
- * reload's rows would undo it on screen, and with nothing left to correct them, since the card asks for no refresh
+ * reload's rows would undo it on screen, and with nothing left to correct them, since the card marks nothing stale
  * when the rows took it.
  */
 export function applyTitleChange(ref: TitleId, record: TitleRecord | null): boolean {
