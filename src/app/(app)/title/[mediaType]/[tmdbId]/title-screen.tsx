@@ -14,8 +14,8 @@ import { CardView } from "../../../_deck/card-view";
 import { DeckButtons } from "../../../_deck/deck-buttons";
 import { NoticePill, UndoPill } from "../../../_components/toast-pills";
 import { Screen } from "../../../_shell/screen";
-import { startTitleChange } from "../../../library-changes";
-import { applyTitleChange, getLiveReload, listsStale, markListsStale } from "../../../lists/shown";
+import { getPendingTitles, startTitleChange } from "../../../library-changes";
+import { applyTitleChange, getLiveReload, markListsStale } from "../../../lists/shown";
 import {
   bounded,
   cardSort,
@@ -202,25 +202,34 @@ function showsAsOpened(state: CardUserState | null, shown: EditShown): boolean {
 const onLists = () => window.location.pathname === "/lists";
 
 /**
- * A change the Lists rows kept on the phone couldn't take: Lists reads the server when it next mounts (Back, or the
- * Lists tab), or now if it is the screen showing, which it can be only once the card has left (a save that settled
- * after Back). Its reload clears the mark when it lands, so a failed one leaves it for the next mount.
+ * A change to `ref` the Lists rows kept on the phone couldn't take: Lists reads the server when it next mounts (Back,
+ * or the Lists tab), or now if it is the screen showing, which it can be only once the card has left (a save that
+ * settled after Back). A Lists screen that came up while the write was still marked on its way reads again itself
+ * once it settles (lists-screen's catch-up), so it is asked only when the mark has run out (MARK_MS). Its reload
+ * clears the mark when it lands, so a failed one leaves it for the next mount.
  */
-function listsMissed() {
+function listsMissed(key: string) {
   markListsStale();
-  if (onLists()) getLiveReload()?.();
+  if (onLists() && !getPendingTitles().has(key)) getLiveReload()?.();
 }
 
 /**
- * Titles whose card saw a write land, by title key: the next card mounted for the title reads its row again (issue
- * 265). A card kept for Back (or the browser's Forward) mounts from the router's copy, which holds the title as it
+ * Titles whose card saw a write land, by title key, with the row the write left (undefined when a refusal couldn't
+ * read it): a card for the title that the router brings back from its copy starts from that row and reads it again
+ * to confirm (issue 265). A card kept for Back (or the browser's Forward) mounts from the router's copy, which holds the title as it
  * was when that copy was read, older than the write. The card that left doesn't refresh the router to fix that: a
  * refresh also empties the router's cache of every screen kept for Back, and with no connection the next Back then
  * lands on the browser's own offline page (issues 198, 265, 269). Each kept screen reads for itself instead: a card
  * here, Lists when marked stale (lists/shown.ts), Search and a "You might also like" row when a write settles
  * (library-changes), Discover's deck when it comes back.
  */
-const readOnReturn = new Set<string>();
+const readOnReturn = new Map<string, TitleRecord | null | undefined>();
+
+/**
+ * The cards already shown on this page, by the server render's own object. The router hands Back and Forward the
+ * same object it kept, and a fresh render brings a new one, which already holds the title as the server has it.
+ */
+const cardsShown = new WeakSet<Card>();
 
 /**
  * `extra`: the account has more for the Reviews section than its own review (the server decides, per request). The
@@ -229,8 +238,17 @@ const readOnReturn = new Set<string>();
 export function TitleScreen({ card, extra = false, backTo = "/search" }: { card: Card; extra?: boolean; backTo?: "/" | "/search" }) {
   const router = useRouter();
   const ref = toTitleId(card);
-  // getCard has already applied core's rules (an expired skip is null).
-  const [state, setState] = useState<CardUserState | null>(card.userState);
+  // getCard has already applied core's rules (an expired skip is null). A copy the router kept (Back, Forward) of a
+  // card for a title written to since is older than the write: it starts from the row the write left (readOnReturn).
+  const [restored] = useState(() => cardsShown.has(card));
+  const [opened] = useState<CardUserState | null>(() => {
+    const kept = readOnReturn.get(formatTitleKey(ref));
+    return restored && kept !== undefined ? cardUserState(ref, kept, new Date()) : card.userState;
+  });
+  useEffect(() => {
+    cardsShown.add(card);
+  }, [card]);
+  const [state, setState] = useState(opened);
   const [busy, setBusy] = useState(false);
   // The rating sheet, and what it was opened for: "mark" (Seen it on a title not Seen) or "edit" (a Seen title's
   // rating, with the rating and review it opened with). Fixed at open, so a refusal that shows the title's true
@@ -274,13 +292,13 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
    * the kept rows neither show nor dropped earlier (not loaded, or on no list) marks them stale instead, so Lists
    * reads the server when it next mounts (Back, or the Lists tab, whose kept copy can mount before the card leaves,
    * issue 294), or at once if Lists is already up (listsMissed). A row they dropped (Skip, Remove rating) comes back
-   * from there on Undo. The next card mounted for this title reads its row again (readOnReturn).
+   * from there on Undo. A copy of a card for this title that the router brings back starts from `record` (readOnReturn).
    */
   function landed(record: TitleRecord | null) {
     // A "You might also like" row on screen, and Search, read again when the write's mark is finished (write), which
     // notes the change: the row drops this title if it is now on a list, and Search shows its new status.
-    if (!applyTitleChange(ref, record)) listsMissed();
-    readOnReturn.add(titleKey);
+    if (!applyTitleChange(ref, record)) listsMissed(titleKey);
+    readOnReturn.set(titleKey, record);
   }
 
   useEffect(() => {
@@ -332,7 +350,7 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
    * rolls back to. Taken at a tap made while no save is unanswered and nothing is unsure, so never a status that a
    * tap only showed and no save confirmed.
    */
-  const saved = useRef<{ state: CardUserState | null; toast: Toast | null }>({ state: card.userState, toast: null });
+  const saved = useRef<{ state: CardUserState | null; toast: Toast | null }>({ state: opened, toast: null });
   /** This card's own number, in the name its saves are waited on by (send). */
   const [scope] = useState(() => ++cards);
 
@@ -389,22 +407,16 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
       clearTimeout(timer);
     };
   }, []);
-  // A card for this title saw a write land (readOnReturn): if Back or Forward brought this one up from the router's
-  // cache, what it shows is older than the write, so read the row again (issue 265). With no connection the read
-  // fails: read again once the connection is back, if the card is still up, or else have Lists read again if it is
-  // the screen showing then and still stale, since its own read failed too.
+  // The router brought this card back from its copy after a card for the title saw a write land (readOnReturn): read
+  // the row again (issue 265), since the title may have changed elsewhere since the row it started from. With no
+  // connection the read fails: read again once the connection is back, if the card is still up (readAgain does
+  // nothing once it has left).
   useEffect(() => {
-    if (!readOnReturn.delete(titleKey)) return;
-    // readAgain calls this only while the card is still up.
+    if (!restored || !readOnReturn.has(titleKey)) return;
     void readAgainRef.current(false, () => {
-      const again = () => {
-        if (!gone.current) void readAgainRef.current(false);
-        // Lists, if it is the screen showing by then, couldn't read its stale rows either: it reads them now.
-        else if (onLists() && listsStale()) getLiveReload()?.();
-      };
-      window.addEventListener("online", again, { once: true });
+      window.addEventListener("online", () => void readAgainRef.current(false), { once: true });
     });
-  }, [titleKey]);
+  }, [restored, titleKey]);
   /** Saves from the rating sheet whose answer it is still waiting for. */
   const sheetWaits = useRef(0);
   /** Counts changes to the open sheet's rating or review, so a save that lands late can tell whether any came after it. */
@@ -558,8 +570,8 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
     if (result.current === undefined) {
       // The write's finish notes the change (write), so screens kept for Back read the title again. Lists, which
       // can't tell where the title is either, is marked to, and so is the next card for this title (readOnReturn).
-      listsMissed();
-      readOnReturn.add(titleKey);
+      listsMissed(titleKey);
+      readOnReturn.set(titleKey, undefined);
       if (!gone.current) refreshWhenClear.current = true;
       return;
     }

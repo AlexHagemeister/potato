@@ -551,6 +551,16 @@ export function ListsScreen({
     return () => clearTimeout(timer);
   }, []);
 
+  // Rows still marked stale when the connection comes back (a catch-up below that failed with none, issue 269): read
+  // them again then. The reload clears the mark once it lands.
+  useEffect(() => {
+    const onOnline = () => {
+      if (listsStale()) void reloadRef.current();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
   // A change these rows couldn't take settled while another screen showed (shown.ts, markListsStale): a title card's,
   // or Discover's (noteTitleChangeElsewhere).
   useEffect(() => {
