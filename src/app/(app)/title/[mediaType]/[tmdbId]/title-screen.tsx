@@ -199,15 +199,17 @@ function showsAsOpened(state: CardUserState | null, shown: EditShown): boolean {
   return state?.status === "seen" && state.rating === shown.rating && state.review === shown.review;
 }
 
-/**
- * Lists isn't the screen showing, but Back can still reach it (through a title screen opened from a "You might also
- * like" row, PR 135), so mark it to reload when it next mounts.
- */
-function markListsStaleUnlessShowing() {
-  if (window.location.pathname !== "/lists") markListsStale();
-}
-
 const onLists = () => window.location.pathname === "/lists";
+
+/**
+ * A change the Lists rows kept on the phone couldn't take: Lists reads the server when it next mounts (Back, or the
+ * Lists tab), or now if it is the screen showing, which it can be only once the card has left (a save that settled
+ * after Back). Its reload clears the mark when it lands, so a failed one leaves it for the next mount.
+ */
+function listsMissed() {
+  markListsStale();
+  if (onLists()) getLiveReload()?.();
+}
 
 /**
  * Titles whose card saw a write land, by title key: the next card mounted for the title reads its row again (issue
@@ -270,15 +272,14 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
    * The Lists rows kept for Back take it at once (issues 93 and 110), whether or not this card is still on screen, so
    * Back to Lists shows the title where it is now, and an Edit tapped there opens on what this card saved. A title
    * the kept rows neither show nor dropped earlier (not loaded, or on no list) marks them stale instead, so Lists
-   * reads the server when it next mounts: Back, or the Lists tab, whose kept copy can mount before the card leaves
-   * (issue 294). With Lists already up (the change settled after Back), Lists reads again itself once the write
-   * settles (lists-screen's catch-up). A row they dropped (Skip, Remove rating) comes back from there on Undo. The
-   * next card mounted for this title reads its row again (readOnReturn).
+   * reads the server when it next mounts (Back, or the Lists tab, whose kept copy can mount before the card leaves,
+   * issue 294), or at once if Lists is already up (listsMissed). A row they dropped (Skip, Remove rating) comes back
+   * from there on Undo. The next card mounted for this title reads its row again (readOnReturn).
    */
   function landed(record: TitleRecord | null) {
     // A "You might also like" row on screen, and Search, read again when the write's mark is finished (write), which
     // notes the change: the row drops this title if it is now on a list, and Search shows its new status.
-    if (!applyTitleChange(ref, record)) markListsStaleUnlessShowing();
+    if (!applyTitleChange(ref, record)) listsMissed();
     readOnReturn.add(titleKey);
   }
 
@@ -557,7 +558,7 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
     if (result.current === undefined) {
       // The write's finish notes the change (write), so screens kept for Back read the title again. Lists, which
       // can't tell where the title is either, is marked to, and so is the next card for this title (readOnReturn).
-      markListsStaleUnlessShowing();
+      listsMissed();
       readOnReturn.add(titleKey);
       if (!gone.current) refreshWhenClear.current = true;
       return;
