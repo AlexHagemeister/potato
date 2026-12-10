@@ -44,7 +44,7 @@ export type DeckActionResult =
    * Undo, nothing was undone.
    * `current` is the title's row as it is now, when it could be read, so a card can show where the title is.
    * `retry` marks an Undo that the server's own fault (a thrown error, never an answered core error) stopped with
-   * nothing written: it can be offered again (kept-undo.ts, issue 211). Core's refusals are decided by their code
+   * nothing written: it can be offered again (core's undoAfterFailedUndo, issue 211). Core's refusals are decided by their code
    * (invalid_snapshot, invalid_title, invalid_move, ...), come out the same on every try, and never carry it.
    */
   | { ok: false; error: string; stale?: boolean; retry?: boolean; current?: TitleRecord | null };
