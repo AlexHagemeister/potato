@@ -54,7 +54,7 @@ export function undoAfterFailedUndo<T extends { id: number }>(
 }
 
 /** A sort the deck holds while its Undo is on offer: the sort whose Undo its toast replaced, if any. */
-export interface DisplacingSort<T> {
+interface DisplacingSort<T> {
   displaced: T | null;
 }
 

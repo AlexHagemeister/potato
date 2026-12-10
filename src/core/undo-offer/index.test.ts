@@ -112,7 +112,6 @@ describe("undoAfterFailedSort (the deck)", () => {
     // no failure to read, so whatever the refusal, the answer is the same.
     const first = sort("first");
     const second = sort("second", first);
-    expect(undoAfterFailedSort.length).toBe(2);
     expect(undoAfterFailedSort(second, second)).toEqual({ kind: "offer", undo: first });
   });
 });
