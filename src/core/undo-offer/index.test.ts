@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { undoAfterFailedTap, undoAfterFailedUndo } from "./kept-undo";
+import { undoAfterFailedSort, undoAfterFailedTap, undoAfterFailedUndo } from "./index";
 
 // A Remove rating's outcome: its Undo is the only way back to this rating and review.
 const outcome = {
@@ -63,5 +63,47 @@ describe("undoAfterFailedUndo", () => {
     let used = 0;
     expect(undoAfterFailedUndo(kept, {}, () => ++used)).toBeNull();
     expect(used).toBe(0);
+  });
+});
+
+describe("undoAfterFailedSort (the deck)", () => {
+  interface Sort {
+    name: string;
+    displaced: Sort | null;
+  }
+  const sort = (name: string, displaced: Sort | null = null): Sort => ({ name, displaced });
+
+  test("the failed sort is the one on offer: the Undo its toast replaced is offered again, the very same object", () => {
+    const first = sort("first");
+    const second = sort("second", first);
+    const after = undoAfterFailedSort(second, second);
+    expect(after).toEqual({ kind: "offer", undo: first });
+    // Not a copy: the earlier sort may still be waiting for its own save, whose answer lands on this object.
+    if (after.kind === "offer") expect(after.undo).toBe(first);
+  });
+
+  test("the failed sort is the one on offer and replaced none: no Undo is on offer", () => {
+    const only = sort("only");
+    expect(undoAfterFailedSort(only, only)).toEqual({ kind: "drop" });
+  });
+
+  test("a newer sort replaced the failed one: it forgets the failed sort, and its own Undo stays", () => {
+    const first = sort("first");
+    const second = sort("second", first);
+    const after = undoAfterFailedSort(second, first);
+    expect(after.kind).toBe("forget");
+    if (after.kind === "forget") expect(after.from).toBe(second);
+  });
+
+  test("the failed sort's Undo had already gone: nothing changes", () => {
+    const first = sort("first");
+    const third = sort("third", sort("second"));
+    expect(undoAfterFailedSort(third, first)).toEqual({ kind: "none" });
+    expect(undoAfterFailedSort(null, first)).toEqual({ kind: "none" });
+  });
+
+  test("told apart by the sort, not by what it holds: an equal but different sort is not the one on offer", () => {
+    const onOffer = sort("same card");
+    expect(undoAfterFailedSort(onOffer, sort("same card"))).toEqual({ kind: "none" });
   });
 });

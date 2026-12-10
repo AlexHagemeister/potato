@@ -26,7 +26,6 @@
 // limited time for an answer (issue 41).
 
 import { useSyncExternalStore } from "react";
-import { undoAfterFailedUndo } from "../title/[mediaType]/[tmdbId]/kept-undo";
 import { startTitleChange } from "../library-changes";
 import { noteTitleChangeElsewhere } from "../lists/shown";
 import {
@@ -66,6 +65,7 @@ import type { SaveWait } from "@/core/bounded-saves";
 import type { DeckSortContext, UndoInput } from "@/core/library";
 import { latestSave } from "@/core/latest-save";
 import { toTitleId } from "@/core/title-id";
+import { undoAfterFailedSort, undoAfterFailedUndo } from "@/core/undo-offer";
 import type { ChoiceSaveResult } from "@/app/api/deck/choice/route";
 import type { HiddenResponse } from "@/app/api/deck/hidden/route";
 import type { DeckResponse } from "@/app/api/deck/route";
@@ -734,22 +734,24 @@ function dropUndo() {
 }
 
 /**
- * The last sort's save failed, so its own Undo goes away. The Undo its toast replaced comes back, for a full
- * window, so a failed tap never costs the Undo of the tap before it (issue 44, VISION invariant 2). Only a sort
- * whose Undo was still on offer at the failed tap comes back, and only while the failed sort is still the last one:
- * not after its toast ran out (so not when the save took longer than TOAST_MS to fail), its Undo was tapped, a
- * newer sort was made, or the settings or the user changed. A new mode, new filters, or a new deal in between
- * change nothing here, as for any Undo (core's deckInputChange): the earlier card comes back on top of the new deck.
+ * A sort's save failed: only its own Undo goes away, and if it was the last sort, the Undo its toast replaced comes
+ * back for a full window (issue 44, VISION invariant 2). Which Undo is on offer is core's rule (undoAfterFailedSort,
+ * src/core/undo-offer); this applies it to the toast. The Undo window is the toast's: lastSort goes null when the
+ * toast runs out, the Undo is tapped, or the settings or the user change, so a sort whose save took longer than
+ * TOAST_MS to fail brings nothing back.
  *
- * The title card has no such time limit (title-screen.tsx): it shows no toast, and its Undo stays on the card until
- * the next tap, while the deck moves on and its Undo window is the toast's.
+ * The title card has no such time limit (title-screen.tsx): it stays on the one title, so its Undo comes back however
+ * long the failed save took, while the deck moves on and its Undo window is the toast's.
  */
-function undoFailedLastSort() {
-  const earlier = lastSort?.displaced ?? null;
-  if (!earlier) return dropUndo();
-  lastSort = earlier;
-  // The new toast's id, so the toast running out ends this Undo too (dismissToast).
-  earlier.id = showToast(earlier.message);
+function offerAfterFailedSort(failed: LastSort) {
+  const after = undoAfterFailedSort(lastSort, failed);
+  if (after.kind === "drop") dropUndo();
+  else if (after.kind === "forget") after.from.displaced = null;
+  else if (after.kind === "offer") {
+    lastSort = after.undo;
+    // The new toast's id, so the toast running out ends this Undo too (dismissToast).
+    after.undo.id = showToast(after.undo.message);
+  }
 }
 
 /** An error stays up until dismissed or the next sort, so a sheet on top can't hide it until it expires. */
@@ -766,7 +768,8 @@ export function dismissNotice(id: number) {
 /** A sort was made: the previous error is old news. Its toast offers Undo. */
 function sorted(kind: SortKind, card: DeckPageCard, pending: Promise<SortResult>): LastSort {
   set({ notice: null, sorts: state.sorts + 1 });
-  // The Undo still on offer, if any. It comes back if this sort's save fails (undoFailedLastSort).
+  // The Undo still on offer, if any. It comes back if this sort's save fails (core's undoAfterFailedSort). One sort
+  // deep: it no longer brings back the one it replaced.
   const displaced = lastSort;
   if (displaced) displaced.displaced = null;
   const message = DONE_LABEL[kind];
@@ -832,11 +835,9 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
       touch(key);
       if (!result.ok) {
         // Only this sort's own Undo goes away. A newer sort keeps its toast, but can no longer bring this one's
-        // Undo back. If this was the last sort, the Undo its toast replaced is offered again (issue 44).
-        // Told apart by the sort itself, not its card: a Seen it for this same card that landed late has an Undo of
-        // its own, and this failure must not take it (the card stayed in the deck while that save had no answer).
-        if (lastSort === mine) undoFailedLastSort();
-        else if (lastSort?.displaced === mine) lastSort.displaced = null;
+        // Undo back. If this was the last sort, the Undo its toast replaced is offered again (issue 44), even after
+        // a stale refusal: that Undo is for the card before (core's undoAfterFailedSort says why).
+        offerAfterFailedSort(mine);
         if (result.stale) {
           // The title was sorted elsewhere and core left it there (issues 74 and 83). It is on a list or skipped
           // until later, so the card stays out of the deck (VISION invariant 3), even if an Undo tapped meanwhile
@@ -1039,7 +1040,7 @@ export async function undoLastSort() {
   const notice = showNotice(undone.error);
   shown.notice = notice;
   // An Undo that got no answer, or that the server's own fault stopped (`retry`), is offered again, the same sort
-  // with the same outcome, so it can be tried again (issues 176 and 211, the title card's rule: kept-undo.ts). Not when the Undo window ended meanwhile
+  // with the same outcome, so it can be tried again (issues 176 and 211, core's undoAfterFailedUndo, the title card's rule too). Not when the Undo window ended meanwhile
   // (new settings, dropUndo), or another Undo is on offer. A new user never gets here: reset() moves the generation,
   // checked above.
   if (undoWindow !== windowAtTap || lastSort !== null) return;
