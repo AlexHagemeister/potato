@@ -740,8 +740,8 @@ function dropUndo() {
  * toast runs out, the Undo is tapped, or the settings or the user change, so a sort whose save took longer than
  * TOAST_MS to fail brings nothing back.
  *
- * The title card has no such time limit (title-screen.tsx): it shows no toast, and its Undo stays on the card until
- * the next tap, while the deck moves on and its Undo window is the toast's.
+ * The title card has no such time limit (title-screen.tsx): it stays on the one title, so its Undo comes back however
+ * long the failed save took, while the deck moves on and its Undo window is the toast's.
  */
 function offerAfterFailedSort(failed: LastSort) {
   const after = undoAfterFailedSort(lastSort, failed);

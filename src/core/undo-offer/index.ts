@@ -82,9 +82,8 @@ export type AfterFailedSort<T> =
  * It differs from the card's undoAfterFailedTap in two ways, both on purpose:
  * - It takes no failure: a stale refusal brings the earlier Undo back too. On the card the kept Undo is for the same
  *   title, which a stale refusal says changed elsewhere. Here the displaced Undo is for the sort before, almost always
- *   another card, so a refusal because this title changed says nothing about it. (When it is the same card, a Seen it
- *   that landed late, the refusal comes from that very sort, whose Undo still holds.) If its title did change
- *   meanwhile, core's compare-and-set refuses that Undo when it is tapped, and nothing is written.
+ *   another card, so a refusal because this title changed says nothing about it. If its title did change meanwhile,
+ *   core's compare-and-set refuses that Undo when it is tapped, and nothing is written.
  * - It returns the very sort object, never a copy, and the deck gives it its new toast id in place. A sort brought
  *   back may still be waiting for its own save: that save's answer is written onto the same object, and its own
  *   failure is told apart by identity (this function's `onOffer === failed`), so a copy would miss both.

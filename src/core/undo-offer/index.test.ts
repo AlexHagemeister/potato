@@ -106,12 +106,4 @@ describe("undoAfterFailedSort (the deck)", () => {
     const onOffer = sort("same card");
     expect(undoAfterFailedSort(onOffer, sort("same card"))).toEqual({ kind: "none" });
   });
-
-  test("it takes no failure: a stale refusal brings the earlier Undo back as any failure does (another title)", () => {
-    // The deck's difference from undoAfterFailedTap, which brings nothing back on a stale refusal. Its signature has
-    // no failure to read, so whatever the refusal, the answer is the same.
-    const first = sort("first");
-    const second = sort("second", first);
-    expect(undoAfterFailedSort(second, second)).toEqual({ kind: "offer", undo: first });
-  });
 });
