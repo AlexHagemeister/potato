@@ -70,7 +70,7 @@ export function SimilarRow({ mediaType, tmdbId }: TitleId) {
         {titles.map((t) => (
           <li key={formatTitleKey(t)} className="shrink-0 snap-start" style={{ width: POSTER_WIDTH }}>
             <Link href={`/title/${t.mediaType}/${t.tmdbId}`} prefetch={false} data-title-key={formatTitleKey(t)} className="block">
-              <Poster url={t.posterUrl} title={`${t.title} poster`} width={POSTER_WIDTH} />
+              <Poster url={t.posterUrl} width={POSTER_WIDTH} />
               <span className="mt-2 line-clamp-2 text-sm font-medium leading-snug">{t.title}</span>
               <span className="mt-0.5 block text-xs text-muted">
                 {[t.year, t.mediaType === "movie" ? "Movie" : "Series", t.imdbRating !== null ? `IMDb ${t.imdbRating.toFixed(1)}` : null]

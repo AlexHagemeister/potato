@@ -382,6 +382,9 @@ describe("the IMDb, year, and title sorts", () => {
       ["title_asc", "0", "alien", "movie", 1],
       ["title_desc", 0, "alien", "person", 1],
       ["title_desc", 0, "alien", -1, 1, "movie", 1],
+      ["imdb_desc", 1, 7.9, "movie", 1], // "no value", yet a value
+      ["year_asc", 1, 1999, "movie", 1],
+      ["title_asc", 1, "alien", "movie", 1],
     ];
     for (const values of bad) {
       expect(decodeCursor(enc(values))).toBeNull();

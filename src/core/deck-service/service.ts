@@ -282,7 +282,8 @@ export function createDeckService(deps: DeckServiceDeps) {
     const details = new Map<string, TitleDetails>();
     const lookedUp = new Set<string>();
     let ratingMap: ReadonlyMap<string, ImdbRating> | "unavailable" = new Map();
-    let result: ReturnType<typeof buildDeck> | null = null;
+    // Round 0 always sets this or throws: maxRounds is at least 1, and only a later round can break early.
+    let dealt!: Extract<ReturnType<typeof buildDeck>, { kind: "cards" }>;
 
     for (let round = 0; round < maxRounds; round++) {
       const fresh = await Promise.all(
@@ -370,7 +371,7 @@ export function createDeckService(deps: DeckServiceDeps) {
           return d ? [toCandidate(s, d, ratingMap, country)] : [];
         });
       });
-      result = buildDeck({
+      const built = buildDeck({
         states: states.value,
         userProviderIds: providerIds,
         filters,
@@ -380,11 +381,10 @@ export function createDeckService(deps: DeckServiceDeps) {
         pools: candidatePools,
         shuffleSeed,
       });
-      if (result.kind !== "cards") throw new Error("getDeck: the engine locked a deck the service had unlocked");
-      if (result.cards.length >= MIN_RATING_PAGE_TARGET) break;
+      if (built.kind !== "cards") throw new Error("getDeck: the engine locked a deck the service had unlocked");
+      dealt = built;
+      if (built.cards.length >= MIN_RATING_PAGE_TARGET) break;
     }
-    if (result === null || result.kind !== "cards") throw new Error("getDeck: the engine locked a deck the service had unlocked");
-    const dealt = result;
     pools.forEach((pool, i) => {
       const enriched = taken[i].filter((s) => details.has(tryFormatTitleKey(s)!)).length;
       stats.pools[pool] = { taken: taken[i].length, enriched, dealt: 0 };

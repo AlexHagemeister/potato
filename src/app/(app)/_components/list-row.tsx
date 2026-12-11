@@ -29,7 +29,7 @@ export function ListRowView({
     <li className="flex items-center gap-3 border-b border-hairline py-3 last:border-b-0" data-title-key={formatTitleKey(row)}>
       {/* The hook for the full card: /title/[mediaType]/[tmdbId]. The card screen builder owns that route. */}
       <Link href={`/title/${row.mediaType}/${row.tmdbId}`} prefetch={false} className="flex min-w-0 flex-1 items-center gap-3">
-        <Poster url={row.posterUrl} title={title} width={56} />
+        <Poster url={row.posterUrl} width={56} />
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 leading-snug font-semibold">{title}</p>
           <p className="text-sm text-muted">{subtitleOf(row)}</p>
