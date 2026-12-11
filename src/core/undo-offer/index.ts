@@ -6,7 +6,8 @@
 // save failed, so nothing changed and the Undo comes back. The title card and the deck apply this rule with one
 // real difference, so each has its own function: undoAfterFailedTap is the card's, undoAfterFailedSort the deck's
 // (see each for why they differ). undoAfterFailedUndo is shared by both: an Undo whose own request got no answer is
-// offered again.
+// offered again. deckUndoVerdict is the deck's reading of an Undo sent by write id, which leaves at the tap without
+// waiting for its sort's answer (issue 338).
 
 /**
  * The title card's rule (title-screen.tsx, issue 44 item 1). The toast to show after a tap's save failed: the one
@@ -95,4 +96,44 @@ export function undoAfterFailedSort<T extends DisplacingSort<T>>(onOffer: T | nu
   if (onOffer === failed) return failed.displaced ? { kind: "offer", undo: failed.displaced } : { kind: "drop" };
   if (onOffer?.displaced === failed) return { kind: "forget", from: onOffer };
   return { kind: "none" };
+}
+
+/** An answer as deckUndoVerdict reads it: a sort's or an Undo's, as the deck's routes give them. */
+export interface UndoPairAnswer {
+  ok: boolean;
+  /** Refused because the title changed since (core's isChangedElsewhere), or for a sort, because the card was stale. */
+  stale?: boolean;
+  /** The server's own fault stopped an Undo with nothing written. */
+  retry?: boolean;
+  /** No answer came for the sort, so it may have written or not: read as null. */
+  unanswered?: boolean;
+}
+
+/**
+ * What the deck does once an Undo it sent at the tap has answered (issue 338). Core orders the Undo and its sort,
+ * whichever reaches the server first (undoWrite), so the deck sends the Undo without waiting for the sort. The only
+ * wait left is the screen's: a refusal of the Undo is read beside the sort's answer.
+ *
+ * `undo` is the Undo's answer, or null when none came. `sort` is the sort's answer: undefined while it is still on
+ * its way, null (or `unanswered`) when it got none.
+ *
+ * - `undone`: the title is as it was before the sort, or the sort never wrote. The card stays back, unless the row
+ *   the Undo's answer names keeps it out of the deck.
+ * - `ask_sort`: the Undo was refused because the title changed. Read it again once the sort answers.
+ * - `nothing_written`: that refusal, beside a sort that was refused or wrote nothing. A sort its guard refused can
+ *   race its Undo to a wrong_state (the review of #345). Nothing changed, so the Undo has nothing to say: the sort's
+ *   own answer decides where the card goes.
+ * - `try_again`: no answer, or the server's own fault. The sort may stand, so the card leaves, and the same Undo is
+ *   offered again (undoAfterFailedUndo), with the same write id.
+ * - `stands`: refused, beside a sort that wrote or whose answer was lost. The sort stands: the card leaves and the
+ *   refusal shows.
+ */
+export type DeckUndoVerdict = "undone" | "ask_sort" | "nothing_written" | "try_again" | "stands";
+
+export function deckUndoVerdict(undo: UndoPairAnswer | null, sort: UndoPairAnswer | null | undefined): DeckUndoVerdict {
+  if (undo === null || undo.retry) return "try_again";
+  if (undo.ok) return "undone";
+  if (!undo.stale) return "stands";
+  if (sort === undefined) return "ask_sort";
+  return sort !== null && !sort.ok && !sort.unanswered ? "nothing_written" : "stands";
 }

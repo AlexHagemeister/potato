@@ -28,6 +28,7 @@ import {
   type Result,
   type TitleRecord,
   type UndoInput,
+  undoWrite,
 } from "@/core/library";
 import { noteSortedTitle } from "@/core/title-facts";
 import type { TitleId, TitleStatus } from "@/core/types";
@@ -46,8 +47,10 @@ export type DeckActionResult =
    * `retry` marks an Undo that the server's own fault (a thrown error, never an answered core error) stopped with
    * nothing written: it can be offered again (core's undoAfterFailedUndo, issue 211). Core's refusals are decided by their code
    * (invalid_snapshot, invalid_title, invalid_move, ...), come out the same on every try, and never carry it.
+   * `undone` marks a Discover sort that reached the server after its own Undo (core's write_undone, issue 338): it
+   * wrote nothing, as the user asked. Expected, not a failure: the screen shows nothing for it.
    */
-  | { ok: false; error: string; stale?: boolean; retry?: boolean; current?: TitleRecord | null };
+  | { ok: false; error: string; stale?: boolean; retry?: boolean; undone?: boolean; current?: TitleRecord | null };
 
 /**
  * A card write refused because the title is Seen already, marked elsewhere (issues 65 and 74). One message per
@@ -80,6 +83,8 @@ const SIGNED_OUT = "You're signed out. Sign in again to save.";
 const CHANGED_MEANWHILE = "Couldn't save: this title changed just now. Try again.";
 
 const UNDO_TRY_AGAIN = "Couldn't undo. Try again.";
+/** The words of a sort its Undo beat to the server. The deck shows nothing for it (`undone`). */
+const WRITE_UNDONE = "Undone.";
 
 /** Presentation only: the words the screen shows for each core error. */
 function messageFor(error: CoreError, undo: boolean): string {
@@ -91,6 +96,9 @@ function messageFor(error: CoreError, undo: boolean): string {
       return "Pick a rating from half a star to 10 stars.";
     case "invalid_review":
       return "That review can't be saved. Try shortening it.";
+    case "write_undone":
+      // Expected (issue 338): the sort's Undo reached the server first, so the sort wrote nothing. Never logged.
+      return WRITE_UNDONE;
     case "wrong_state":
     case "stale_value":
     case "not_found":
@@ -150,6 +158,7 @@ async function run(
       if (card) after(() => noteSortedTitle(card.ref));
       return { ok: true, outcome: result.value };
     }
+    if (card && result.error.code === "write_undone") return { ok: false, error: WRITE_UNDONE, undone: true };
     if (card && result.error.code === "wrong_state") {
       return staleResult(card.stale(result.error.status), card.ref, card.readCurrent);
     }
@@ -168,15 +177,19 @@ async function run(
   }
 }
 
-/** One Pass, Skip, or Watchlist write in core. `deck` is a Discover card's deck context, which core logs the sort with. */
+/**
+ * One Pass, Skip, or Watchlist write in core. `deck` is a Discover card's deck context, which core logs the sort with.
+ * `writeId` names the tap, so its Undo can name it too (issue 338). Core checks both.
+ */
 function sortTitle(
   kind: Exclude<SortKind, "seen">,
   userId: string,
   ref: TitleId,
   shownOnNoList: boolean,
   deck?: DeckSortContext,
+  writeId?: string,
 ): Promise<Result<ActionOutcome>> {
-  const options = { shownOnNoList, deck };
+  const options = { shownOnNoList, deck, ...(writeId === undefined ? {} : { writeId }) };
   switch (kind) {
     case "pass":
       return passTitle(userId, ref, options);
@@ -211,13 +224,18 @@ export async function sortCardAction(kind: Exclude<SortKind, "seen">, ref: Title
  *
  * `deck` is the deck the card was dealt from (its mode and pool), which core logs the sort with (issue 284). Core
  * checks it. A client from before it sends none, and the sort saves as before with nothing logged.
+ *
+ * `writeId` is the tap's own id (issue 338), which its Undo names (undoDeckWriteAction). If the Undo reached the
+ * server first, the sort writes nothing and answers `undone`. A client from before it sends none, and its Undo sends
+ * the sort's outcome instead (undoSortAction).
  */
 export async function sortDeckCardAction(
   kind: Exclude<SortKind, "seen">,
   ref: TitleId,
   deck?: DeckSortContext,
+  writeId?: string,
 ): Promise<DeckActionResult> {
-  return run((userId) => sortTitle(kind, userId, ref, true, deck), {
+  return run((userId) => sortTitle(kind, userId, ref, true, deck, writeId), {
     ref,
     stale: (status) => (status === "seen" ? STALE_SORT[kind] : ALREADY_ON[status]),
     readCurrent: false,
@@ -248,6 +266,15 @@ export async function markSeenAction(
  */
 export async function undoSortAction(ref: TitleId, outcome: UndoInput): Promise<DeckActionResult> {
   return run((userId) => restoreTitleState(userId, ref, outcome), null, { ref, readCurrent: false });
+}
+
+/**
+ * Undo on Discover by the sort's write id (issue 338), sent the moment Undo is tapped, before the sort has answered.
+ * Core puts the title back if the sort landed, or makes the sort write nothing when it lands after, and refuses as
+ * stale when the title changed since. The deck takes the card out again on a refusal, so it skips the read.
+ */
+export async function undoDeckWriteAction(ref: TitleId, writeId: string): Promise<DeckActionResult> {
+  return run((userId) => undoWrite(userId, ref, writeId), null, { ref, readCurrent: false });
 }
 
 /**

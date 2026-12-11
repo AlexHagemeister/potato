@@ -30,6 +30,12 @@
 // page does die, nothing is sent again, and the older save may be the one
 // that stands.
 //
+// sendAtOnce is for a save that core orders against the saves ahead of it by
+// itself: an Undo by write id (issue 338), which core applies whether it
+// arrives before or after the write it names. It leaves inside the call that
+// made it, past any save for the title on its way or waiting, and a save made
+// after it still waits for it to end, as for any save.
+//
 // Pure TypeScript with no I/O of its own: the caller passes `send`, which
 // does the request.
 
@@ -48,6 +54,11 @@ export interface OrderedSaves {
    * time, and the save resolves as described at the top of the file.
    */
   send<T>(key: string, send: () => Promise<T>, again?: SendAgain<T>): Promise<T>;
+  /**
+   * Sends a save for the title with this key now, past the saves for it on their way or waiting (see the top of the
+   * file). A later save for the title waits for it to end. Only for a save core orders by itself.
+   */
+  sendAtOnce<T>(key: string, send: () => Promise<T>): Promise<T>;
   /** Sends every waiting save now, even behind a save on its way. For a page that may be going away. */
   flush(): void;
 }
@@ -96,14 +107,23 @@ export function orderedSaves(): OrderedSaves {
     return sent;
   }
 
+  function laneOf(key: string): Lane {
+    let lane = lanes.get(key);
+    if (!lane) {
+      lane = { made: 0, onTheirWay: new Set(), waiting: [], held: 0 };
+      lanes.set(key, lane);
+    }
+    return lane;
+  }
+
   return {
+    sendAtOnce<T>(key: string, send: () => Promise<T>): Promise<T> {
+      const lane = laneOf(key);
+      lane.made++;
+      return request(key, lane, send);
+    },
     send<T>(key: string, send: () => Promise<T>, again?: SendAgain<T>): Promise<T> {
-      let lane = lanes.get(key);
-      if (!lane) {
-        lane = { made: 0, onTheirWay: new Set(), waiting: [], held: 0 };
-        lanes.set(key, lane);
-      }
-      const mine = lane;
+      const mine = laneOf(key);
       const n = ++mine.made;
       return new Promise<T>((resolve, reject) => {
         const leave = () => {

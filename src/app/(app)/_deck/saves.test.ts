@@ -1,11 +1,14 @@
 // The server half of an Undo's `retry` flag (issue 211): only the server's own fault (a thrown error) sets it.
-// A core refusal, answered by its code, comes out the same on every try and never does.
+// A core refusal, answered by its code, comes out the same on every try and never does. And the Discover sort's
+// write id (issue 338): passed to core, and a sort its Undo beat to the server answered as expected, not a failure.
 
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 
 import type { CoreError } from "@/core/library";
 
 let restoreAnswer: () => Promise<unknown> = async () => ({ ok: true, value: { previous: null, current: null } });
+let passAnswer: () => Promise<unknown> = async () => ({ ok: false, error: { code: "unset" } });
+let passOptions: unknown = null;
 let signedIn = true;
 
 mock.module("@/lib/current-user", () => ({
@@ -21,10 +24,14 @@ mock.module("@/core/library", () => ({
   markSeen: async () => {
     throw new Error("db down");
   },
-  passTitle: async () => ({ ok: false, error: { code: "unset" } }),
+  passTitle: (_user: string, _ref: unknown, options: unknown) => {
+    passOptions = options;
+    return passAnswer();
+  },
   skipTitle: async () => ({ ok: false, error: { code: "unset" } }),
   watchlistTitle: async () => ({ ok: false, error: { code: "unset" } }),
   restoreTitleState: () => restoreAnswer(),
+  undoWrite: () => restoreAnswer(),
   saveDeckChoice: async () => ({ ok: false, error: { code: "unset" } }),
 }));
 
@@ -38,11 +45,15 @@ const refuse = (error: object) => async () => ({ ok: false, error });
 
 beforeEach(() => {
   signedIn = true;
+  passOptions = null;
+  passAnswer = async () => ({ ok: false, error: { code: "unset" } });
   restoreAnswer = async () => ({ ok: true, value: { previous: null, current: null } });
 });
 
 describe("an Undo's retry flag", () => {
-  for (const undo of [actions.undoSortAction, actions.undoCardSortAction]) {
+  const byWriteId = (r: typeof ref) => actions.undoDeckWriteAction(r, "w-1");
+  Object.defineProperty(byWriteId, "name", { value: "undoDeckWriteAction" });
+  for (const undo of [actions.undoSortAction, actions.undoCardSortAction, byWriteId]) {
     test(`${undo.name}: a thrown error offers the Undo again`, async () => {
       restoreAnswer = async () => {
         throw new Error("db down");
@@ -82,5 +93,28 @@ describe("an Undo's retry flag", () => {
   test("a thrown error on a save (not an Undo) gives no retry", async () => {
     const result = await actions.markSeenAction(ref, 7, null);
     expect(result).not.toHaveProperty("retry");
+  });
+});
+
+describe("a Discover sort's write id (issue 338)", () => {
+  test("is passed to core with the sort", async () => {
+    passAnswer = async () => ({ ok: true, value: { previous: null, current: null } });
+    await actions.sortDeckCardAction("pass", ref, undefined, "w-1");
+    expect(passOptions).toEqual({ shownOnNoList: true, deck: undefined, writeId: "w-1" });
+  });
+
+  test("a sort its Undo beat to the server answers `undone`, and is not logged as a failure", async () => {
+    passAnswer = refuse({ code: "write_undone" });
+    const logged: unknown[] = [];
+    const error = console.error;
+    console.error = (...args: unknown[]) => void logged.push(args);
+    try {
+      const result = await actions.sortDeckCardAction("pass", ref, undefined, "w-1");
+      expect(result).toMatchObject({ ok: false, undone: true });
+      expect(result).not.toHaveProperty("stale");
+    } finally {
+      console.error = error;
+    }
+    expect(logged).toEqual([]);
   });
 });
