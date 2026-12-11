@@ -60,6 +60,18 @@ export function RatingSheet(props: RatingSheetProps) {
   const confirmOpenedAt = useRef(0);
   const keepRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // A modal dialog takes focus when it opens, so VoiceOver reads its heading and the keyboard starts inside it. The
+  // sheet itself takes it, not the review box, which would raise the keyboard over the stars. When the sheet closes,
+  // focus goes back to what had it before, if that is still on the page (a saved row may have left its list).
+  useEffect(() => {
+    const opener = document.activeElement;
+    dialogRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
 
   function openConfirm() {
     confirmOpenedAt.current = performance.now();
@@ -129,10 +141,12 @@ export function RatingSheet(props: RatingSheetProps) {
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby="rating-sheet-heading"
-      className="sheet-in fixed inset-0 z-50 flex flex-col bg-background"
+      className="sheet-in fixed inset-0 z-50 flex flex-col bg-background outline-none"
     >
       {/* Inert behind the removal's confirmation, so VoiceOver and the keyboard can't reach Save or Cancel there. */}
       <header
@@ -164,7 +178,7 @@ export function RatingSheet(props: RatingSheetProps) {
         inert={confirming}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
         <div className="mb-6 flex items-center gap-3">
-          <Poster url={props.posterUrl} title={props.title} width={48} />
+          <Poster url={props.posterUrl} width={48} />
           <div className="min-w-0">
             <p className="line-clamp-2 font-semibold">{props.title}</p>
             <p className="text-sm text-muted">{props.subtitle}</p>

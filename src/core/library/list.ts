@@ -312,6 +312,10 @@ const CURSOR_SHAPE: Record<ListSort, readonly Slot[]> = {
 const fitsSlot = (slot: Slot, v: unknown) =>
   slot === "flag" ? v === 0 || v === 1 : slot === "text" ? typeof v === "string" : typeof v === "number" && Number.isFinite(v);
 
+/** A flag of 1 ("no value") is followed by the placeholder keyFromFields writes for it: 0, or "" for text. */
+const placeholderAfterNoValue = (shape: readonly Slot[], values: readonly unknown[]) =>
+  shape.every((slot, i) => slot !== "flag" || values[i] === 0 || values[i + 1] === (shape[i + 1] === "text" ? "" : 0));
+
 /** Base64url to text, with web APIs only, so a browser can read a cursor too (applyTitleRecord). Throws on bad input. */
 function fromBase64url(text: string): string {
   const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
@@ -330,6 +334,7 @@ export function decodeCursor(cursor: unknown): CursorKey | null {
     const leading = shape.length;
     if (values.length !== leading + 2) return null;
     if (!shape.every((slot, i) => fitsSlot(slot, values[i]))) return null;
+    if (!placeholderAfterNoValue(shape, values)) return null;
     const [mediaType, tmdbId] = values.slice(leading);
     if (titleIdError({ mediaType, tmdbId }) !== null) return null;
     return { sort: sort as ListSort, values: values as (number | string)[] };

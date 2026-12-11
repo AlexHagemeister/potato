@@ -137,7 +137,7 @@ function ResultRow({ result, unsure }: { result: SearchResult; unsure: boolean }
         data-title-key={`${result.mediaType}:${result.tmdbId}`}
         className="flex items-center gap-3 py-2"
       >
-        <Poster url={result.posterUrl} title={`${result.title} poster`} width={56} />
+        <Poster url={result.posterUrl} width={56} />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">{result.title}</span>
           <span className="block text-sm text-muted">{[result.year, type].filter(Boolean).join(" · ")}</span>

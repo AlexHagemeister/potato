@@ -1,5 +1,8 @@
-/** A poster thumbnail at 2:3, with a quiet placeholder when there is no image. */
-export function Poster({ url, title, width }: { url: string | null; title: string; width: number }) {
+/**
+ * A poster thumbnail at 2:3, with a quiet placeholder when there is no image. It is decorative (empty alt): every
+ * place that shows one names the title in text beside it, so alt text would only make a screen reader say it twice.
+ */
+export function Poster({ url, width }: { url: string | null; width: number }) {
   const height = Math.round(width * 1.5);
   if (!url) {
     return (
@@ -20,7 +23,7 @@ export function Poster({ url, title, width }: { url: string | null; title: strin
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src={url}
-      alt={title}
+      alt=""
       width={width}
       height={height}
       loading="lazy"

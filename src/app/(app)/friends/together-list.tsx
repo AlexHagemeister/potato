@@ -81,7 +81,7 @@ function Row({ title: t }: { title: SharedTitle }) {
   return (
     <li>
       <Link href={`/title/${t.mediaType}/${t.tmdbId}`} prefetch={false} className="flex items-center gap-3 px-3 py-3 active:bg-surface-raised">
-        <Poster url={t.posterUrl} title={name} width={44} />
+        <Poster url={t.posterUrl} width={44} />
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 leading-snug font-semibold">{name}</p>
           <p className="text-sm text-muted">{[t.year, kind].filter(Boolean).join(" · ")}</p>

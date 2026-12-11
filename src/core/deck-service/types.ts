@@ -109,9 +109,10 @@ export interface DeckRequest {
   filters?: DeckFilters;
   /**
    * The `nextCursor` of the previous page, with the same mode and filters.
-   * Omit for the first page. A cursor is bound to the user, their country,
-   * and their services: after a settings change it is rejected, so start again
-   * without one.
+   * Omit for the first page. A cursor is bound to the user and, only while
+   * "on my services" is on, to their country and services (the lists depend
+   * on them only then): a change to those then rejects it, so start again
+   * without one. Other settings changes leave it valid.
    */
   cursor?: string | null;
   /**

@@ -40,6 +40,9 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries: in
   // What the server last confirmed saving. A failed save rolls back to it.
   const confirmedIds = useRef(initialProviderIds);
   const confirmedCountry = useRef({ country: initialCountry, services: initialServices, unavailable: servicesUnavailable });
+  // The short list's kept rows and Show all as they were on the confirmed country, taken when a pick leaves it, so a
+  // failed pick puts them back with its list (issue 57). Null while no pick is on its way.
+  const viewBeforePick = useRef<{ country: string; keepIds: number[]; showAll: boolean } | null>(null);
   // The router keeps a tab's copy for 30 seconds (issue 294), and this tab's, Discover's (which deals for the country
   // and services), and Lists' ("On my services") would show the settings from before a save. So once every save on
   // its way has answered and one of them saved, the router is refreshed, which drops every kept copy. Once, not per
@@ -75,13 +78,22 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries: in
     setLoadingServices(true);
     // A new country starts on its own short list: drop the rows kept from the
     // last one, except saved services. Taps while it loads still add to this.
+    viewBeforePick.current ??= { country: confirmedCountry.current.country, keepIds, showAll };
     setKeepIds(selected);
     setShowAll(false);
-    const result = await refreshAfter(changeCountryAction(next));
+    let result: Awaited<ReturnType<typeof changeCountryAction>>;
+    try {
+      result = await refreshAfter(changeCountryAction(next));
+    } catch {
+      // The request itself failed (offline, a dropped connection): the same rollback as a refused save.
+      result = { ok: false, error: "Couldn't save. Try again." };
+    }
     // Any success is what the database now holds, even if a newer pick is pending.
     if (result.ok) confirmedCountry.current = { country: next, services: result.value, unavailable: false };
     if (request !== countryRequest.current) return; // a newer pick is still in flight
     setLoadingServices(false);
+    const view = viewBeforePick.current;
+    viewBeforePick.current = null;
     if (result.ok) {
       setServices(result.value);
       setUnavailable(false);
@@ -91,6 +103,11 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries: in
       setCountry(confirmedCountry.current.country);
       setServices(confirmedCountry.current.services);
       setUnavailable(confirmedCountry.current.unavailable);
+      // And its short list as it was, when that is the country being shown again. Rows tapped while it loaded stay.
+      if (view && view.country === confirmedCountry.current.country) {
+        setKeepIds((ids) => [...new Set([...view.keepIds, ...ids])]);
+        setShowAll(view.showAll);
+      }
       setError(result.error);
     }
   }
@@ -107,6 +124,8 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries: in
     const result = await reloadSettingsAction();
     if (request !== countryRequest.current) return; // a country pick superseded this
     setLoadingServices(false);
+    viewBeforePick.current = null; // this read replaces any pick it superseded
+
     if (!result.ok) {
       setError(result.error);
       return;
