@@ -13,8 +13,26 @@ import { getCurrentUserForRequest } from "@/lib/current-user";
 // layout does not re-run on client navigation and can't stop its page from
 // rendering, so a layout check hides an entry point (a tab, a row) and
 // nothing more. The refusal goes on each page (orNotFound), each route
-// handler (offResponse), and in the feature's core functions (requireFlag),
-// which also covers its server actions and the AI connection.
+// file (route), and in the feature's core functions (requireFlag), which also
+// covers its server actions and the AI connection.
+
+/** Every method a route file can answer. A flagged route file answers all of them (see route below). */
+export const ROUTE_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
+export type RouteMethod = (typeof ROUTE_METHODS)[number];
+
+/** One method's handler. Context is what Next passes second: { params } on a dynamic route. */
+export type RouteHandler<Context> = (request: Request, context: Context) => Response | Promise<Response>;
+
+/**
+ * The empty 404 a flagged route gives wherever a path that never existed
+ * would give 404: status 404, no body, not to be cached (Next's own 404 for
+ * an unknown path is also no-store). Only the status and that header match:
+ * Next answers an unknown path with its HTML Not Found page, so a caller
+ * comparing bodies can still tell the two apart.
+ */
+export function notFoundResponse(): Response {
+  return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
+}
 
 export interface RequestFlags<Name extends string> {
   /** Whether the flag is on for the signed-in user of this request. Use it to leave an entry point out of the UI. */
@@ -28,13 +46,22 @@ export interface RequestFlags<Name extends string> {
    */
   orNotFound(flag: Name): Promise<void>;
   /**
-   * For a flagged route handler: null when the flag is on, otherwise the
-   * response to return: status 404 with an empty body. Only the status is
-   * promised. It is not byte-for-byte what an unknown path gets (Next answers
-   * that with its HTML Not Found page), so a caller comparing bodies can tell
-   * that a path exists. Nothing of the feature is in the answer.
+   * For a flagged route file: the handlers to export, one for every method in
+   * ROUTE_METHODS (issue 262). Give it the methods the route serves. Each of
+   * those reads the flag first, before anything else is read or said, and
+   * answers notFoundResponse() when it is off (a signed-out caller included).
+   * Every other method answers notFoundResponse() for everyone, with no read.
+   * HEAD follows GET when the route serves GET. Without this, Next answers an
+   * unserved method 405 and OPTIONS 204, where a path that never existed
+   * answers 404, so the method alone would tell a flag-off caller that the
+   * route exists. Use it as the file's only method exports:
+   *
+   *   export const { GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS } = requestFlags.route("your-flag", { GET: read });
    */
-  offResponse(flag: Name): Promise<Response | null>;
+  route<Context = unknown>(
+    flag: Name,
+    handlers: Partial<Record<RouteMethod, RouteHandler<Context>>>,
+  ): Record<RouteMethod, RouteHandler<Context>>;
 }
 
 export function createRequestFlags<Name extends string>(
@@ -50,8 +77,17 @@ export function createRequestFlags<Name extends string>(
     async orNotFound(flag) {
       if (!(await isOn(flag))) notFound();
     },
-    async offResponse(flag) {
-      return (await isOn(flag)) ? null : new Response(null, { status: 404 });
+    route<Context>(flag: Name, handlers: Partial<Record<RouteMethod, RouteHandler<Context>>>) {
+      const served = { ...handlers };
+      if (!served.HEAD && served.GET) served.HEAD = served.GET;
+      const out = {} as Record<RouteMethod, RouteHandler<Context>>;
+      for (const method of ROUTE_METHODS) {
+        const handler = served[method];
+        out[method] = handler
+          ? async (request, context) => ((await isOn(flag)) ? handler(request, context) : notFoundResponse())
+          : async () => notFoundResponse();
+      }
+      return out;
     },
   };
 }

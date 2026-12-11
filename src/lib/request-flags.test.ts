@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createFlags } from "@/core/flags";
-import { createRequestFlags } from "./request-flags";
+import { createRequestFlags, ROUTE_METHODS, type RouteMethod } from "./request-flags";
 
 // A test-only flag, on for user-a alone.
 const flags = createFlags(["test-flag"] as const, {
@@ -32,10 +32,52 @@ describe("request flags", () => {
     expect(await thrownDigest(() => as(null).orNotFound("test-flag"))).toContain("404");
   });
 
-  test("offResponse is null for the granted account and a 404 for everyone else", async () => {
-    expect(await as("user-a").offResponse("test-flag")).toBeNull();
-    expect((await as("user-b").offResponse("test-flag"))?.status).toBe(404);
-    expect((await as(null).offResponse("test-flag"))?.status).toBe(404);
+  describe("route (issue 262)", () => {
+    let ran = 0;
+    const served = async () => {
+      ran++;
+      return new Response("served", { status: 200 });
+    };
+    const call = (id: string | null, handlers: Parameters<ReturnType<typeof as>["route"]>[1], method: RouteMethod) =>
+      as(id).route("test-flag", handlers)[method](new Request("http://localhost/api/x", { method }), undefined);
+
+    /** What every hidden answer must be: what a path that never existed answers, by status and caching. */
+    function expectHidden(response: Response) {
+      expect(response.status).toBe(404);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+
+    test("a served method runs for the granted account", async () => {
+      ran = 0;
+      expect((await call("user-a", { POST: served }, "POST")).status).toBe(200);
+      expect(ran).toBe(1);
+    });
+
+    test("a served method answers an empty 404 to a flag-off or signed-out caller, and never runs", async () => {
+      ran = 0;
+      for (const id of ["user-b", null]) {
+        const response = await call(id, { POST: served }, "POST");
+        expectHidden(response);
+        expect(await response.text()).toBe("");
+      }
+      expect(ran).toBe(0);
+    });
+
+    test("every method the route does not serve answers the same 404, to everyone, OPTIONS included", async () => {
+      ran = 0;
+      for (const id of ["user-a", "user-b", null]) {
+        for (const method of ROUTE_METHODS.filter((m) => m !== "POST")) {
+          expectHidden(await call(id, { POST: served }, method));
+        }
+      }
+      expect(ran).toBe(0);
+    });
+
+    test("HEAD follows GET when the route serves GET", async () => {
+      expect((await call("user-a", { GET: served }, "HEAD")).status).toBe(200);
+      expectHidden(await call("user-b", { GET: served }, "HEAD"));
+      expectHidden(await call("user-a", { POST: served }, "HEAD"));
+    });
   });
 
   test("a name that is not a flag is a type error, and off", async () => {

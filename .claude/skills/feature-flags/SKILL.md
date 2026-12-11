@@ -44,14 +44,15 @@ Do this in the first PR of the feature, before anything of the feature can show.
    await requestFlags.orNotFound("your-flag");
    ```
 
-   and each of its **route handlers**:
+   and each of its **route files**, as the file's only method exports, naming the handlers the route serves:
 
    ```ts
-   const off = await requestFlags.offResponse("your-flag");
-   if (off) return off;
+   export const { GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS } = requestFlags.route("your-flag", { GET: read });
    ```
 
-   `requestFlags` is in `src/lib/request-flags.ts`. With the flag off, a direct link to a page shows the app's Not Found screen and a route answers an empty 404. Neither shows anything of the feature. They are not byte-for-byte what a path that never existed gets, so do not rely on them to hide that a path exists.
+   A served method reads the flag before anything else. Every method answers an empty 404 when the flag is off, and a method the route does not serve answers it to everyone, so the method can't tell a caller the route exists (Next would otherwise answer 405, or 204 on OPTIONS). A test (`src/app/api/flagged-routes.test.ts`) fails on a flagged route file that exports a method any other way.
+
+   `requestFlags` is in `src/lib/request-flags.ts`. With the flag off, a direct link to a page shows the app's Not Found screen and a route answers an empty 404. Neither shows anything of the feature. Their statuses match a path that never existed, but not byte for byte (Next answers an unknown path with its HTML Not Found page, and under the app shell a hidden page can carry status 200), so do not rely on them to hide that a path exists.
 5. Hide every **entry point** (a tab, a row, a button, a setting, a hint) with `await requestFlags.isOn("your-flag")` on the server, and pass the answer down as a prop. Do not read the flag in client code.
 6. A check in a layout is not a guard. A layout does not run again on client navigation and can't stop its page from rendering. Use a layout check only to hide an entry point. The guards go on the page, the route, and in core.
 7. A server action that gets `feature_off` back shows its usual "couldn't do that" wording. It must not name the feature.
@@ -95,7 +96,7 @@ The release is live on every account's next request. If something is wrong, `bun
 A flag is scaffolding. Once Alex has released the feature and it has settled, remove the flag. The exception is a permission flag in `NEVER_RELEASE` (`src/core/flags/registry.ts`), today only `feedback-inbox` (#255): it is granted to its reader alone, never released, and never removed. The tool refuses to release it. This is a code change, and the order matters.
 
 1. Check `bun run flags:prod list` shows the flag as released. Never remove an unreleased flag's checks: that would show the feature to everyone, which is a release.
-2. In one PR: delete every check of the flag (`requireFlag`, `requestFlags.orNotFound`, `offResponse`, `isOn`, and any props that carried the answer), delete the tests of its off side, and delete its name from `FEATURE_FLAGS`. The typecheck then finds any check you missed, because the name is no longer valid. In the same PR, for each What's-new note in `src/core/whats-new/notes.ts` that names the flag: delete its `flag` field, and set its `date` to the flag's release time, which `bun run flags:prod list` prints, when that is later than the date the note has. Keep the note's id. Why: once the flag's rows are gone the note's date alone decides who was too new to see it, and an unchanged earlier date would show the note to accounts created between that date and the release.
+2. In one PR: delete every check of the flag (`requireFlag`, `requestFlags.orNotFound`, `requestFlags.route` (a route file then exports its handlers directly again), `isOn`, and any props that carried the answer), delete the tests of its off side, and delete its name from `FEATURE_FLAGS`. The typecheck then finds any check you missed, because the name is no longer valid. In the same PR, for each What's-new note in `src/core/whats-new/notes.ts` that names the flag: delete its `flag` field, and set its `date` to the flag's release time, which `bun run flags:prod list` prints, when that is later than the date the note has. Keep the note's id. Why: once the flag's rows are gone the note's date alone decides who was too new to see it, and an unchanged earlier date would show the note to accounts created between that date and the release.
 3. Merge it and wait for the production deploy to finish.
 4. Only then delete the flag's rows: `bun run flags:prod forget <flag>`, from a checkout of up-to-date main. The tool refuses while the name is still in the code of the checkout it runs from. On production it first fetches origin/main and refuses unless the checkout's `src/core/flags/registry.ts` is the same file, because a branch or worktree cut before the flag was added lacks the name too, and from there `forget` would delete a live flag's grants and release.
 5. Run `bun run flags:prod list` and check the name is gone, with no leftover-rows warning. A skipped `forget` leaves rows that would switch on any later flag given the same name.
