@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { loadImdbRatings, MemoryLoadTarget, readStream } from "./loader";
 import { RATINGS_HEADER } from "./tsv";
 
-/** Gzips text with the platform's CompressionStream, split into small chunks so parsing crosses chunk boundaries. */
-async function gzip(text: string): Promise<Uint8Array> {
+/** Gzips text with the platform's CompressionStream. */
+async function gzip(text: string): Promise<Uint8Array<ArrayBuffer>> {
   const parts: Uint8Array[] = [];
   const source = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
   for await (const part of readStream(source)) parts.push(part);
@@ -16,16 +16,17 @@ async function gzip(text: string): Promise<Uint8Array> {
   return out;
 }
 
-function chunkedBody(bytes: Uint8Array, size: number): ReadableStream<Uint8Array> {
-  let offset = 0;
-  return new ReadableStream({
-    pull(controller) {
-      if (offset >= bytes.length) return controller.close();
-      controller.enqueue(bytes.slice(offset, offset + size));
-      offset += size;
-    },
-  });
-}
+/*
+ * Each test body arrives as one chunk, on purpose. Bun 1.3.5's
+ * DecompressionStream("gzip") sometimes never finishes draining when fed many
+ * chunks: 7-byte chunks hung about 1 run in 300, and even 512-byte chunks over
+ * a 5,000-line file hung 1 run in 5,400 (#348). Production is unaffected: the
+ * cron route runs on Node, and the Bun dev script's stall timeout turns a hang
+ * into an error. Line splitting across chunk boundaries is the loader's own
+ * code, and splitLines' tests in tsv.test.ts cover it. When packageManager
+ * moves to a newer Bun, rerun the probe in #348; if the bug is gone, a test
+ * that feeds the gzip body in small chunks can come back here.
+ */
 
 const tsv = (rows: string[]) => [RATINGS_HEADER, ...rows].join("\n");
 
@@ -34,7 +35,7 @@ async function fetchOf(text: string, status = 200) {
   const urls: string[] = [];
   const fetchFn = async (url: string) => {
     urls.push(url);
-    return new Response(chunkedBody(bytes, 7), { status });
+    return new Response(bytes, { status });
   };
   return { fetch: fetchFn, urls };
 }
