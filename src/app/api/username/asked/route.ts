@@ -22,6 +22,7 @@ import { requestFlags } from "@/lib/request-flags";
 //                     comes up again on the next start.
 // 400 / 403 / 413 / 415   { ok: false }: the request failed json-post's checks.
 // 404 (empty)         the flag is off for this account, or any other method.
+//                     OPTIONS on Vercel answers 204 (empty) instead, as an unknown path does there (issue 344).
 export const dynamic = "force-dynamic";
 
 export type AskedResponse = { ok: boolean };

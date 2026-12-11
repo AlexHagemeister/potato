@@ -26,6 +26,7 @@ import { notFoundResponse, requestFlags } from "@/lib/request-flags";
 //   401 signed_out
 //   503 unavailable   the photo store or the database failed
 // 404 (empty)         the flag is off for this account, and every other method (requestFlags.route, issue 262).
+//                     OPTIONS on Vercel answers 204 (empty) instead, as an unknown path does there (issue 344).
 export const dynamic = "force-dynamic";
 
 export type PhotoError = "cross_site" | "not_bytes" | "too_big" | "empty" | "not_an_image" | "too_many" | "signed_out" | "unavailable";

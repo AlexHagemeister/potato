@@ -21,6 +21,7 @@ import { notFoundResponse, requestFlags } from "@/lib/request-flags";
 // 401 { ok: false, error }    signed_out: no session, or the user row is gone
 // 404 (empty)                 the flag is off for this account, and every other method for everyone
 //                             (requestFlags.route, issue 262). Nothing of the feature is in the answer.
+//                             OPTIONS on Vercel answers 204 (empty) instead, as an unknown path does there (issue 344).
 // 503 { ok: false, error }    unavailable: the database failed. The card shows nothing extra.
 export const dynamic = "force-dynamic";
 

@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { createFlags } from "@/core/flags";
-import { createRequestFlags, ROUTE_METHODS, type RouteMethod } from "./request-flags";
+import { createRequestFlags, type Platform, ROUTE_METHODS, type RouteMethod } from "./request-flags";
 
 // A test-only flag, on for user-a alone.
 const flags = createFlags(["test-flag"] as const, {
   read: async (flag, userId) => ({ released: false, granted: flag === "test-flag" && userId === "user-a" }),
 });
 
-const as = (id: string | null) => createRequestFlags(flags, async () => (id === null ? null : { id }));
+const as = (id: string | null, platform: Platform = "node") =>
+  createRequestFlags(flags, async () => (id === null ? null : { id }), platform);
 
 /** What Next.js's notFound() throws: an error whose digest names a 404. */
 async function thrownDigest(run: () => Promise<unknown>): Promise<string | null> {
@@ -38,10 +39,14 @@ describe("request flags", () => {
       ran++;
       return new Response("served", { status: 200 });
     };
-    const call = (id: string | null, handlers: Parameters<ReturnType<typeof as>["route"]>[1], method: RouteMethod) =>
-      as(id).route("test-flag", handlers)[method](new Request("http://localhost/api/x", { method }), undefined);
+    const call = (
+      id: string | null,
+      handlers: Parameters<ReturnType<typeof as>["route"]>[1],
+      method: RouteMethod,
+      platform: Platform = "node",
+    ) => as(id, platform).route("test-flag", handlers)[method](new Request("http://localhost/api/x", { method }), undefined);
 
-    /** What every hidden answer must be: what a path that never existed answers, by status and caching. */
+    /** What every hidden answer must be under next start: a path that never existed answers every method 404. */
     function expectHidden(response: Response) {
       expect(response.status).toBe(404);
       expect(response.headers.get("cache-control")).toBe("no-store");
@@ -63,7 +68,7 @@ describe("request flags", () => {
       expect(ran).toBe(0);
     });
 
-    test("every method the route does not serve answers the same 404, to everyone, OPTIONS included", async () => {
+    test("under next start, every method the route does not serve answers the same 404, to everyone, OPTIONS included", async () => {
       ran = 0;
       for (const id of ["user-a", "user-b", null]) {
         for (const method of ROUTE_METHODS.filter((m) => m !== "POST")) {
@@ -71,6 +76,27 @@ describe("request flags", () => {
         }
       }
       expect(ran).toBe(0);
+    });
+
+    test("on Vercel, OPTIONS answers as an unknown path does there (issue 344): 204, empty, no Allow", async () => {
+      ran = 0;
+      for (const id of ["user-a", "user-b", null]) {
+        const response = await call(id, { POST: served }, "OPTIONS", "vercel");
+        expect(response.status).toBe(204);
+        expect(response.headers.get("allow")).toBeNull();
+        expect(response.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+        expect(await response.text()).toBe("");
+      }
+      // A route that serves OPTIONS answers it only with the flag on; off, the same 204.
+      expect((await call("user-a", { OPTIONS: served }, "OPTIONS", "vercel")).status).toBe(200);
+      expect((await call("user-b", { OPTIONS: served }, "OPTIONS", "vercel")).status).toBe(204);
+      // Every other method still answers the empty 404, served or not.
+      for (const id of ["user-b", null]) {
+        for (const method of ROUTE_METHODS.filter((m) => m !== "OPTIONS")) {
+          expectHidden(await call(id, { POST: served }, method, "vercel"));
+        }
+      }
+      expect(ran).toBe(1);
     });
 
     test("HEAD follows GET when the route serves GET", async () => {

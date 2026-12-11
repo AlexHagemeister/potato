@@ -25,13 +25,34 @@ export type RouteHandler<Context> = (request: Request, context: Context) => Resp
 
 /**
  * The empty 404 a flagged route gives wherever a path that never existed
- * would give 404: status 404, no body, not to be cached (Next's own 404 for
- * an unknown path is also no-store). Only the status and that header match:
- * Next answers an unknown path with its HTML Not Found page, so a caller
- * comparing bodies can still tell the two apart.
+ * would give 404: status 404, no body, not to be cached. It is one user's
+ * answer, so it stays no-store even where the platform's own 404 for an
+ * unknown path is cacheable (Vercel sends "public, max-age=0,
+ * must-revalidate"; next start sends no-store). Only the status matches
+ * everywhere: an unknown path gets the HTML Not Found page as its body, and on
+ * Vercel the platform adds an x-matched-path header naming the matched route,
+ * so a caller comparing bodies or that header can still tell the two apart.
  */
 export function notFoundResponse(): Response {
   return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
+}
+
+/**
+ * Where the app runs, for what a path that never existed answers there
+ * (issue 344): on Vercel the platform answers OPTIONS on an unknown path 204,
+ * with no body and no Allow header, and every other method 404. Under next
+ * start every method gets 404.
+ */
+export type Platform = "vercel" | "node";
+
+export const currentPlatform = (): Platform => (process.env.VERCEL ? "vercel" : "node");
+
+/** What a path that never existed answers this method on this platform, by status and caching. */
+export function unknownPathResponse(method: RouteMethod, platform: Platform): Response {
+  if (method === "OPTIONS" && platform === "vercel") {
+    return new Response(null, { status: 204, headers: { "Cache-Control": "public, max-age=0, must-revalidate" } });
+  }
+  return notFoundResponse();
 }
 
 export interface RequestFlags<Name extends string> {
@@ -49,11 +70,12 @@ export interface RequestFlags<Name extends string> {
    * For a flagged route file: the handlers to export, one for every method in
    * ROUTE_METHODS (issue 262). Give it the methods the route serves. Each of
    * those reads the flag first, before anything else is read or said, and
-   * answers notFoundResponse() when it is off (a signed-out caller included).
-   * Every other method answers notFoundResponse() for everyone, with no read.
-   * HEAD follows GET when the route serves GET. Without this, Next answers an
-   * unserved method 405 and OPTIONS 204, where a path that never existed
-   * answers 404, so the method alone would tell a flag-off caller that the
+   * answers unknownPathResponse() when it is off (a signed-out caller
+   * included): what a path that never existed answers that method, so 404, or
+   * 204 to OPTIONS on Vercel (issue 344). Every other method answers the same
+   * for everyone, with no read. HEAD follows GET when the route serves GET.
+   * Without this, Next answers an unserved method 405 and OPTIONS 204 with an
+   * Allow header, so the method alone would tell a flag-off caller that the
    * route exists. Use it as the file's only method exports:
    *
    *   export const { GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS } = requestFlags.route("your-flag", { GET: read });
@@ -67,6 +89,7 @@ export interface RequestFlags<Name extends string> {
 export function createRequestFlags<Name extends string>(
   source: Flags<Name>,
   currentUser: () => Promise<{ id: string } | null>,
+  platform: Platform = currentPlatform(),
 ): RequestFlags<Name> {
   async function isOn(flag: Name): Promise<boolean> {
     const user = await currentUser();
@@ -83,9 +106,10 @@ export function createRequestFlags<Name extends string>(
       const out = {} as Record<RouteMethod, RouteHandler<Context>>;
       for (const method of ROUTE_METHODS) {
         const handler = served[method];
+        const hidden = () => unknownPathResponse(method, platform);
         out[method] = handler
-          ? async (request, context) => ((await isOn(flag)) ? handler(request, context) : notFoundResponse())
-          : async () => notFoundResponse();
+          ? async (request, context) => ((await isOn(flag)) ? handler(request, context) : hidden())
+          : async () => hidden();
       }
       return out;
     },

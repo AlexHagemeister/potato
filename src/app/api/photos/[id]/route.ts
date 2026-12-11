@@ -14,6 +14,7 @@ import { notFoundResponse, requestFlags } from "@/lib/request-flags";
 // 404 (empty)        everything else alike: the flag off for the reader, signed out, an id that is malformed,
 //                    never existed, was replaced or removed, or is not this reader's to see. Every method but
 //                    GET answers the same (requestFlags.route), so nothing here says the route exists (issue 262).
+//                    OPTIONS on Vercel answers 204 (empty) instead, as an unknown path does there (issue 344).
 // 503 (empty)        the photo store failed. The screen shows the default picture instead.
 export const dynamic = "force-dynamic";
 

@@ -1,5 +1,6 @@
 // Every flagged route file answers every method through requestFlags.route (issue 262). A method exported any
-// other way would answer a flag-off caller 405, or 204 on OPTIONS, where a path that never existed answers 404,
+// other way would answer a flag-off caller 405, or 204 with an Allow header on OPTIONS, where a path that never existed
+// answers 404 (or, on Vercel, 204 with no Allow header on OPTIONS),
 // and so tell them that the route exists.
 
 import { describe, expect, test } from "bun:test";
