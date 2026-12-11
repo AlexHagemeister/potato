@@ -18,7 +18,7 @@ import { handleJsonPost } from "@/lib/json-post";
 // 200 { ok: true, counts: false }   asked within the week elsewhere: don't.
 // 200 { ok: false, counts: false }  signed out, or the save failed (logged).
 //                                   Not shown. It comes up on a later start.
-// 400 / 403 / 415                   { ok: false, counts: false }: the request
+// 400 / 403 / 413 / 415             { ok: false, counts: false }: the request
 //                                   failed json-post's checks.
 export const dynamic = "force-dynamic";
 

@@ -18,7 +18,7 @@ import { handleJsonPost } from "@/lib/json-post";
 // 200 { ok: false }   signed out, not a list of ids, or the save failed
 //                     (logged). The screen has closed already, and shows
 //                     again on the next load.
-// 400 / 403 / 415     { ok: false }: the request failed json-post's checks.
+// 400 / 403 / 413 / 415   { ok: false }: the request failed json-post's checks.
 export const dynamic = "force-dynamic";
 
 export type SeenResponse = { ok: boolean };
