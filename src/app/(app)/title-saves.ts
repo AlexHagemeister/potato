@@ -13,6 +13,9 @@
 //   core's own checks decide what stands. A title card's Pass, Skip, or
 //   Watchlist has no such check, so if the page lives on, one that left that
 //   way is sent once more after the older saves have ended (SORT_AGAIN).
+// - The one exception: Discover's Undo by write id leaves at once, past its
+//   sort, since core orders the two itself (issue 338). A later save for the
+//   title still waits for it.
 // - The screen waits a limited time for an answer (`bounded`, core's
 //   bounded-saves, issue 41), then gives its controls back and says so. The
 //   save carries on, and its answer is still handled when it comes.
@@ -85,7 +88,7 @@ function save<R>(
   ref: TitleId,
   body: unknown,
   read: (answer: unknown) => R | undefined,
-  again?: SendAgain<R | null>,
+  again?: SendAgain<R | null> | "at_once",
 ): TitleSave<R> {
   const key = formatTitleKey(ref);
   return {
@@ -93,7 +96,8 @@ function save<R>(
     key,
     send() {
       hookPageExit();
-      return lane.send(key, async () => read(await postSave(path, body)) ?? null, again);
+      const request = async () => read(await postSave(path, body)) ?? null;
+      return again === "at_once" ? lane.sendAtOnce(key, request) : lane.send(key, request, again);
     },
   };
 }
@@ -125,6 +129,7 @@ function readRefusal(a: Record<string, unknown>): { ok: false; error: string; st
   return { ok: false, error: a.error, ...(a.stale === true ? { stale: true } : {}), ...(current !== undefined ? { current } : {}) };
 }
 
+/** A Discover sort's refusal also says when its Undo came first (`undone`), and an Undo's when it may be tried again (`retry`). */
 export function readDeckResult(answer: unknown): DeckActionResult | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
   const a = answer as Record<string, unknown>;
@@ -133,7 +138,7 @@ export function readDeckResult(answer: unknown): DeckActionResult | undefined {
     return outcome ? { ok: true, outcome } : undefined;
   }
   const refusal = readRefusal(a);
-  return refusal && { ...refusal, ...(a.retry === true ? { retry: true } : {}) };
+  return refusal && { ...refusal, ...(a.retry === true ? { retry: true } : {}), ...(a.undone === true ? { undone: true } : {}) };
 }
 
 export function readListsResult(answer: unknown): ActionResult<ActionOutcome> | undefined {
@@ -149,10 +154,19 @@ export function readListsResult(answer: unknown): ActionResult<ActionOutcome> | 
 type DeckSave = TitleSave<DeckActionResult>;
 type ListsSave = TitleSave<ActionResult<ActionOutcome>>;
 
-/** Pass, Skip, or Watchlist on a Discover card. `deck` is the deck the card was dealt from, logged with the sort (issue 284). */
-export const deckSort = (kind: Exclude<SortKind, "seen">, title: TitleId, deck?: DeckSortContext): DeckSave =>
-  save("/api/deck/sort", title, { kind, title, ...(deck ? { deck } : {}) }, readDeckResult);
-/** Undo on Discover. */
+/**
+ * Pass, Skip, or Watchlist on a Discover card. `deck` is the deck the card was dealt from, logged with the sort (issue
+ * 284). `writeId` is the tap's own id (core's write-id.ts), which its Undo names (deckUndoWrite, issue 338).
+ */
+export const deckSort = (kind: Exclude<SortKind, "seen">, title: TitleId, writeId: string, deck?: DeckSortContext): DeckSave =>
+  save("/api/deck/sort", title, { kind, title, writeId, ...(deck ? { deck } : {}) }, readDeckResult);
+/**
+ * Undo on Discover of a sort sent with `writeId` (issue 338). It leaves at once, even while the sort is on its way:
+ * core undoes the sort whichever of the two reaches it first.
+ */
+export const deckUndoWrite = (title: TitleId, writeId: string): DeckSave =>
+  save("/api/deck/undo", title, { title, writeId }, readDeckResult, "at_once");
+/** Undo on Discover of Seen it, which sends the sort's answer. Seen it's Undo is offered only once that answer is in. */
 export const deckUndo = (title: TitleId, outcome: UndoInput): DeckSave =>
   save("/api/deck/undo", title, { title, outcome }, readDeckResult);
 /** Pass, Skip, or Watchlist on a title card. */

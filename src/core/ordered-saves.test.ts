@@ -30,7 +30,29 @@ function harness() {
         (err: Error) => results.push(`failed ${err.message}`),
       );
   }
-  return { lane, save, sent, results, names: () => sent.map((s) => s.name) };
+  /** A save sent with sendAtOnce: one core orders by itself (an Undo by write id, issue 338). */
+  function saveAtOnce(key: string, name: string) {
+    return lane
+      .sendAtOnce(
+        key,
+        () =>
+          new Promise<string>((resolve) => {
+            sent.push({
+              name,
+              answer: async (value = name) => {
+                resolve(value);
+                await ticks();
+              },
+              fail: async () => {
+                resolve(`no answer ${name}`);
+                await ticks();
+              },
+            });
+          }),
+      )
+      .then((value) => results.push(`ok ${value}`));
+  }
+  return { lane, save, saveAtOnce, sent, results, names: () => sent.map((s) => s.name) };
 }
 
 /** Lets pending handlers (the next send) run. */
@@ -298,5 +320,48 @@ describe("orderedSaves: a save sent again after a flush put it ahead of an older
     void h.save("movie:1", "skip", true);
     await h.sent[0].answer();
     expect(h.names()).toEqual(["watchlist", "pass", "skip"]);
+  });
+});
+
+describe("sendAtOnce (issue 338)", () => {
+  test("leaves inside the call that made it, past a save for the title still on its way", () => {
+    const h = harness();
+    void h.save("movie:1", "sort");
+    void h.saveAtOnce("movie:1", "undo");
+    // No tick, and the sort has not answered: the Undo is on its way too.
+    expect(h.names()).toEqual(["sort", "undo"]);
+  });
+
+  test("leaves past a save still waiting, which then waits for it as well", async () => {
+    const h = harness();
+    void h.save("movie:1", "move");
+    void h.save("movie:1", "sort");
+    void h.saveAtOnce("movie:1", "undo");
+    expect(h.names()).toEqual(["move", "undo"]);
+    await h.sent[0].answer();
+    // The Undo is still on its way, so the sort waiting behind the move waits for it too.
+    expect(h.names()).toEqual(["move", "undo"]);
+    await h.sent[1].answer();
+    expect(h.names()).toEqual(["move", "undo", "sort"]);
+  });
+
+  test("a save made after it waits for it to end", async () => {
+    const h = harness();
+    void h.save("movie:1", "sort");
+    void h.saveAtOnce("movie:1", "undo");
+    void h.save("movie:1", "sort again");
+    await h.sent[0].answer();
+    expect(h.names()).toEqual(["sort", "undo"]);
+    await h.sent[1].answer();
+    expect(h.names()).toEqual(["sort", "undo", "sort again"]);
+    await h.sent[2].answer();
+    expect(h.results).toEqual(["ok sort", "ok undo", "ok sort again"]);
+  });
+
+  test("another title's saves are not held by it", () => {
+    const h = harness();
+    void h.saveAtOnce("movie:1", "undo");
+    void h.save("movie:2", "sort");
+    expect(h.names()).toEqual(["undo", "sort"]);
   });
 });

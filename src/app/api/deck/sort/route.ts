@@ -12,10 +12,11 @@ import { handleJsonPost } from "@/lib/json-post";
 // The deck sends each sort the moment it is tapped, with fetch's keepalive,
 // so the request outlives the page.
 //
-//   POST /api/deck/sort   { kind: "pass" | "skip" | "watchlist", title: { mediaType, tmdbId }, deck?: { mode, source } }
+//   POST /api/deck/sort   { kind: "pass" | "skip" | "watchlist", title: { mediaType, tmdbId }, deck?: { mode, source }, writeId?: string }
 //
 // `deck` is the deck the card was dealt from, which core logs the sort with (issue 284). A client from before it
-// sends none, and the sort saves with nothing logged.
+// sends none, and the sort saves with nothing logged. `writeId` is the tap's own id, which its Undo names
+// (POST /api/deck/undo, issue 338). A sort whose Undo arrived first writes nothing and answers `undone`.
 //
 // 200 DeckActionResult      saved, or refused with the message the screen shows
 // 400, 403, 413, 415        refused before saving (src/lib/json-post): not JSON, cross-site, too big, not sent as JSON
@@ -27,7 +28,7 @@ type SortArgs = Parameters<typeof sortDeckCardAction>;
 
 export function POST(request: Request): Promise<Response> {
   // Core refuses an unknown kind or a malformed title, and the function words it. A malformed deck context saves without logging.
-  return handleJsonPost(request, NOT_SAVED, ({ kind, title, deck }) =>
-    sortDeckCardAction(kind as SortArgs[0], title as SortArgs[1], deck as SortArgs[2]),
+  return handleJsonPost(request, NOT_SAVED, ({ kind, title, deck, writeId }) =>
+    sortDeckCardAction(kind as SortArgs[0], title as SortArgs[1], deck as SortArgs[2], writeId as SortArgs[3]),
   );
 }
