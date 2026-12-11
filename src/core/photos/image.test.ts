@@ -6,7 +6,9 @@ import { MAX_PHOTO_UPLOAD_BYTES, PHOTO_SIZE } from "./rule";
 const solid = (width: number, height: number, rgb = { r: 200, g: 120, b: 40 }) =>
   sharp({ create: { width, height, channels: 3, background: rgb } });
 
-const bytes = (buffer: Buffer) => new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+// A copy, not a view (#327): under Bun the native memory behind a Buffer sharp returns can be freed and reused
+// while a view of it is still in use, so a view here made toStoredPhoto see garbage now and then under load.
+const bytes = (buffer: Buffer) => new Uint8Array(buffer);
 
 /** A PNG chunk: length, type, data, CRC-32 of type and data. */
 function pngChunk(type: string, data: Uint8Array): Uint8Array {
