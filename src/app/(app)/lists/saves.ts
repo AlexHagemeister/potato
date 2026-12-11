@@ -31,9 +31,11 @@ export type ActionResult<T> =
   /**
    * `stale` means the title changed elsewhere (another device, the AI connection): reload the lists. The refusals
    * of a removal and of the rating sheet's saves also carry `current`, the title's row as it is now, when it could
-   * be read.
+   * be read. `retry` marks a save that the server's own fault (a thrown error, never one of core's refusals) stopped:
+   * it may have been written or not (a throw can follow a commit), so the screen reads the lists again, and an Undo
+   * can be offered again (core's undoAfterFailedUndo, issue 212), as the deck's is (_deck/saves.ts).
    */
-  | { ok: false; error: string; stale?: boolean; current?: TitleRecord | null };
+  | { ok: false; error: string; stale?: boolean; retry?: boolean; current?: TitleRecord | null };
 
 const SIGNED_OUT = "You're signed out. Sign in again to save.";
 const STALE = "This title changed somewhere else. Your lists are up to date now.";
@@ -125,7 +127,8 @@ interface StaleWording {
 /**
  * Runs one save, or one of the Lists tab's reads (actions.ts), as the signed-in user. With `stale`, a refusal that
  * means the title changed elsewhere (core decides which do) is worded by `stale.message` from the title's row as it
- * is now, and carries that row.
+ * is now, and carries that row. The server's own fault answers with `retry` (issue 212). A read (actions.ts) gets it
+ * too, and its caller ignores it.
  */
 export async function run<T>(
   fn: (userId: string) => Promise<Result<T>>,
@@ -143,7 +146,8 @@ export async function run<T>(
     return { ok: false, error: stale.message(current), stale: true, ...(current !== undefined ? { current } : {}) };
   } catch (err) {
     console.error("lists action failed:", err);
-    return { ok: false, error: outage };
+    // Only here, never for one of core's refusals: those come out the same on every try.
+    return { ok: false, error: outage, retry: true };
   }
 }
 
@@ -201,11 +205,15 @@ export async function removeRatingAction(ref: TitleId, rating: number, review: s
     return { ok: false, error: "Couldn't remove. Try again." };
   } catch (err) {
     console.error("remove rating failed:", err);
-    return { ok: false, error: "Couldn't remove. Try again." };
+    // The server's own fault: it may have removed the rating or not (issue 212).
+    return { ok: false, error: "Couldn't remove. Try again.", retry: true };
   }
 }
 
-/** Undoes one of the actions above, if the title has not changed since. */
+/**
+ * Undoes one of the actions above, if the title has not changed since. A fault of the server's own answers with
+ * `retry` (run), so the screen offers the Undo again and reads the lists, since the Undo may have landed (issue 212).
+ */
 export async function undoAction(ref: TitleId, outcome: UndoInput): Promise<ActionResult<ActionOutcome>> {
-  return run((userId) => restoreTitleState(userId, ref, outcome));
+  return run((userId) => restoreTitleState(userId, ref, outcome), { outage: "Couldn't undo. Try again." });
 }

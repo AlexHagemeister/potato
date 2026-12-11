@@ -79,6 +79,15 @@ describe("readListsResult", () => {
     });
   });
 
+  test("an Undo stopped by the server's own fault reads back with retry, and only a true retry counts (issue 212)", () => {
+    expect(readListsResult(overJson({ ok: false, error: "Couldn't save. Try again.", retry: true }))).toEqual({
+      ok: false,
+      error: "Couldn't save. Try again.",
+      retry: true,
+    });
+    expect(readListsResult(overJson({ ok: false, error: "No.", retry: "yes" }))).toEqual({ ok: false, error: "No." });
+  });
+
   test("the deck's shape, or a saved answer with nothing in it, is no answer", () => {
     expect(readListsResult(overJson({ ok: true, outcome: OUTCOME }))).toBeUndefined();
     expect(readListsResult({ ok: true })).toBeUndefined();

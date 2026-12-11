@@ -148,7 +148,9 @@ export function readListsResult(answer: unknown): ActionResult<ActionOutcome> | 
     const value = readActionOutcome(a.value);
     return value ? { ok: true, value } : undefined;
   }
-  return readRefusal(a);
+  // A Lists Undo's refusal also says when it may be tried again (`retry`, issue 212).
+  const refusal = readRefusal(a);
+  return refusal && { ...refusal, ...(a.retry === true ? { retry: true } : {}) };
 }
 
 type DeckSave = TitleSave<DeckActionResult>;

@@ -27,6 +27,12 @@ import {
   withSaves,
   type Lists,
 } from "./shown";
+import type { Settled } from "./settle";
+
+/** How a save settled (settle.ts): with an outcome, or with no answer, so it may have landed or not. */
+const done = (outcome: ActionOutcome): Settled => ({ kind: "done", outcome });
+const LOST: Settled = { kind: "unknown" };
+const REFUSED: Settled = { kind: "refused" };
 
 // The module keeps its rows for the life of the page, so each test starts them over as its own user.
 let users = 0;
@@ -197,7 +203,7 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
     const userId = newUser();
     seed(userId, readBefore());
     const save = startSave(userId, FIGHT_CLUB, move);
-    finishSave(save, moved);
+    finishSave(save, done(moved));
     seed(userId, readBefore());
     expect(keys(shownLists(), "watchlist")).toEqual(["movie:550", "movie:13"]);
     expect(keys(shownLists(), "passed")).toEqual([]);
@@ -208,14 +214,14 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
   test("the first paint of a fresh render already shows the save (withSaves)", () => {
     const userId = newUser();
     seed(userId, readBefore());
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
     expect(keys(withSaves(userId, readBefore()), "watchlist")).toEqual(["movie:550", "movie:13"]);
   });
 
   test("a render that read after the save keeps its rows", () => {
     const userId = newUser();
     seed(userId, readBefore());
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
     const readAfter: Lists = {
       ...readBefore(),
       watchlist: { rows: [{ ...row(FIGHT_CLUB, "watchlist", 5), updatedAt: NOW }, row(OTHER_MOVIE, "watchlist", 10)], nextCursor: null, sort: "updated_desc" as const },
@@ -229,7 +235,7 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
   test("a render that shows the title changed elsewhere since keeps its rows", () => {
     const userId = newUser();
     seed(userId, readBefore());
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
     // Another device then rated it: Seen, newer than the save.
     const later = new Date(NOW.getTime() + 60_000);
     const changed: Lists = { ...readBefore(), seen: { rows: [{ ...row(FIGHT_CLUB, "seen", 5), updatedAt: later }], nextCursor: null, sort: "updated_desc" as const }, passed: empty() };
@@ -241,8 +247,8 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
   test("a move and its Undo replay in order to where the server is, whenever the render read", () => {
     const userId = newUser();
     seed(userId, readBefore());
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
-    finishSave(startSave(userId, FIGHT_CLUB, undefined, moved), undone);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
+    finishSave(startSave(userId, FIGHT_CLUB, undefined, moved), done(undone));
     // Read before both.
     seed(userId, readBefore());
     expect(keys(shownLists(), "passed")).toEqual(["movie:550"]);
@@ -264,27 +270,47 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
   test("a move doesn't replay while its Undo is under way (PR 158 review)", () => {
     const userId = newUser();
     seed(userId, readBefore());
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
     const undo = startSave(userId, FIGHT_CLUB, undefined, moved);
     // Read after the Undo landed, before its answer: back on Passed, exactly as the move found it.
     seed(userId, readBefore());
     expect(keys(shownLists(), "passed")).toEqual(["movie:550"]);
     expect(keys(shownLists(), "watchlist")).toEqual(["movie:13"]);
     // Once the Undo answers, the pair replays in order, and still ends on Passed.
-    finishSave(undo, undone);
+    finishSave(undo, done(undone));
     seed(userId, readBefore());
     expect(keys(shownLists(), "passed")).toEqual(["movie:550"]);
     expect(keys(shownLists(), "watchlist")).toEqual(["movie:13"]);
   });
 
-  test("a move doesn't replay once its Undo failed, since the server may have taken it", () => {
+  test("a move doesn't replay once its Undo got no answer, since the server may have taken it", () => {
     const userId = newUser();
     seed(userId, readBefore());
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
-    finishSave(startSave(userId, FIGHT_CLUB, undefined, moved), null);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
+    finishSave(startSave(userId, FIGHT_CLUB, undefined, moved), LOST);
     seed(userId, readBefore());
     expect(keys(shownLists(), "passed")).toEqual(["movie:550"]);
     expect(keys(shownLists(), "watchlist")).toEqual(["movie:13"]);
+  });
+
+  test("a move still replays once the server refused its Undo, since nothing was undone (issue 212)", () => {
+    const userId = newUser();
+    seed(userId, readBefore());
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
+    finishSave(startSave(userId, FIGHT_CLUB, undefined, moved), REFUSED);
+    seed(userId, readBefore());
+    expect(keys(shownLists(), "passed")).toEqual([]);
+    expect(keys(shownLists(), "watchlist")).toEqual(["movie:550", "movie:13"]);
+  });
+
+  test("a refused Undo frees its title and changes nothing it replays over", () => {
+    const userId = newUser();
+    seed(userId, readBefore());
+    const undo = startSave(userId, FIGHT_CLUB, undefined, moved);
+    finishSave(undo, REFUSED);
+    expect(titlesSaving(userId, getSaving()).has("movie:550")).toBe(false);
+    seed(userId, readBefore());
+    expect(keys(shownLists(), "passed")).toEqual(["movie:550"]);
   });
 
   /** The lists that show the title. Never more than one (VISION invariant 3). */
@@ -303,12 +329,12 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
     const moving = startSave(userId, FIGHT_CLUB, move);
     // Seen it on the moved row, after Back, before the move answers (issue 156's live button).
     const seeing = startSave(userId, FIGHT_CLUB);
-    finishSave(moving, moved);
+    finishSave(moving, done(moved));
     // A render read before the move arrives while Seen it is under way: the server holds the Watchlist.
     seed(userId, readBefore());
     expect(listsShowing("movie:550")).toEqual(["watchlist"]);
     // Seen it answers: a render read before both shows the title on Seen only.
-    finishSave(seeing, markedSeen);
+    finishSave(seeing, done(markedSeen));
     seed(userId, readBefore());
     expect(listsShowing("movie:550")).toEqual(["seen"]);
     expect(shownLists().seen.rows.find((r) => r.tmdbId === 550)).toMatchObject({ rating: 8, review: "Seen review." });
@@ -317,8 +343,8 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
   test("+ Watchlist and Seen it answered, Seen it's Undo under way: one list only", () => {
     const userId = newUser();
     seed(userId, readBefore());
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
-    finishSave(startSave(userId, FIGHT_CLUB), markedSeen);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
+    finishSave(startSave(userId, FIGHT_CLUB), done(markedSeen));
     const undo = startSave(userId, FIGHT_CLUB, undefined, markedSeen);
     // Read before the move: the move replays, Seen it waits for its Undo.
     seed(userId, readBefore());
@@ -327,7 +353,7 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
     seed(userId, { ...readBefore(), passed: empty(), seen: { rows: [...readBefore().seen.rows, { ...row(FIGHT_CLUB, "seen", 5), updatedAt: SEEN_AT, review: "Seen review." }], nextCursor: null, sort: "updated_desc" as const } });
     expect(listsShowing("movie:550")).toEqual(["seen"]);
     // The Undo answers: every render ends on the Watchlist, where the server is.
-    finishSave(undo, seenUndone);
+    finishSave(undo, done(seenUndone));
     seed(userId, readBefore());
     expect(listsShowing("movie:550")).toEqual(["watchlist"]);
   });
@@ -335,8 +361,8 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
   test("a later edit that fails doesn't forget the save before it", () => {
     const userId = newUser();
     seed(userId, readBefore());
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
-    finishSave(startSave(userId, FIGHT_CLUB), null);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
+    finishSave(startSave(userId, FIGHT_CLUB), LOST);
     seed(userId, readBefore());
     expect(listsShowing("movie:550")).toEqual(["watchlist"]);
   });
@@ -344,9 +370,9 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
   test("a later save on another title doesn't stop a save from replaying", () => {
     const userId = newUser();
     seed(userId, readBefore());
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
     startSave(userId, A_SERIES);
-    finishSave(startSave(userId, OTHER_MOVIE), null);
+    finishSave(startSave(userId, OTHER_MOVIE), LOST);
     seed(userId, readBefore());
     expect(keys(shownLists(), "watchlist")).toEqual(["movie:550", "movie:13"]);
     expect(keys(shownLists(), "passed")).toEqual([]);
@@ -356,7 +382,7 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
     const userId = newUser();
     seed(userId, readBefore());
     const save = startSave(userId, FIGHT_CLUB, move);
-    finishSave(save, null);
+    finishSave(save, LOST);
     seed(userId, readBefore());
     expect(keys(shownLists(), "passed")).toEqual(["movie:550"]);
     expect(keys(shownLists(), "watchlist")).toEqual(["movie:13"]);
@@ -369,7 +395,7 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
       previous: record(A_SERIES, "seen", at(3)),
       current: { ...record(A_SERIES, "seen"), rating: 6.5, review: "Edited." },
     };
-    finishSave(startSave(userId, A_SERIES), edited);
+    finishSave(startSave(userId, A_SERIES), done(edited));
     seed(userId, readBefore());
     expect(shownLists().seen.rows).toHaveLength(1);
     expect(shownLists().seen.rows[0]).toMatchObject({ tmdbId: 1399, rating: 6.5, review: "Edited.", title: "Title 1399" });
@@ -379,7 +405,7 @@ describe("a fresh render and the Lists saves it may be older than (issues 137 an
     const userId = newUser();
     setSystemTime(new Date("2026-11-26T10:00:00Z"));
     seed(userId, readBefore());
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
     setSystemTime(new Date(Date.UTC(2026, 10, 26, 10, 0, 0) + SAVE_REPLAY_MS - 1000));
     seed(userId, readBefore());
     expect(keys(shownLists(), "passed")).toEqual([]);
@@ -541,7 +567,7 @@ describe("one placement rule for a changed row (issue 119)", () => {
     expect(keys(shownLists(), "watchlist")).toEqual(watchlistAfter);
     expect(listsWith(shownLists(), "movie:603")).toEqual(["watchlist"]);
     // Answered: the same, with the server's time.
-    finishSave(save, moved);
+    finishSave(save, done(moved));
     seed(userId);
     expect(keys(shownLists(), "watchlist")).toEqual(watchlistAfter);
     expect(listsWith(shownLists(), "movie:603")).toEqual(["watchlist"]);
@@ -551,7 +577,7 @@ describe("one placement rule for a changed row (issue 119)", () => {
     seed(userId);
     expect(listsWith(shownLists(), "movie:603")).toEqual(["passed"]);
     // The Undo answered: a render read before the move ends on Passed too, where it was.
-    finishSave(undo, { previous: moved.current, current: moved.previous });
+    finishSave(undo, done({ previous: moved.current, current: moved.previous }));
     seed(userId);
     expect(keys(shownLists(), "passed")).toEqual(["movie:603"]);
     expect(listsWith(shownLists(), "movie:603")).toEqual(["passed"]);
@@ -637,7 +663,7 @@ describe("saves under way, reloads, and filter loads (issues 156, 167, 168)", ()
     expect(titlesSaving(userId, during).has("movie:13")).toBe(false);
     // The snapshot stays the same object until the saves change, as useSyncExternalStore needs.
     expect(getSaving()).toBe(during);
-    finishSave(save, moved);
+    finishSave(save, done(moved));
     expect(titlesSaving(userId, getSaving()).has("movie:550")).toBe(false);
     expect(notified).toBe(2);
     unsubscribe();
@@ -648,7 +674,7 @@ describe("saves under way, reloads, and filter loads (issues 156, 167, 168)", ()
     seed(userId);
     const undo = startSave(userId, FIGHT_CLUB, undefined, moved);
     expect(titlesSaving(userId, getSaving()).has("movie:550")).toBe(true);
-    finishSave(undo, null);
+    finishSave(undo, LOST);
     expect(titlesSaving(userId, getSaving()).has("movie:550")).toBe(false);
   });
 
@@ -657,7 +683,7 @@ describe("saves under way, reloads, and filter loads (issues 156, 167, 168)", ()
     seed(userId);
     const save = startSave(userId, FIGHT_CLUB, move);
     expect(titlesSaving(newUser(), getSaving()).has("movie:550")).toBe(false);
-    finishSave(save, null);
+    finishSave(save, LOST);
   });
 
   test("a title card's change counts as one a reload can be older than, taken or not (issue 167)", () => {
@@ -680,13 +706,13 @@ describe("saves under way, reloads, and filter loads (issues 156, 167, 168)", ()
     expect(keys(shownLists(), "watchlist")).toEqual(["movie:550", "movie:13"]);
     expect(keys(shownLists(), "passed")).toEqual([]);
     expect(getShown()!.filters).toEqual(MOVIES);
-    finishSave(save, null);
+    finishSave(save, LOST);
   });
 
   test("a filter load's rows take a save that answered after they were read (issue 168, the walk)", () => {
     const userId = newUser();
     seed(userId);
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
     // The load read before the save reached the server, and its answer landed after the save's.
     showLoaded({ userId, filters: MOVIES, lists: readBefore() });
     expect(keys(shownLists(), "watchlist")).toEqual(["movie:550", "movie:13"]);
@@ -697,7 +723,7 @@ describe("saves under way, reloads, and filter loads (issues 156, 167, 168)", ()
   test("a filter load that read after the save keeps its rows", () => {
     const userId = newUser();
     seed(userId);
-    finishSave(startSave(userId, FIGHT_CLUB, move), moved);
+    finishSave(startSave(userId, FIGHT_CLUB, move), done(moved));
     const readAfter: Lists = {
       watchlist: {
         rows: [{ ...row(FIGHT_CLUB, "watchlist", 5), updatedAt: NOW }, row(OTHER_MOVIE, "watchlist", 10)],
@@ -773,7 +799,7 @@ describe("a list sorted by a value a row may not carry (an IMDb sort)", () => {
     seed(userId, imdbLists());
     clearListsStale();
     const moved: ActionOutcome = { previous: record(FIGHT_CLUB, "passed", at(5)), current: record(FIGHT_CLUB, "watchlist") };
-    finishSave(startSave(userId, FIGHT_CLUB), moved);
+    finishSave(startSave(userId, FIGHT_CLUB), done(moved));
     const fresh = imdbLists();
     expect(withSaves(userId, fresh)).toBe(fresh);
     expect(listsStale()).toBe(true);
