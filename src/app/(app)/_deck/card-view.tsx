@@ -234,18 +234,19 @@ export function CardView({ card }: { card: Card }) {
 
   return (
     <article aria-label={card.title} data-title-key={formatTitleKey(card)} className="pb-4">
+      {/* Decorative, like every poster (issue 38): the heading right below names the title. */}
       {card.posterUrl ? (
         // eslint-disable-next-line @next/next/no-img-element -- TMDB serves posters at fixed sizes
         <img
           src={card.posterUrl}
-          alt={`${card.title} poster`}
+          alt=""
           width={500}
           height={750}
           decoding="async"
           className="mx-auto block aspect-[2/3] h-[min(52svh,calc((var(--app-width)-2rem)*1.5))] w-auto rounded-2xl bg-surface object-cover shadow-lg"
         />
       ) : (
-        <div className="mx-auto flex aspect-[2/3] h-[min(52svh,calc((var(--app-width)-2rem)*1.5))] items-center justify-center rounded-2xl bg-surface p-6 text-center text-xl font-semibold text-muted">
+        <div aria-hidden className="mx-auto flex aspect-[2/3] h-[min(52svh,calc((var(--app-width)-2rem)*1.5))] items-center justify-center rounded-2xl bg-surface p-6 text-center text-xl font-semibold text-muted">
           {card.title}
         </div>
       )}

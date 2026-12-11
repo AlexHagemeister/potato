@@ -121,7 +121,13 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries: in
     const request = ++countryRequest.current;
     setError(null);
     setLoadingServices(true);
-    const result = await reloadSettingsAction();
+    let result: Awaited<ReturnType<typeof reloadSettingsAction>>;
+    try {
+      result = await reloadSettingsAction();
+    } catch {
+      // The request itself failed (offline, a dropped connection): the action's own wording for a failed load.
+      result = { ok: false, error: "Couldn't load services. Try again." };
+    }
     if (request !== countryRequest.current) return; // a country pick superseded this
     setLoadingServices(false);
     viewBeforePick.current = null; // this read replaces any pick it superseded
@@ -147,7 +153,13 @@ export function SettingsForm({ initialCountry, initialProviderIds, countries: in
     setSelected(next);
     setKeepIds((ids) => (ids.includes(id) ? ids : [...ids, id]));
     setError(null);
-    const result = await refreshAfter(saveServicesAction(next));
+    let result: Awaited<ReturnType<typeof saveServicesAction>>;
+    try {
+      result = await refreshAfter(saveServicesAction(next));
+    } catch {
+      // The request itself failed (offline, a dropped connection): the same rollback as a refused save.
+      result = { ok: false, error: "Couldn't save. Try again." };
+    }
     if (result.ok) {
       confirmedIds.current = next;
     } else if (request === servicesRequest.current) {
