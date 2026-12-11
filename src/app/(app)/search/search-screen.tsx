@@ -330,7 +330,7 @@ export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; 
   // No search and no TMDB call. If the change log can't say which titles changed, the screen searches again from the
   // first page, as a fresh visit does. A failed read keeps the rows and the scroll position (afterFailedStatusRead):
   // a title changed since keeps showing no status, and a title asked to be read again keeps the status it showed, until
-  // the next change or ask sends another read. A failed read again is not tried a second time. A row whose title has
+  // the connection comes back or the next change or ask sends another read (#266). A row whose title has
   // a save still on its way (tapped on a card, the deck, or Lists, not yet answered) shows no status either, since any
   // read may come before the server has the save, and reads again when it settles (#187, #191). A few seconds after a
   // write settles its title is read once more, while its row keeps the status it shows (#197): the first read may
@@ -352,6 +352,8 @@ export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; 
   const toReadKeys = toRead.join(" ");
   const shownQuery = shown?.query;
   const shownAttempt = shown?.attempt;
+  // Counts the times the connection came back after a failed read, so the read below runs again then.
+  const [readOnOnline, setReadOnOnline] = useState(0);
   useEffect(() => {
     // Only for the rows answering the box: not dimmed rows of an older query, nor rows behind a search already re-run.
     if (shownQuery !== trimmed || shownAttempt !== attempt || (!lost && toReadKeys === "")) return;
@@ -375,10 +377,14 @@ export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; 
           (answers) => (answers.some((a) => a === null) ? null : answers.flatMap((a) => a ?? [])),
           () => null,
         );
+    // A failed read is sent again once, when the connection comes back. A rerun of this effect removes the listener, so
+    // there is never more than one waiting.
+    const onOnline = () => setReadOnOnline((n) => n + 1);
     void read.then((statuses) => {
       if (!live) return;
       if (!statuses) {
         if (afterFailedStatusRead({ lost }) === "start_over") startOver();
+        else window.addEventListener("online", onOnline, { once: true });
         return;
       }
       const now = new Map(statuses.map((s) => [formatTitleKey(s), s.status]));
@@ -400,8 +406,9 @@ export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; 
     });
     return () => {
       live = false;
+      window.removeEventListener("online", onOnline);
     };
-  }, [shownQuery, shownAttempt, trimmed, attempt, lost, recheck, toReadKeys, changeVersion, readAgainVersion]);
+  }, [shownQuery, shownAttempt, trimmed, attempt, lost, recheck, toReadKeys, changeVersion, readAgainVersion, readOnOnline]);
 
   // Back to kept rows puts the list where it was. The scroller is the shell's <main>, or the overlay's own. The kept rows serve this one
   // Back: a later return to this history entry (Forward, say) searches from the first page.
