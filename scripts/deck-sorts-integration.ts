@@ -10,7 +10,8 @@
 // What it holds the log to: a row exactly when a sort made from a Discover
 // card landed, none for a save from anywhere else or a save that failed or
 // was refused, one per sort however it races, and none left for a sort that
-// was undone.
+// was undone, whether by its outcome or by its write id (issue 337), and
+// however the sort and its Undo race.
 //
 // Not a *.test.ts file, so CI's `bun test` (which has no database) skips it.
 

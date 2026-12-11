@@ -1633,6 +1633,47 @@ try {
     assert.deepEqual(await state(A, ref), skipped);
   });
 
+  await check("an Undo whose restore never ran (marked undone, row still the sort's) is completed by sending it again", async () => {
+    // As if the first try marked the id undone and then failed before its second statement.
+    const ref = fresh();
+    unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
+    const before = await state(A, ref);
+    const id = wid();
+    unwrap(await lib.passTitle(A, ref, { now: tick(), writeId: id }));
+    await db.execute(sql`update title_writes set undone_at = now() where user_id = ${A} and write_id = ${id}`);
+    const undone = unwrap(await lib.undoWrite(A, ref, id));
+    assert.equal(undone.previous?.status, "passed", "this try put the title back");
+    assert.deepEqual(await state(A, ref), before);
+  });
+
+  await check("an Undo by outcome of a Discover sort sent with a write id still deletes its log row", async () => {
+    const ref = fresh();
+    const sort = unwrap(
+      await lib.passTitle(A, ref, { now: tick(), writeId: wid(), shownOnNoList: true, deck: { mode: "popular", source: "popular" } }),
+    );
+    const logged = async () =>
+      (
+        await db.execute(
+          sql`select count(*)::int as n from deck_sort_events where user_id = ${A} and media_type = ${ref.mediaType} and tmdb_id = ${ref.tmdbId}`,
+        )
+      ).rows[0] as { n: number };
+    assert.equal((await logged()).n, 1);
+    unwrap(await lib.restoreTitleState(A, ref, JSON.parse(JSON.stringify(sort))));
+    assert.equal((await logged()).n, 0);
+  });
+
+  await check("deleting a user deletes its write ids, a sort's and an early Undo's", async () => {
+    const C = `itest-c-${runId}`;
+    await db.insert(users).values({ id: C, name: "Integration C", email: `${C}@example.invalid` });
+    unwrap(await lib.passTitle(C, fresh(), { now: tick(), writeId: wid() }));
+    unwrap(await lib.undoWrite(C, fresh(), wid()));
+    const count = async () =>
+      ((await db.execute(sql`select count(*)::int as n from title_writes where user_id = ${C}`)).rows[0] as { n: number }).n;
+    assert.equal(await count(), 2);
+    await db.delete(users).where(inArray(users.id, [C]));
+    assert.equal(await count(), 0);
+  });
+
   await check("a write id names one title and one user", async () => {
     const ref = fresh();
     const other = fresh();
