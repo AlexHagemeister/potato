@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { askDue, askOnThisStart, createUsernameAsk, REMINDER_DAYS, type AskAccount, type AskFacts, type UsernameAskStore } from "./ask";
+import { RELEASE_NOTES } from "../whats-new/notes";
+import { askDue, askOnThisStart, createUsernameAsk, FRIENDS_RELEASED_AT, REMINDER_DAYS, type AskAccount, type AskFacts, type UsernameAskStore } from "./ask";
 
 const DAY = 24 * 60 * 60 * 1000;
 const at = (iso: string) => new Date(iso);
@@ -225,5 +226,13 @@ describe("the ask", () => {
     expect(await asks.getUsernameAsk("ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
     expect(await asks.markUsernameAsked("ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
     expect(accounts.size).toBe(0);
+  });
+});
+
+describe("FRIENDS_RELEASED_AT", () => {
+  test("is the Friends note's date: the ask and What's new count from the same moment", () => {
+    const note = RELEASE_NOTES.find((n) => n.id === "friends");
+    expect(note).toBeDefined();
+    expect(new Date(note!.date).getTime()).toBe(FRIENDS_RELEASED_AT.getTime());
   });
 });

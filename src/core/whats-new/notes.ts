@@ -54,7 +54,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
   // The date is the release of the `friends` flag, set when the flag was
   // removed, so an account created after the release never sees the note.
   // The ask for a username (usernames/ask.ts FRIENDS_RELEASED_AT) counts from
-  // the same moment.
+  // the same moment, and usernames/ask.test.ts fails if the two differ.
   //
   // The button opens the Friends tab, which asks for a username first when
   // the account has none (issue 236), with the field already open.

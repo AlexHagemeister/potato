@@ -91,7 +91,7 @@ try {
   assert.equal(await row(C.id), undefined);
   check("a user has no username until they set one, and setting one touches no other account");
 
-  // 3. Invalid names are refused and nothing changes.
+  // 2. Invalid names are refused and nothing changes.
   for (const bad of ["ab", "a".repeat(21), name("A").toUpperCase(), "po tato", "potato!", ""]) {
     const result = await setUsername(B.id, bad);
     assert.equal(result.ok, false);
@@ -100,7 +100,7 @@ try {
   assert.equal(await row(B.id), undefined);
   check("too short, too long, capitals, spaces, and symbols are refused and nothing is saved");
 
-  // 4. Taken, in any letter case.
+  // 3. Taken, in any letter case.
   assert.deepEqual(await setUsername(B.id, name("a")), TAKEN);
   const shouted = await setUsername(B.id, name("a").toUpperCase());
   assert.equal(!shouted.ok && shouted.error.code, "invalid_username");
@@ -108,7 +108,7 @@ try {
   assert.deepEqual(await holders(name("a")), [A.id]);
   check("a taken username is refused, typed as saved or in capitals, and the holder keeps it");
 
-  // 5. The database refuses on its own, with core bypassed.
+  // 4. The database refuses on its own, with core bypassed.
   assert.equal(await sqlState(() => db.execute(sql`insert into usernames (user_id, username) values (${B.id}, ${name("a")})`)), "23505");
   assert.equal(
     await sqlState(() => db.execute(sql`insert into usernames (user_id, username) values (${B.id}, ${name("a").toUpperCase()})`)),
@@ -124,7 +124,7 @@ try {
   assert.equal((await row(B.id))?.username, name("b"));
   check("raw SQL can't store a duplicate, a capitalized, or a malformed username, or a second row for one user");
 
-  // 6. Two claims at the same moment: exactly one wins, every round.
+  // 5. Two claims at the same moment: exactly one wins, every round.
   for (let round = 0; round < 8; round++) {
     const wanted = name(`r${round}`);
     const before = { a: (await row(A.id))?.username, b: (await row(B.id))?.username };
@@ -140,7 +140,7 @@ try {
   }
   check("two simultaneous claims of one username never both win (8 rounds), and the loser keeps its own");
 
-  // 7. A change frees the old name.
+  // 6. A change frees the old name.
   assert.deepEqual(await setUsername(A.id, name("old")), saved(name("old")));
   assert.deepEqual(await setUsername(B.id, name("old")), TAKEN);
   assert.deepEqual(await setUsername(A.id, name("new")), saved(name("new")));
@@ -150,18 +150,18 @@ try {
   assert.deepEqual(await getUsername(A.id), saved(name("new")));
   check("after a change the old username can be claimed by someone else, and each user has one row");
 
-  // 8. The same name again writes nothing.
+  // 7. The same name again writes nothing.
   const first = await row(A.id);
   assert.deepEqual(await setUsername(A.id, name("new")), saved(name("new")));
   assert.deepEqual(await row(A.id), first);
   check("setting the username you already have succeeds and leaves the row as it was");
 
-  // 9. An id with no user.
+  // 8. An id with no user.
   assert.equal(await postgresUsernameStore.claim(GHOST, name("ghost")), "unknown_user");
   assert.deepEqual(await holders(name("ghost")), []);
   check("a claim for an id with no user row is unknown_user and writes nothing");
 
-  // 9b. A first username (the asks' forms) never replaces one, even when two saves race.
+  // 8b. A first username (the asks' forms) never replaces one, even when two saves race.
   assert.deepEqual(await pickFirstUsername(E.id, name("old")), TAKEN);
   assert.equal(await row(E.id), undefined);
   assert.deepEqual(await pickFirstUsername(E.id, name("e")), saved(name("e")));
@@ -191,14 +191,14 @@ try {
     value: { hasUsername: false, ask: kind === null ? null : { kind, suggestion: "names_d" } },
   });
 
-  // 11. An account that had the app before Friends reached every account (FRIENDS_RELEASED_AT, more than a week ago):
+  // 9. An account that had the app before Friends reached every account (FRIENDS_RELEASED_AT, more than a week ago):
   // the What's-new note was its first ask, so it gets a reminder and never the setup step.
   await db.execute(sql`update users set created_at = ${FRIENDS_RELEASED_AT.toISOString()}::timestamptz - interval '1 day' where id = ${D.id}`);
   assert.deepEqual(await askRow(), []);
   assert.deepEqual(await getUsernameAsk(D.id), ask("reminder"));
   check("an account from before Friends reached everyone gets a reminder, not the setup step");
 
-  // 12. Recording an ask starts a new week. Two devices at once both succeed and leave one row.
+  // 10. Recording an ask starts a new week. Two devices at once both succeed and leave one row.
   assert.deepEqual(await markUsernameAsked(D.id), { ok: true, value: null });
   assert.deepEqual(await Promise.all([markUsernameAsked(D.id), markUsernameAsked(D.id)]), [
     { ok: true, value: null },
@@ -212,14 +212,14 @@ try {
   assert.deepEqual(await getUsernameAsk(D.id), ask("reminder"));
   check("a recorded ask holds the next one back for a week, and two records at once leave one row");
 
-  // 13. Closing What's new holds the reminder back for a week too.
+  // 11. Closing What's new holds the reminder back for a week too.
   await db.execute(sql`insert into whats_new_seen (user_id, note_id) values (${D.id}, ${`itest-${runId}`})`);
   assert.deepEqual(await getUsernameAsk(D.id), ask(null));
   await db.execute(sql`update whats_new_seen set seen_at = now() - interval '8 days' where user_id = ${D.id}`);
   assert.deepEqual(await getUsernameAsk(D.id), ask("reminder"));
   check("a What's-new note closed within the week holds the reminder back");
 
-  // 14. A new account (created once Friends reached every account) gets the setup step, once.
+  // 12. A new account (created once Friends reached every account) gets the setup step, once.
   await db.execute(sql`delete from username_asks where user_id = ${D.id}`);
   await db.execute(sql`update users set created_at = now() - interval '1 minute' where id = ${D.id}`);
   assert.deepEqual(await getUsernameAsk(D.id), ask("setup"));
@@ -229,12 +229,12 @@ try {
   assert.deepEqual(await getUsernameAsk(D.id), ask("reminder"));
   check("a new account gets the setup step once, and a reminder a week after skipping it");
 
-  // 15. With a username, nothing is asked again, however old the last ask.
+  // 13. With a username, nothing is asked again, however old the last ask.
   assert.deepEqual(await setUsername(D.id, name("d")), saved(name("d")));
   assert.deepEqual(await getUsernameAsk(D.id), { ok: true, value: { hasUsername: true, ask: null } });
   check("once a username is set, no ask is due");
 
-  // 16. The database's own refusals, and an id with no user.
+  // 14. The database's own refusals, and an id with no user.
   assert.equal(await sqlState(() => db.execute(sql`insert into username_asks (user_id, asked_at) values (${GHOST}, now())`)), "23503");
   assert.equal(await sqlState(() => db.execute(sql`insert into username_asks (user_id, asked_at) values (${D.id}, now())`)), "23505");
   assert.equal(await sqlState(() => db.execute(sql`insert into username_asks (user_id) values (${C.id})`)), "23502");
@@ -242,12 +242,12 @@ try {
   assert.equal(await postgresUsernameAskStore.read(GHOST), null);
   check("raw SQL can't store an ask for no user, a second row for one user, or a row with no time");
 
-  // 17. Deleting an account deletes its ask.
+  // 15. Deleting an account deletes its ask.
   await db.delete(users).where(inArray(users.id, [D.id]));
   assert.deepEqual(await askRow(), []);
   check("deleting an account deletes its ask row");
 
-  // 18. Deleting an account frees its username.
+  // 16. Deleting an account frees its username.
   assert.deepEqual(await setUsername(B.id, name("new")), TAKEN);
   await db.delete(users).where(inArray(users.id, [A.id]));
   assert.equal(await row(A.id), undefined);
