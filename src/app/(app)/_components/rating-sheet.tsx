@@ -137,7 +137,7 @@ export function RatingSheet(props: RatingSheetProps) {
       {/* Inert behind the removal's confirmation, so VoiceOver and the keyboard can't reach Save or Cancel there. */}
       <header
         inert={confirming}
-        className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline px-2 pt-[env(safe-area-inset-top)]">
+        className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline pt-[env(safe-area-inset-top)] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))]">
         {/* Disabled while saving: the save can't be called back, so Cancel would hide its result. */}
         <button
           type="button"
@@ -162,7 +162,7 @@ export function RatingSheet(props: RatingSheetProps) {
 
       <div
         inert={confirming}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] pt-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
         <div className="mb-6 flex items-center gap-3">
           <Poster url={props.posterUrl} title={props.title} width={48} />
           <div className="min-w-0">
@@ -226,7 +226,7 @@ export function RatingSheet(props: RatingSheetProps) {
             aria-labelledby="remove-rating-heading"
             aria-describedby="remove-rating-body"
             onClick={(e) => e.stopPropagation()}
-            className="sheet-in rounded-t-3xl bg-surface px-4 pt-5 pb-[calc(env(safe-area-inset-bottom)+1rem)]"
+            className="sheet-in rounded-t-3xl bg-surface pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] pt-5 pb-[calc(env(safe-area-inset-bottom)+1rem)]"
           >
             <h3 id="remove-rating-heading" className="text-center text-base font-semibold">
               Remove rating and review?
