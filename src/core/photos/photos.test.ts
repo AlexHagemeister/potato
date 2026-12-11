@@ -38,7 +38,6 @@ function memoryBlobs(now: () => number) {
 
 interface Account {
   username: string | null;
-  feature: boolean;
 }
 
 /** The photo store in memory, with the same rule for who may see a photo as postgres.ts. */
@@ -62,13 +61,13 @@ function memoryStore(accounts: Map<string, Account>) {
       rows.set(userId, { ...row, photoId: photo?.id ?? null, pathname: photo?.pathname ?? null });
       return { replaced };
     },
-    async visiblePathname(readerId, photoId, released) {
+    async visiblePathname(readerId, photoId) {
       for (const [owner, row] of rows) {
         if (row.photoId !== photoId) continue;
         if (owner === readerId) return row.pathname;
         const o = accounts.get(owner);
         const r = accounts.get(readerId);
-        if (o?.username && r?.username && (released || o.feature)) return row.pathname;
+        if (o?.username && r?.username) return row.pathname;
         return null;
       }
       return null;
@@ -85,10 +84,9 @@ function setup() {
   let clock = 1_000_000_000;
   const now = () => clock;
   const accounts = new Map<string, Account>([
-    ["alice", { username: "alice", feature: true }],
-    ["bob", { username: "bob", feature: true }],
-    ["nameless", { username: null, feature: true }],
-    ["off", { username: "off", feature: false }],
+    ["alice", { username: "alice" }],
+    ["bob", { username: "bob" }],
+    ["nameless", { username: null }],
   ]);
   const blob = memoryBlobs(now);
   const mem = memoryStore(accounts);
@@ -96,8 +94,6 @@ function setup() {
   let decoded = 0;
   const logged: string[] = [];
   const photos = createPhotos({
-    requireFlag: async (userId) => (accounts.get(userId as string)?.feature ? ok(null) : fail({ code: "feature_off" })),
-    isReleased: async () => false,
     store: mem.store,
     blobs: blob.store,
     toStoredPhoto: async (bytes): Promise<Result<Uint8Array>> =>
@@ -135,8 +131,8 @@ describe("photos", () => {
     expect(await photos.removePhoto("bob")).toEqual({ ok: true, value: null });
   });
 
-  test("who may see a photo: its owner, and anyone with a username while the owner has the feature", async () => {
-    const { photos, accounts } = setup();
+  test("who may see a photo: its owner, and anyone with a username", async () => {
+    const { photos } = setup();
     const set = await photos.setPhoto("alice", upload);
     if (!set.ok) throw new Error("upload failed");
     const id = set.value.photo;
@@ -145,12 +141,8 @@ describe("photos", () => {
     expect((await photos.readPhoto("bob", id)).ok).toBe(true);
     // No username yet: they could not find anyone in Friends either.
     expect(await photos.readPhoto("nameless", id)).toEqual({ ok: false, error: { code: "photo_not_found" } });
-    // No feature: refused before anything is read.
-    expect(await photos.readPhoto("off", id)).toEqual({ ok: false, error: { code: "feature_off" } });
-    expect(await photos.readPhoto(null, id)).toEqual({ ok: false, error: { code: "feature_off" } });
-    // The owner loses the feature: nobody else can see their photo any more.
-    accounts.set("alice", { username: "alice", feature: false });
-    expect(await photos.readPhoto("bob", id)).toEqual({ ok: false, error: { code: "photo_not_found" } });
+    // Signed out: refused before anything is read.
+    expect(await photos.readPhoto(null, id)).toEqual({ ok: false, error: { code: "invalid_user" } });
   });
 
   test("a guessed or malformed id is not found, like one that never existed", async () => {
@@ -161,10 +153,10 @@ describe("photos", () => {
     }
   });
 
-  test("with the flag off nothing is read or written", async () => {
+  test("a signed-out caller can neither upload nor remove, and nothing is read or written", async () => {
     const { photos, blob, mem } = setup();
-    expect(await photos.setPhoto("off", upload)).toEqual({ ok: false, error: { code: "feature_off" } });
-    expect(await photos.removePhoto("off")).toEqual({ ok: false, error: { code: "feature_off" } });
+    expect(await photos.setPhoto(null, upload)).toEqual({ ok: false, error: { code: "invalid_user" } });
+    expect(await photos.removePhoto(null)).toEqual({ ok: false, error: { code: "invalid_user" } });
     expect(blob.blobs.size).toBe(0);
     expect(mem.rows.size).toBe(0);
   });

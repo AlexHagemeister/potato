@@ -1,4 +1,4 @@
-// The search service: title search for the Search tab and a future MCP
+// The search service: title search for the app and a future MCP
 // (VISION: Search). It asks the TMDB module for movies and series matching a
 // query and marks each result with the user's current status for it, so a
 // result can show the title is already on a list. Opening a result shows the

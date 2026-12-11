@@ -1,10 +1,9 @@
 "use client";
 
-// The shell's extra layer (extra-layer.tsx): whether this page load has one,
-// and whether it is still to come or up. Module scope, like the install
-// prompt's and What's new's stores, so the layer and onboarding (which waits
-// for it) share it. Every account downloads this file, so it says nothing
-// about what the layer is: only an account that gets one downloads that.
+// The shell's layer for the ask for a username (username-ask-layer.tsx):
+// whether this page load has one, and whether it is still to come or up.
+// Module scope, like the install prompt's and What's new's stores, so the
+// layer and onboarding (which waits for it) share it.
 
 import { useSyncExternalStore } from "react";
 

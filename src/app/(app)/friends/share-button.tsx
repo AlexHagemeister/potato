@@ -8,7 +8,7 @@ type Shown = { kind: "idle" } | { kind: "copied" } | { kind: "manual"; text: str
 /**
  * Share your username in a message (issue 226). On a phone it opens the system share sheet with the message, the
  * link to your page inside it. Where the browser has no share sheet (most desktop browsers), it copies the message
- * instead and says so. Part of Friends: used only by the lazy friends-screen.tsx and person-view.tsx, so no flag-off account fetches it.
+ * instead and says so. Used by friends-screen.tsx and person-view.tsx.
  *
  * The link goes inside the text and not also as the share's `url`: some targets (Messages among them) would then
  * show it twice. The exact words are core's (shareMessage).

@@ -8,8 +8,7 @@ import { Avatar } from "../_components/avatar";
 
 /**
  * Your profile photo (issue 223): add one, change it, or remove it. Until you add one, people see the first letter
- * of your username on a colored circle. Part of Friends, so it is loaded with the other Friends rows (early-row.tsx)
- * and only for an account with the feature.
+ * of your username on a colored circle. Part of Friends, one of the Friends rows (friends-rows.tsx).
  *
  * The photo is shrunk here before it is sent: a phone's photo is several megabytes, more than the server takes in
  * one request. The server checks the bytes again and stores its own small copy with the location and camera details

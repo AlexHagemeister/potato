@@ -8,9 +8,7 @@ import { USERNAME_RULE, usernameDraftProblem } from "./username-copy";
  * The form that sets or changes a username (issues 222 and 236): the field,
  * the rule under it, any refusal, and its buttons. Shared by Profile's
  * username row, the Friends tab's first step, and the shell's ask, so all
- * three check and save the same way. Part
- * of Friends (issue 221): only code loaded for an account with the `friends`
- * flag imports it.
+ * three check and save the same way. Part of Friends (issue 221).
  *
  * It checks the rule before it asks the server, so a name that breaks it is
  * refused under the field at once. The server checks again and decides

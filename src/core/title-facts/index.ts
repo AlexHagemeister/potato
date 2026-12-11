@@ -1,7 +1,7 @@
 // Keeping the title_facts table filled and fresh (issue 284). The For You
 // ranker reads titles' facts (people, keywords, genres, language, studios)
 // from it, through the TMDB module (src/core/tmdb/facts.ts). Two ways in:
-// - noteSortedTitle: when an account with the for-you-v2 flag sorts a title, its
+// - noteSortedTitle: when an account sorts a title, its
 //   facts are fetched after the response, so the next deal already reads them.
 // - maintainTitleFacts: the daily cron's upkeep. TMDB's terms allow cached data
 //   for at most six months, so it deletes rows older than FACTS_MAX_AGE_MS,
@@ -12,7 +12,6 @@
 //   per night by FACTS_UPKEEP.
 // Nothing here is about a user: a row is a title's public TMDB data.
 
-import { isFlagOn } from "../flags";
 import { getTmdb } from "../tmdb/app-client";
 import type { TmdbClient } from "../tmdb/client";
 import { FACTS_MAX_AGE_MS, FACTS_REFRESH_AGE_MS } from "../tmdb/constants";
@@ -26,10 +25,9 @@ import type { TitleId } from "../types";
  */
 export const FACTS_UPKEEP = { perNight: 400, concurrency: 4 } as const;
 
-/** Fetches this title's facts when the account has the for-you-v2 flag and none are stored. Never throws. */
-export async function noteSortedTitle(userId: string, ref: TitleId): Promise<void> {
+/** Fetches this title's facts when none are stored. Never throws. */
+export async function noteSortedTitle(ref: TitleId): Promise<void> {
   try {
-    if (!(await isFlagOn(userId, "for-you-v2"))) return;
     await getTmdb().titleFacts([{ mediaType: ref.mediaType, tmdbId: ref.tmdbId }], { limit: 1, concurrency: 1 });
   } catch (err) {
     console.warn("title facts: fetching a sorted title's facts failed:", err);

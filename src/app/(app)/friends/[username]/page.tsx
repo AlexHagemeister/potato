@@ -5,12 +5,11 @@ import { suggestUsername } from "@/core/friends/rule";
 import { listSortsFromParams } from "@/core/lists";
 import { getUserSettings } from "@/core/settings/user-settings";
 import { getCurrentUserForRequest } from "@/lib/current-user";
-import { requestFlags } from "@/lib/request-flags";
 import { SignedOutScreen } from "../../_shell/signed-out";
-import { ExtraView } from "./extra-view";
 import { FriendListsScreen } from "./friend-lists-screen";
+import { PersonView } from "./person-view";
 
-// The page a username's link opens (issues 225 and 226). Behind the `friends` flag.
+// The page a username's link opens (issues 225 and 226).
 //
 // For a friend: their Watchlist, Seen, and Passed lists (issue 225), to look at and not to change. Core decides who
 // may read them (src/core/friends/friend-lists.ts).
@@ -18,7 +17,7 @@ import { FriendListsScreen } from "./friend-lists-screen";
 // For anyone else: the person the link names, with one button for where the two of you stand (issue 226), or a note
 // when the link is your own. Core decides who a link finds (findByLink in src/core/friends/friends.ts): the same
 // people, with the same fields, that a search for that exact username finds. A username nobody holds, or someone a
-// search would not show, is the Not Found screen, the same as with the flag off. A reader with no username yet picks
+// search would not show, is the Not Found screen. A reader with no username yet picks
 // one first, as the Friends tab asks, and then sees the person.
 //
 // The page sets no title or preview of its own: a link pasted into a message previews as Potato, never as the person.
@@ -26,7 +25,6 @@ export default async function FriendPage({ params, searchParams }: PageProps<"/f
   // Checked here too, not only in the shell layout, which a tab tap does not re-run.
   const user = await getCurrentUserForRequest();
   if (!user) return <SignedOutScreen />;
-  await requestFlags.orNotFound("friends");
 
   // The same parameters as the Lists tab: the filters (type, genre, era, imdb, mine) and each list's sort (wsort,
   // ssort, psort). The list (?list=) is read by the screen from the address.
@@ -42,7 +40,6 @@ export default async function FriendPage({ params, searchParams }: PageProps<"/f
   ]);
   if (!settings.ok && settings.error.code === "unknown_user") return <SignedOutScreen />;
   if (!result.ok) {
-    if (result.error.code === "feature_off") notFound();
     if (result.error.code === "person_not_found") return <NotAFriend userId={user.id} username={username} />;
     throw new Error(`Could not load a friend's lists: ${result.error.code}`);
   }
@@ -67,13 +64,13 @@ async function NotAFriend({ userId, username }: { userId: string; username: stri
   if (linked.ok) {
     // Keyed by who it shows and where you stand, so a refresh after an action starts the view afresh.
     const key = linked.value.kind === "self" ? "self" : `${linked.value.person.key}:${linked.value.person.relation}`;
-    return <ExtraView key={key} initial={linked.value} />;
+    return <PersonView key={key} initial={linked.value} />;
   }
   if (linked.error.code === "username_required") {
     const me = await getFriendSettings(userId);
     if (!me.ok) throw new Error(`Could not load friend settings: ${me.error.code}`);
-    return <ExtraView key="pick" initial={{ kind: "pick", name: me.value.displayName, suggestion: suggestUsername(me.value.displayName) }} />;
+    return <PersonView key="pick" initial={{ kind: "pick", name: me.value.displayName, suggestion: suggestUsername(me.value.displayName) }} />;
   }
-  if (linked.error.code === "person_not_found" || linked.error.code === "feature_off") notFound();
+  if (linked.error.code === "person_not_found") notFound();
   throw new Error(`Could not open a link: ${linked.error.code}`);
 }

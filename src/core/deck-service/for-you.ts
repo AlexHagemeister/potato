@@ -1,6 +1,5 @@
-// The For You deck dealt by the new ranker (src/core/for-you, issue 284), for
-// accounts with the for-you-v2 flag. getDeck calls it in place of the
-// recommendation streams when the mode is For You and the flag is on.
+// The For You deck dealt by the ranker (src/core/for-you, issue 284). getDeck
+// calls it in place of the recommendation streams when the mode is For You.
 //
 // Every call rebuilds the deal from the user's rows as they are now, so a sort
 // shapes the next page: the voters' cached recommendation lists, the profile's

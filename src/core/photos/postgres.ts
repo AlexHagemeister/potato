@@ -3,7 +3,6 @@
 // transaction (src/db/client.ts).
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { hasFeature } from "../friends/postgres";
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from "../pg-error";
 import type { PhotoStore } from "./photos";
 
@@ -57,7 +56,7 @@ export const postgresPhotoStore: PhotoStore = {
     return { replaced: row.replaced };
   },
 
-  async visiblePathname(readerId, photoId, released) {
+  async visiblePathname(readerId, photoId) {
     const result = await getDb().execute(sql`
       select ph.pathname from profile_photos ph
       where ph.photo_id = ${photoId}
@@ -66,7 +65,6 @@ export const postgresPhotoStore: PhotoStore = {
           or (
             exists (select 1 from usernames own where own.user_id = ph.user_id)
             and exists (select 1 from usernames me where me.user_id = ${readerId})
-            and ${hasFeature(sql`ph.user_id`, released)}
           )
         )`);
     const row = result.rows[0] as { pathname: string } | undefined;

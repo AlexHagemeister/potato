@@ -1,13 +1,11 @@
 // Friends (issue 224, part of issue 221): finding people, requests, and the
 // friends list, plus the two settings that shape how you are found (your
-// display name, and whether people can find you by name). Every function is
-// behind the `friends` flag.
+// display name, and whether people can find you by name).
 //
 // The rules, all here in core so the app and the future AI connection get the
 // same answers (CLAUDE.md architecture rule 3, VISION invariant 7):
 //
-//   - Who can be found or friended: a user who has the `friends` feature and
-//     has picked a username. Nobody else appears anywhere, and a search never
+//   - Who can be found or friended: a user who has picked a username. Nobody else appears anywhere, and a search never
 //     matches on or shows an email.
 //   - Your display name starts as the name on your Google account. You can
 //     change it (rule.ts), or go back to the Google name.
@@ -51,11 +49,8 @@
 //     two people acting at the same moment can't leave the pair in a state
 //     neither asked for.
 //
-// With the flag off for an account, every function answers `feature_off`
-// before it checks the input or touches a table.
-//
-// createFriends binds the rules to a flag check and a store. The app binds the
-// real ones in index.ts. Tests bind a test flag and a store in memory.
+// createFriends binds the rules to a store. The app binds the real one in
+// index.ts. Tests bind a store in memory.
 import { fail, ok, validateUserId, type Result } from "../result";
 import { readPeopleQuery, RECENT_FRIENDS_MAX, SEARCH_MAX_RESULTS, validateDisplayName, type PeopleQuery } from "./rule";
 
@@ -150,32 +145,28 @@ export interface FriendStore {
   writeFindable(userId: string, findable: boolean): Promise<"saved" | "unknown_user">;
   /**
    * Up to `limit` people the query finds for this user (see the rules at the
-   * top), each with the row between them, best match first. Only users with
-   * the feature: everyone when `released`, else those with a grant.
+   * top), each with the row between them, best match first.
    */
   search(
     userId: string,
     query: PeopleQuery,
     limit: number,
-    released: boolean,
   ): Promise<{ username: string; key: string; name: string; photo: string | null; row: Omit<PairRow, "username" | "key" | "name" | "photo" | "updatedAt"> | null }[]>;
-  /** Every friendships row the user is in whose other person has the feature. */
-  list(userId: string, released: boolean): Promise<PairRow[]>;
+  /** Every friendships row the user is in whose other person has a username. */
+  list(userId: string): Promise<PairRow[]>;
   /**
-   * The account that holds `username`, when it has the feature and its row
-   * with the user is `friends` right now. Null for anyone else: no such
-   * username, the user's own, a request not accepted, a declined or withdrawn
-   * one, or someone without the feature.
+   * The account that holds `username`, when its row with the user is
+   * `friends` right now. Null for anyone else: no such username, the user's
+   * own, a request not accepted, or a declined or withdrawn one.
    */
   findFriend(
     userId: string,
     username: string,
-    released: boolean,
   ): Promise<{ id: string; username: string; key: string; name: string; photo: string | null } | null>;
   /**
    * Does `action` on the row between the user and the account `target`
    * names, in one statement, and returns the row after it (null: no row), or
-   * `not_found` when no account with the feature holds that username with
+   * `not_found` when no account holds that username with
    * that key, or it is the user's own. An action that does not apply to the
    * row as it is (accepting a request that was cancelled) changes nothing and
    * returns the row as it is.
@@ -195,7 +186,6 @@ export interface FriendStore {
     userId: string,
     target: FriendTarget,
     action: PairAction,
-    released: boolean,
   ): Promise<{ row: Omit<PairRow, "username" | "key" | "name" | "photo" | "updatedAt"> | null } | "not_found">;
 }
 
@@ -236,7 +226,7 @@ export interface Friends {
    * The person a shared link names by username (issue 226), with where they
    * stand with you: what a search for that exact username shows, and no
    * more. Your own username is `self`. Errors: `person_not_found` for anyone
-   * a search would not show (no such username, no feature), whatever the
+   * a search would not show (no such username), whatever the
    * reason, and `username_required` when you have none yet, as for a search.
    */
   findByLink(userId: unknown, username: unknown): Promise<Result<LinkedPerson>>;
@@ -273,21 +263,8 @@ function readTarget(input: unknown): FriendTarget | null {
   return { username, key };
 }
 
-export function createFriends(deps: {
-  /** Ok when the Friends flag is on for this account, otherwise `feature_off`. */
-  requireFlag: (userId: unknown) => Promise<Result<null>>;
-  /** Whether the Friends flag is released to every account. */
-  isReleased: () => Promise<boolean>;
-  store: FriendStore;
-}): Friends {
-  const { requireFlag, isReleased, store } = deps;
-
-  /** The flag check, then the user id. Every function starts here. */
-  async function gate(userId: unknown): Promise<Result<string>> {
-    const allowed = await requireFlag(userId);
-    if (!allowed.ok) return allowed;
-    return validateUserId(userId);
-  }
+export function createFriends(deps: { store: FriendStore }): Friends {
+  const { store } = deps;
 
   async function settingsOf(userId: string): Promise<Result<FriendSettings>> {
     const read = await store.readSettings(userId);
@@ -303,13 +280,13 @@ export function createFriends(deps: {
   }
 
   async function getFriendSettings(userId: unknown): Promise<Result<FriendSettings>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
     return settingsOf(u.value);
   }
 
   async function setDisplayName(userId: unknown, name: unknown): Promise<Result<FriendSettings>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
     let value: string | null = null;
     if (name !== null) {
@@ -322,7 +299,7 @@ export function createFriends(deps: {
   }
 
   async function setFindableByName(userId: unknown, findable: unknown): Promise<Result<FriendSettings>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
     if (typeof findable !== "boolean") return fail({ code: "invalid_findable" });
     if ((await store.writeFindable(u.value, findable)) === "unknown_user") return fail({ code: "unknown_user" });
@@ -330,9 +307,9 @@ export function createFriends(deps: {
   }
 
   async function getFriends(userId: unknown): Promise<Result<FriendsOverview>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
-    const [me, rows] = await Promise.all([settingsOf(u.value), isReleased().then((r) => store.list(u.value, r))]);
+    const [me, rows] = await Promise.all([settingsOf(u.value), store.list(u.value)]);
     if (!me.ok) return me;
     const newestFirst = (a: PairRow, b: PairRow) => b.updatedAt.getTime() - a.updatedAt.getTime();
     const person = (row: PairRow): Person => ({ username: row.username, key: row.key, name: row.name, photo: row.photo, relation: relationOf(row) });
@@ -350,9 +327,9 @@ export function createFriends(deps: {
   }
 
   async function countWaitingRequests(userId: unknown): Promise<Result<number>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
-    const rows = await store.list(u.value, await isReleased());
+    const rows = await store.list(u.value);
     return ok(rows.filter((r) => relationOf(r) === "incoming").length);
   }
 
@@ -365,13 +342,13 @@ export function createFriends(deps: {
   }
 
   async function searchPeople(userId: unknown, query: unknown): Promise<Result<Person[]>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
     const q = readPeopleQuery(query);
     if (!q.ok) return q;
     const own = await requireOwnUsername(u.value);
     if (!own.ok) return own;
-    const found = await store.search(u.value, q.value, SEARCH_MAX_RESULTS, await isReleased());
+    const found = await store.search(u.value, q.value, SEARCH_MAX_RESULTS);
     return ok(
       found
         .slice(0, SEARCH_MAX_RESULTS)
@@ -380,7 +357,7 @@ export function createFriends(deps: {
   }
 
   async function act(userId: unknown, target: unknown, action: unknown): Promise<Result<Relation>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
     if (typeof action !== "string" || !ACTIONS.has(action)) return fail({ code: "invalid_friend_action" });
     const t = readTarget(target);
@@ -389,17 +366,17 @@ export function createFriends(deps: {
       const own = await requireOwnUsername(u.value);
       if (!own.ok) return own;
     }
-    const outcome = await store.act(u.value, t, action as PairAction, await isReleased());
+    const outcome = await store.act(u.value, t, action as PairAction);
     if (outcome === "not_found") return fail({ code: "person_not_found" });
     return ok(relationOf(outcome.row));
   }
 
   async function findFriend(userId: unknown, username: unknown): Promise<Result<{ id: string; person: Person }>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
     // A username is all lowercase letters, digits, and underscores, so anything else is nobody.
     if (typeof username !== "string" || !USERNAME_SHAPE.test(username)) return fail({ code: "person_not_found" });
-    const found = await store.findFriend(u.value, username, await isReleased());
+    const found = await store.findFriend(u.value, username);
     if (found === null) return fail({ code: "person_not_found" });
     return ok({
       id: found.id,
@@ -408,7 +385,7 @@ export function createFriends(deps: {
   }
 
   async function findByLink(userId: unknown, username: unknown): Promise<Result<LinkedPerson>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
     // A username is all lowercase letters, digits, and underscores, so anything else is nobody.
     if (typeof username !== "string" || !USERNAME_SHAPE.test(username)) return fail({ code: "person_not_found" });
@@ -422,7 +399,7 @@ export function createFriends(deps: {
     // The search itself, asked for this one exact username: the same rule for who can be found, in one place.
     const q = readPeopleQuery(username);
     if (!q.ok || q.value.exactUsername !== username) return fail({ code: "person_not_found" });
-    const [found] = await store.search(u.value, { ...q.value, usernameLike: false }, 1, await isReleased());
+    const [found] = await store.search(u.value, { ...q.value, usernameLike: false }, 1);
     // The best match comes first. Anything but the exact username (a name that starts the same) is not who the link names.
     if (!found || found.username !== username) return fail({ code: "person_not_found" });
     return ok({

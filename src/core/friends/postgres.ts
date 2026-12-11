@@ -13,14 +13,6 @@ import type { FriendRatingRow, FriendRatingStore } from "./on-title";
 import type { SharedTitleRow, WatchTogetherStore } from "./together";
 import { escapeLike } from "./rule";
 
-const FLAG = "friends";
-
-/** True when the user with id `userIdColumn` has the Friends feature: released, or granted to them. */
-export function hasFeature(userIdColumn: SQL, released: boolean): SQL {
-  return sql`(${released} or exists (
-    select 1 from feature_flag_grants g where g.flag = ${FLAG} and g.user_id = ${userIdColumn}))`;
-}
-
 /** The pair's key columns, matched against the user and another user's id. */
 function pairIs(me: string, other: SQL, alias: SQL = sql`f`): SQL {
   return sql`${alias}.user_low = least(${me} collate "C", ${other} collate "C")
@@ -44,14 +36,13 @@ function keyOf(userIdColumn: SQL): SQL {
 /**
  * The user's friends right now, one row each (id, username, key, name): the
  * one statement of who may read something of whose. An account is in it only
- * while its friendships row with the user is `friends` and it has the feature
- * and a username. Every read on a friend's behalf selects from this
- * (findFriend, ratingsOnTitles, sharedWatchlistQuery), so they can't come to differ. The user's own
- * feature is checked before any of them runs (the flag gate in friends.ts and
- * on-title.ts, and together.ts). The friendships_order_check constraint keeps a row's two
- * accounts different, so the user is never their own friend.
+ * while its friendships row with the user is `friends` and it has a username.
+ * Every read on a friend's behalf selects from this (findFriend,
+ * ratingsOnTitles, sharedWatchlistQuery), so they can't come to differ. The
+ * friendships_order_check constraint keeps a row's two accounts different, so
+ * the user is never their own friend.
  */
-function friendsOf(userId: string, released: boolean): SQL {
+function friendsOf(userId: string): SQL {
   return sql`
     select un.user_id as id, un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, ${PHOTO} as photo
     from friendships f
@@ -61,8 +52,7 @@ function friendsOf(userId: string, released: boolean): SQL {
     left join profile_photos ph on ph.user_id = un.user_id
     where (f.user_low = ${userId} or f.user_high = ${userId})
       and f.status = 'friends'
-      and un.user_id <> ${userId}
-      and ${hasFeature(sql`un.user_id`, released)}`;
+      and un.user_id <> ${userId}`;
 }
 
 interface RawRow {
@@ -176,7 +166,7 @@ export const postgresFriendStore: FriendStore = {
     );
   },
 
-  async search(userId, query, limit, released) {
+  async search(userId, query, limit) {
     const text = escapeLike(query.text);
     const namePrefix = sql`lower(${`${text}%`})`;
     // A word starts after a space, or after any other mark that isn't a
@@ -195,7 +185,6 @@ export const postgresFriendStore: FriendStore = {
     left join profile_photos ph on ph.user_id = un.user_id
       left join friendships f on ${pairIs(userId, sql`un.user_id`)}
       where un.user_id <> ${userId}
-        and ${hasFeature(sql`un.user_id`, released)}
         and (
           un.username = ${exact}
           or (coalesce(p.findable_by_name, true) and (
@@ -222,7 +211,7 @@ export const postgresFriendStore: FriendStore = {
     }));
   },
 
-  async list(userId, released) {
+  async list(userId) {
     const result = await getDb().execute(sql`
       select un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, ${PHOTO} as photo, f.status, f.requested_by, f.updated_at
       from friendships f
@@ -230,8 +219,7 @@ export const postgresFriendStore: FriendStore = {
       join users u on u.id = un.user_id
       left join friend_profiles p on p.user_id = un.user_id
     left join profile_photos ph on ph.user_id = un.user_id
-      where (f.user_low = ${userId} or f.user_high = ${userId})
-        and ${hasFeature(sql`un.user_id`, released)}`);
+      where (f.user_low = ${userId} or f.user_high = ${userId})`);
     return (
       result.rows as unknown as ({ username: string; key: string; name: string; photo: string | null; updated_at: string | Date } & RawRow)[]
     ).map((r) => ({
@@ -245,23 +233,23 @@ export const postgresFriendStore: FriendStore = {
     }));
   },
 
-  async findFriend(userId, username, released) {
+  async findFriend(userId, username) {
     const result = await getDb().execute(sql`
       select fr.id, fr.username, fr.key, fr.name, fr.photo
-      from (${friendsOf(userId, released)}) fr
+      from (${friendsOf(userId)}) fr
       where fr.username = ${username}`);
     const row = result.rows[0] as unknown as { id: string; username: string; key: string; name: string; photo: string | null } | undefined;
     return row ?? null;
   },
 
-  async act(userId, target, action, released) {
+  async act(userId, target, action) {
     // The username and the key must name the same account, so a username
     // freed by a rename and claimed by someone else is never acted on.
     const result = await getDb().execute(sql`
       with t as (
         select un.user_id as id from usernames un
         where un.username = ${target.username} and ${keyOf(sql`un.user_id`)} = ${target.key}
-          and un.user_id <> ${userId} and ${hasFeature(sql`un.user_id`, released)}
+          and un.user_id <> ${userId}
       ), pre as (
         select f.status, f.requested_by from friendships f, t where ${pairIs(userId, sql`t.id`)}
       ), ${writeFor(userId, action)}
@@ -285,7 +273,7 @@ export const postgresFriendStore: FriendStore = {
  * the join and not selected.
  */
 export const postgresFriendRatingStore: FriendRatingStore = {
-  async ratingsOnTitles(userId, refs, released) {
+  async ratingsOnTitles(userId, refs) {
     if (refs.length === 0) return [];
     const titles = sql.join(
       refs.map((r) => sql`(${r.mediaType}, ${r.tmdbId}::int)`),
@@ -294,7 +282,7 @@ export const postgresFriendRatingStore: FriendRatingStore = {
     const result = await getDb().execute(sql`
       select ts.media_type, ts.tmdb_id, fr.username, fr.name, fr.photo, ts.rating,
              case when ts.review_visibility = 'friends' then ts.review end as review
-      from (${friendsOf(userId, released)}) fr
+      from (${friendsOf(userId)}) fr
       join title_status ts on ts.user_id = fr.id
       where ts.status = 'seen'
         and (ts.media_type, ts.tmdb_id) in (${titles})`);
@@ -327,7 +315,7 @@ export const postgresFriendRatingStore: FriendRatingStore = {
  * the primary key (user_id, media_type, tmdb_id). The friend's id is used for the join and not selected.
  */
 /** The statement postgresWatchTogetherStore runs. Exported for the database checks, which EXPLAIN it. */
-export function sharedWatchlistQuery(userId: string, released: boolean, limit: number): SQL {
+export function sharedWatchlistQuery(userId: string, limit: number): SQL {
   return sql`
     select mine.media_type, mine.tmdb_id,
            json_agg(json_build_object('username', fr.username, 'name', fr.name, 'photo', fr.photo)
@@ -335,7 +323,7 @@ export function sharedWatchlistQuery(userId: string, released: boolean, limit: n
     from title_status mine
     join title_status theirs
       on theirs.media_type = mine.media_type and theirs.tmdb_id = mine.tmdb_id and theirs.status = 'watchlist'
-    join (${friendsOf(userId, released)}) fr on fr.id = theirs.user_id
+    join (${friendsOf(userId)}) fr on fr.id = theirs.user_id
     where mine.user_id = ${userId} and mine.status = 'watchlist'
     group by mine.media_type, mine.tmdb_id, mine.updated_at
     order by count(*) desc, mine.updated_at desc, mine.media_type, mine.tmdb_id
@@ -343,8 +331,8 @@ export function sharedWatchlistQuery(userId: string, released: boolean, limit: n
 }
 
 export const postgresWatchTogetherStore: WatchTogetherStore = {
-  async sharedWatchlist(userId, released, limit) {
-    const result = await getDb().execute(sharedWatchlistQuery(userId, released, limit));
+  async sharedWatchlist(userId, limit) {
+    const result = await getDb().execute(sharedWatchlistQuery(userId, limit));
     return (
       result.rows as unknown as { media_type: SharedTitleRow["mediaType"]; tmdb_id: number; friends: SharedTitleRow["friends"] }[]
     ).map((r) => ({

@@ -7,13 +7,13 @@ import { refreshWaiting, useWaiting } from "../friends/waiting";
 import { iconProps, tabLinkClass } from "./tab-style";
 
 /**
- * The Friends tab (issue 224), behind the `friends` flag. Loaded through extra-tab.tsx.
+ * The Friends tab (issue 224).
  *
  * A dot on its icon while a friend request waits for an answer. The count is core's (countWaitingRequests), asked
  * for from the browser once the tab is up and whenever the app comes back to the foreground, so no page load waits
  * on it. A screen that reads the Friends overview (an accept or a decline) updates it at once (friends/waiting.ts).
  */
-export default function FriendsTab() {
+export function FriendsTab() {
   const pathname = usePathname();
   const active = pathname === "/friends" || pathname.startsWith("/friends/");
   const waiting = useWaiting();

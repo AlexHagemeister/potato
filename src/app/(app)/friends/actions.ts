@@ -2,7 +2,7 @@
 // Server actions for the Friends tab (issue 224). Thin glue (CLAUDE.md rule
 // 3): each one resolves the user from the session cookie, never from client
 // input, calls core, and words core's typed errors for the screen. Every
-// check, the `friends` flag included, lives in core.
+// check lives in core.
 import {
   actOnFriend,
   getFriends,
@@ -33,10 +33,6 @@ function messageFor(error: CoreError): string {
       return "Pick a username first.";
     case "invalid_people_query":
       return "Type at least 2 letters.";
-    case "feature_off":
-      // The expected refusal for an account without the flag: the usual
-      // wording, which names no feature, and nothing logged.
-      return GENERIC;
     default:
       console.error("friends action rejected:", error);
       return GENERIC;

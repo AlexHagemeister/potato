@@ -58,7 +58,7 @@ export const MAX_AGREEMENT = 3;
 export const QUALITY_WEIGHT = 1;
 
 /**
- * The taste profile on the row, for accounts with the for-you-v2 flag (issue 284). A candidate's taste score runs
+ * The taste profile on the row (issue 284). A candidate's taste score runs
  * from -1 to 1 (src/core/for-you/similar.ts) and adds TASTE_WEIGHT times itself to the score above, so it weighs as
  * much as TMDB's order or the quality boost: enough to lift a title by a director the user loves over a closer one
  * by a director they rated low, not enough to bury the title's own recommendations. Hand-set, not tuned: the bench

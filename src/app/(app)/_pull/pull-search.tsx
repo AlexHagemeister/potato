@@ -11,9 +11,8 @@ import { forgetKeptResults, SearchScreen } from "../search/search-screen";
 import { holdsScroll, IDLE, isMainScreen, PULL_SLOP, pullDropped, pullStep, revealFor, type Pull } from "./gesture";
 
 /**
- * Search by pulling down (issue 252), behind the `pull-search` flag. Loaded through _shell/extra-shell.tsx only for
- * an account that has the flag on, so none of this, its words included, reaches anyone else. For those accounts the
- * tab bar has no Search tab (the layout leaves it out).
+ * Search by pulling down (issue 252). Loaded through pull-search-loader.tsx, in the browser only. The tab bar has no
+ * Search tab: this is how search opens.
  *
  * The search bar is tucked above the screen. On a main screen (the four tabs), a pull down from the very top of the
  * screen's scroller, with no sheet or menu open, slides the screen down with the finger and shows the bar above it
@@ -549,7 +548,7 @@ export default function PullSearch() {
 
 /**
  * The hint that teaches the pull. Touch screens only. Once per device: it comes up on the first page load where
- * nothing else of the shell is waiting its turn (the home-screen steps, What's new, the extra layer, first-run
+ * nothing else of the shell is waiting its turn (the home-screen steps, What's new, the ask for a username, first-run
  * onboarding's hints), stays until the person's first touch anywhere, and never comes back.
  */
 function useHint(pathname: string, searchOpen: boolean): { up: boolean; end: () => void } {

@@ -7,9 +7,7 @@ import { UsernameForm } from "./username-form";
 
 /**
  * Your username: shown, or an offer to set one, with a form to change it
- * (issue 222). Part of Friends (issue 221), so the Profile page renders this
- * only when the `friends` flag is on for the account. This row can be left
- * alone. The app asks for a username elsewhere (the Friends tab's first step,
+ * (issue 222). Part of Friends (issue 221). This row can be left alone. The app asks for a username elsewhere (the Friends tab's first step,
  * and the shell's ask: core/usernames/ask.ts), and every one of those can be
  * closed too.
  *

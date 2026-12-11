@@ -32,7 +32,8 @@ import {
 import { readTitleRow } from "./actions";
 import { undoAfterFailedTap, undoAfterFailedUndo } from "@/core/undo-offer";
 import { SimilarRow } from "./similar-row";
-import { ExtraNote, ExtraReviews } from "../../../_components/extra-reviews";
+import { FriendReviews } from "../../../_components/friend-reviews";
+import { ReviewNote } from "../../../_components/review-note";
 import { Reviews } from "../../../_components/reviews";
 
 // The full card for one title, opened from Search, Lists, or another title's "You might also like" row. The same card and
@@ -41,7 +42,7 @@ import { Reviews } from "../../../_components/reviews";
 // bottom of the screen, with their stars again, issue 329), readable without opening the editor (issue 228). The
 // other difference: the card stays on screen after a tap, showing where the title now is, since there is no next card.
 // Any title's screen ends with the ratings and reviews of friends who have seen it, in the same Reviews section as the
-// user's own review and below it, for an account with the `friends` flag (issue 229). The deck's cards end the same way.
+// user's own review and below it (issue 229). The deck's cards end the same way.
 // Each button sends its save to a JSON route the moment it is tapped, in the
 // title's own order (title-saves.ts, issue 113), and core decides
 // what it does to the title's row. Pass, Skip, and Watchlist show at once and
@@ -231,11 +232,7 @@ const readOnReturn = new Map<string, TitleRecord | null | undefined>();
  */
 const cardsShown = new WeakSet<Card>();
 
-/**
- * `extra`: the account has more for the Reviews section than its own review (the server decides, per request). The
- * name says nothing about what, because prop names survive the build (extra-reviews.tsx).
- */
-export function TitleScreen({ card, extra = false, backTo = "/search" }: { card: Card; extra?: boolean; backTo?: "/" | "/search" }) {
+export function TitleScreen({ card }: { card: Card }) {
   const router = useRouter();
   const ref = toTitleId(card);
   // getCard has already applied core's rules (an expired skip is null). A copy the router kept (Back, Forward) of a
@@ -669,8 +666,8 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
 
   function back() {
     if (canGoBackInApp()) router.back();
-    // Opened by a direct link, with nothing in the app to go back to.
-    else router.push(backTo);
+    // Opened by a direct link, with nothing in the app to go back to: Discover, since no tab leads to the Search page.
+    else router.push("/");
   }
 
   return (
@@ -717,7 +714,7 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
       <Reviews
         yours={state?.status === "seen" ? state.review : null}
         rating={state?.status === "seen" ? state.rating : null}
-        more={extra ? <ExtraReviews title={{ mediaType: card.mediaType, tmdbId: card.tmdbId }} /> : undefined}
+        more={<FriendReviews title={{ mediaType: card.mediaType, tmdbId: card.tmdbId }} />}
       />
 
       {sheet && (
@@ -731,7 +728,7 @@ export function TitleScreen({ card, extra = false, backTo = "/search" }: { card:
           onCancel={() => setSheet(null)}
           onSave={saveSeen}
           onEdit={() => sheetEdits.current++}
-          note={extra ? <ExtraNote /> : undefined}
+          note={<ReviewNote />}
           // Only while the card shows the title Seen with the rating and review this sheet opened with. After an edit
           // refused because the title changed elsewhere, there is either nothing left to remove (it left Seen) or a
           // rating and review this sheet never showed (Seen again elsewhere), so Remove goes.

@@ -26,7 +26,7 @@ import { readSearchStatuses } from "./actions";
 import { afterFailedStatusRead } from "./failed-status-read";
 import { rowsToRead } from "./rows-to-read";
 
-// The Search tab: a query box and a list of results, each opening the full
+// Search: a query box and a list of results, each opening the full
 // card (VISION: Search). Results come from /api/search, which calls core. The
 // query lives in the URL (?q=), so Back from a card and a reload come back to
 // the same query. Back also comes back to the same rows (Show more pages
@@ -38,11 +38,11 @@ import { rowsToRead } from "./rows-to-read";
 // seconds later, in case the first read beat a write whose answer was lost
 // (issue 197).
 //
-// The same screen also runs over another screen (`overlay`), for an account
-// that opens search by pulling down (issue 252, the `pull-search` flag). There
-// the query stays out of the URL, the rows scroll in the overlay's own
-// scroller, and the overlay brings its own way out. The rows kept for Back
-// work the same: the overlay comes back over the screen it was opened from.
+// The same screen also runs over another screen (`overlay`), when search is
+// opened by pulling down (issue 252). There the query stays out of the URL,
+// the rows scroll in the overlay's own scroller, and the overlay brings its
+// own way out. The rows kept for Back work the same: the overlay comes back
+// over the screen it was opened from.
 
 /** Wait this long after the last keystroke before searching. */
 const DEBOUNCE_MS = 300;
@@ -210,8 +210,8 @@ export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; 
   // The query in the URL as this screen last wrote it, and the last query a page render handed it.
   const [written, setWritten] = useState(initialQuery.trim());
   const [handed, setHanded] = useState(initialQuery);
-  // Box and URL always agree. A page render whose query this screen did not write is a navigation (tapping the
-  // Search tab while on results hands it "", Back or Forward hands it that entry's query): the box takes it.
+  // Box and URL always agree. A page render whose query this screen did not write is a navigation (a link to the
+  // bare Search page while on results hands it "", Back or Forward hands it that entry's query): the box takes it.
   if (initialQuery !== handed) {
     setHanded(initialQuery);
     if (initialQuery.trim() !== written) {
@@ -268,8 +268,8 @@ export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; 
   }, [inUrl, trimmed, written, router]);
 
   // Any link tapped (a result, a tab) cancels the pending write, so a late replace can't supersede its navigation.
-  // The Search tab itself also clears the box (its URL may be the one already showing, so no render would), and
-  // the tab's own navigation writes the empty URL, so no replace may race it for the history entry.
+  // A link to the bare Search page also clears the box (its URL may be the one already showing, so no render would),
+  // and the link's own navigation writes the empty URL, so no replace may race it for the history entry.
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;

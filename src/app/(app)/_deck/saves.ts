@@ -146,8 +146,8 @@ async function run(
     };
     const result = await fn(user.id);
     if (result.ok) {
-      // After the response: a sorted title's facts for the For You ranker, when the account has its flag (issue 284).
-      if (card) after(() => noteSortedTitle(user.id, card.ref));
+      // After the response: a sorted title's facts for the For You ranker (issue 284).
+      if (card) after(() => noteSortedTitle(card.ref));
       return { ok: true, outcome: result.value };
     }
     if (card && result.error.code === "wrong_state") {

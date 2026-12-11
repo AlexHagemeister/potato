@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { fail, ok } from "../result";
 import type { TitleId } from "../types";
 import { createWatchTogether, MAX_SHARED_TITLES, type SharedTitleLookup, type SharedTitleRow } from "./together";
 
@@ -8,15 +7,13 @@ const WIRE: TitleId = { mediaType: "tv", tmdbId: 1438 };
 const amy = { username: "amy", name: "Amy", photo: null };
 const bo = { username: "bo", name: "Bo", photo: "abc" };
 
-function setup(opts: { flag?: boolean; released?: boolean; rows?: SharedTitleRow[]; lookup?: SharedTitleLookup } = {}) {
-  const asked: { userId: string; released: boolean; limit: number }[] = [];
+function setup(opts: { rows?: SharedTitleRow[]; lookup?: SharedTitleLookup } = {}) {
+  const asked: { userId: string; limit: number }[] = [];
   const looked: (readonly TitleId[])[] = [];
   const api = createWatchTogether({
-    requireFlag: async () => (opts.flag === false ? fail({ code: "feature_off" }) : ok(null)),
-    isReleased: async () => opts.released ?? false,
     store: {
-      async sharedWatchlist(userId, released, limit) {
-        asked.push({ userId, released, limit });
+      async sharedWatchlist(userId, limit) {
+        asked.push({ userId, limit });
         return opts.rows ?? [];
       },
     },
@@ -31,12 +28,6 @@ function setup(opts: { flag?: boolean; released?: boolean; rows?: SharedTitleRow
 }
 
 describe("watch together (issue 285)", () => {
-  test("with the flag off it is refused before the store is asked", async () => {
-    const { api, asked } = setup({ flag: false });
-    expect(await api.getWatchTogether("me")).toEqual({ ok: false, error: { code: "feature_off" } });
-    expect(asked).toEqual([]);
-  });
-
   test("nothing shared: an empty list, and no title lookup", async () => {
     const { api, looked } = setup();
     expect(await api.getWatchTogether("me")).toEqual({ ok: true, value: [] });
@@ -45,7 +36,6 @@ describe("watch together (issue 285)", () => {
 
   test("the store's order is kept, details come from one lookup, and an unknown title still shows", async () => {
     const { api, asked, looked } = setup({
-      released: true,
       rows: [
         { ...WIRE, friends: [amy, bo] },
         { ...MATRIX, friends: [bo] },
@@ -58,7 +48,7 @@ describe("watch together (issue 285)", () => {
         { ...MATRIX, title: "The Matrix", year: 1999, posterUrl: "https://img/m.jpg", friends: [bo] },
       ],
     });
-    expect(asked).toEqual([{ userId: "me", released: true, limit: MAX_SHARED_TITLES }]);
+    expect(asked).toEqual([{ userId: "me", limit: MAX_SHARED_TITLES }]);
     expect(looked).toEqual([[WIRE, MATRIX]]);
   });
 

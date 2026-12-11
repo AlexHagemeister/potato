@@ -1,8 +1,6 @@
-// The app's Friends: the rules in friends.ts, behind the `friends` flag, on
-// Postgres. Start at friends.ts for the rules.
+// The app's Friends: the rules in friends.ts, on Postgres. Start at friends.ts for the rules.
 //
 // This file reaches the database. Client code imports rule.ts instead.
-import { isFlagOn, requireFlag } from "../flags";
 import { getListRows } from "../lists/lists";
 import { createFriendLists } from "./friend-lists";
 import { createFriends } from "./friends";
@@ -34,11 +32,7 @@ export {
 } from "./on-title";
 export { createWatchTogether, MAX_SHARED_TITLES, type SharedTitle, type SharedWith, type WatchTogetherApi } from "./together";
 
-const requireFriendsFlag = (userId: unknown) => requireFlag(userId, "friends");
-// A signed-out caller gets a flag only once it is released (core/flags).
-const isReleased = () => isFlagOn(null, "friends");
-
-const friends = createFriends({ requireFlag: requireFriendsFlag, isReleased, store: postgresFriendStore });
+const friends = createFriends({ store: postgresFriendStore });
 
 /** Your username, display name, and "find me by name" setting. See Friends.getFriendSettings. */
 export const getFriendSettings = friends.getFriendSettings;
@@ -69,7 +63,7 @@ export const getFriendLists = friendLists.getFriendLists;
 /** One more page of a friend's list. See FriendListsApi.getFriendListRows. */
 export const getFriendListRows = friendLists.getFriendListRows;
 
-const friendsOnTitles = createFriendsOnTitles({ requireFlag: requireFriendsFlag, isReleased, store: postgresFriendRatingStore });
+const friendsOnTitles = createFriendsOnTitles({ store: postgresFriendRatingStore });
 
 /** Your friends' ratings and reviews of up to MAX_TITLES_PER_READ titles. See FriendsOnTitlesApi.getFriendsOnTitles. */
 export const getFriendsOnTitles = friendsOnTitles.getFriendsOnTitles;
@@ -82,12 +76,7 @@ const sharedTitleLookup: SharedTitleLookup = async (refs) => {
   );
 };
 
-const watchTogether = createWatchTogether({
-  requireFlag: requireFriendsFlag,
-  isReleased,
-  store: postgresWatchTogetherStore,
-  lookup: sharedTitleLookup,
-});
+const watchTogether = createWatchTogether({ store: postgresWatchTogetherStore, lookup: sharedTitleLookup });
 
 /** Titles on your Watchlist and a friend's, with those friends (issue 285). See WatchTogetherApi.getWatchTogether. */
 export const getWatchTogether = watchTogether.getWatchTogether;

@@ -1,6 +1,5 @@
 // Profile photos (issue 223, part of Friends, issue 221): upload, replace,
-// remove, and who may see one. Every function a user reaches is behind the
-// `friends` flag.
+// remove, and who may see one.
 //
 // The rules, here in core so the app and the future AI connection get the
 // same answers (CLAUDE.md architecture rule 3, VISION invariant 7):
@@ -16,17 +15,14 @@
 //     no screen can show a photo after its owner replaced or removed it.
 //   - Who may see a photo: its owner, and anyone who could see its owner in
 //     Friends. That is a search for the exact username, which finds anyone
-//     with the feature and a username (findByLink is the same search), so:
-//     the owner has the feature and a username, and so does the reader. A
-//     reader without the feature, without a username yet, or signed out, and
+//     with a username (findByLink is the same search), so: the owner has a
+//     username, and so does the reader. A reader without a username yet, or
+//     signed out, and
 //     anyone asking for a photo id that is not the owner's current one, gets
 //     `photo_not_found`, the same answer as for an id that never existed.
 //   - At most PHOTO_UPLOADS_PER_DAY uploads a day per account (rule.ts).
 //
-// With the flag off for an account, every function a user reaches answers
-// `feature_off` before it checks the input or touches a table or the store.
-//
-// createPhotos binds the rules to a flag check, a store, and a blob store.
+// createPhotos binds the rules to a store and a blob store.
 // The app binds the real ones in index.ts. Tests bind them in memory.
 import { BlobUnavailableError, type BlobRead, type BlobStore } from "../blob";
 import { fail, ok, validateUserId, type Result } from "../result";
@@ -62,21 +58,15 @@ export interface PhotoStore {
   /**
    * The pathname of the photo with this id, when it is someone's photo now
    * and the reader may see it (the rule at the top): the reader is its
-   * owner, or the owner and the reader both have a username and the owner
-   * has the feature (everyone when `released`, else those with a grant).
-   * The reader's own feature is checked before this runs. Null otherwise.
+   * owner, or the owner and the reader both have a username. Null otherwise.
    */
-  visiblePathname(readerId: string, photoId: string, released: boolean): Promise<string | null>;
+  visiblePathname(readerId: string, photoId: string): Promise<string | null>;
   /** Of these pathnames, the ones some row names as a photo now. */
   inUse(pathnames: readonly string[]): Promise<Set<string>>;
 }
 
 /** The deps that make the parts that differ in tests: the id, the pathname's folder, the image work, the clock. */
 export interface PhotoDeps {
-  /** Ok when the Friends flag is on for this account, otherwise `feature_off`. */
-  requireFlag: (userId: unknown) => Promise<Result<null>>;
-  /** Whether the Friends flag is released to every account. */
-  isReleased: () => Promise<boolean>;
   store: PhotoStore;
   blobs: BlobStore;
   /** The upload made into the stored photo (image.ts toStoredPhoto). */
@@ -106,7 +96,7 @@ export interface Photos {
    */
   readPhoto(readerId: unknown, photoId: unknown): Promise<Result<BlobRead & { contentType: string }>>;
   /**
-   * Deletes every blob in the account's folder. Not behind the flag, and not
+   * Deletes every blob in the account's folder. Not
    * for a screen: for the code that deletes an account (core/account), which
    * calls it before the user row goes. Throws when the store can't be reached.
    */
@@ -121,15 +111,9 @@ export interface Photos {
 }
 
 export function createPhotos(deps: PhotoDeps): Photos {
-  const { requireFlag, isReleased, store, blobs, newPhotoId, folderOf } = deps;
+  const { store, blobs, newPhotoId, folderOf } = deps;
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((message, error) => console.error(message, error));
-
-  async function gate(userId: unknown): Promise<Result<string>> {
-    const allowed = await requireFlag(userId);
-    if (!allowed.ok) return allowed;
-    return validateUserId(userId);
-  }
 
   /** Runs the store call, and answers `photos_unavailable` when the blob store is not there. */
   async function withBlobs<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
@@ -154,7 +138,7 @@ export function createPhotos(deps: PhotoDeps): Photos {
   }
 
   async function setPhoto(userId: unknown, bytes: unknown): Promise<Result<{ photo: string }>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
     // A full day is refused before the image is decoded, so an account past the cap can't make the server decode
     // anything. The count after the decode is the one that decides, atomically, when uploads land at once.
@@ -183,7 +167,7 @@ export function createPhotos(deps: PhotoDeps): Photos {
   }
 
   async function removePhoto(userId: unknown): Promise<Result<null>> {
-    const u = await gate(userId);
+    const u = validateUserId(userId);
     if (!u.ok) return u;
     const saved = await store.setPhoto(u.value, null);
     // No row: the user never uploaded one. Nothing to remove.
@@ -192,10 +176,10 @@ export function createPhotos(deps: PhotoDeps): Photos {
   }
 
   async function readPhoto(readerId: unknown, photoId: unknown): Promise<Result<BlobRead & { contentType: string }>> {
-    const u = await gate(readerId);
+    const u = validateUserId(readerId);
     if (!u.ok) return u;
     if (typeof photoId !== "string" || !PHOTO_ID.test(photoId)) return fail({ code: "photo_not_found" });
-    const pathname = await store.visiblePathname(u.value, photoId, await isReleased());
+    const pathname = await store.visiblePathname(u.value, photoId);
     if (pathname === null) return fail({ code: "photo_not_found" });
     return withBlobs(async () => {
       const read = await blobs.read(pathname);

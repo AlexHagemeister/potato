@@ -29,11 +29,8 @@ const SEARCH_PAUSE_MS = 250;
  * your incoming requests, a button to share your username in a message
  * (issue 226), the requests you sent, and the titles on your Watchlist and a
  * friend's, to watch together (issue 285).
- *
- * Loaded only through extra-screen.tsx, so an account without the feature
- * never fetches it (issue 262). A default export for the reason given there.
  */
-export default function FriendsScreen({ initial, suggestion }: { initial: FriendsOverview; suggestion: string | null }) {
+export function FriendsScreen({ initial, suggestion }: { initial: FriendsOverview; suggestion: string | null }) {
   // The page keys this screen by the username, so setting one (a refresh from the server) starts it afresh.
   const [overview, setOverview] = useState(initial);
 
@@ -176,7 +173,7 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
         );
       } else {
         setError(r.error);
-        // The screen may be out of date (they renamed, or lost the feature):
+        // The screen may be out of date (they renamed, or deleted their account):
         // read it again so it shows where things stand now.
         void reloadFriendsAction()
           .then((o) => {

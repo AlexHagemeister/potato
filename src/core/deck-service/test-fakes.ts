@@ -82,13 +82,11 @@ export interface FakeWorld {
   shuffleSeed?: string | null;
   /** Leave the service's own seed maker in place, so every new deck gets a random seed as in the app. */
   randomSeeds?: boolean;
-  /** The For You deck dealt by the new ranker (for-you-v2). Absent: the service has no ranked path, as before. */
+  /** The For You deck dealt by the ranker, as the app always has it. Absent: For You is dealt from the streams. */
   ranked?: RankedWorld;
 }
 
 export interface RankedWorld {
-  /** Whether the flag is on for the user. */
-  on: boolean;
   rows: TasteRow[];
   /** Facts by title key. */
   facts: Record<string, StoredFacts>;
@@ -223,7 +221,6 @@ export function fakeService(w: FakeWorld) {
     year: s.year,
   });
   const ranked = r && {
-    isOn: async () => r.on,
     getUserTasteRows: async () => ok(r.rows),
     tmdb: {
       getTitleDetailsMany: tmdb.getTitleDetailsMany,

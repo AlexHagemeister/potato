@@ -11,11 +11,10 @@ import UsernameRow from "./username-row";
 
 /**
  * How friends find you (issues 222, 223, and 224): your photo, your username,
- * the name they see, and whether they can find you by that name. Part of Friends (issue
- * 221), so the Profile page renders this only when the `friends` flag is on
- * for the account. Loaded through early-row.tsx.
+ * the name they see, and whether they can find you by that name. Part of
+ * Friends (issue 221).
  */
-export default function FriendsRows({ initial }: { initial: FriendSettings & { suggestion: string | null } }) {
+export function FriendsRows({ initial }: { initial: FriendSettings & { suggestion: string | null } }) {
   const [settings, setSettings] = useState<FriendSettings>(initial);
   return (
     <>

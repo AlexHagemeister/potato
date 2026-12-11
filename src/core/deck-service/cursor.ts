@@ -22,14 +22,14 @@
 // Both are hashes, so a cursor shows neither the user's settings nor their
 // titles.
 //
-// A For You deck dealt by the new ranker (the for-you-v2 flag, issue 284) reads
+// A For You deck dealt by the ranker (issue 284) reads
 // no streams. Its cursor says so (`ranked`) and carries, in place of positions,
 // a short one-way hash of each card it has dealt (at most
 // FOR_YOU_V2.dealtMemory) and of each title it passed over (at most
 // FOR_YOU_V2.passedMemory), newest last: the ranker rebuilds its pool on every
 // call, so these keep a title from coming back on a later page. Like the seed
-// hashes, they name no title. Each path refuses the other's cursor, so a flag that
-// changes mid-deck restarts the deck once (invalid_deck_query).
+// hashes, they name no title. Each path refuses the other's cursor
+// (invalid_deck_query).
 //
 // The cursor is opaque to callers and arrives from the client, so decoding
 // checks everything: a tampered cursor gets a typed error, never extra TMDB

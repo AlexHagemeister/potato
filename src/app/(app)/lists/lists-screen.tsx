@@ -24,7 +24,7 @@ import { rememberSeenSort } from "../_shell/seen-sort-memory";
 import { SortControl } from "../_components/sort-control";
 import { msSinceTitleWrite, startTitleChange, whenTitleWritesSettled } from "../library-changes";
 import { displayTitle, ListRowView, subtitleOf } from "../_components/list-row";
-import { ExtraNote } from "../_components/extra-reviews";
+import { ReviewNote } from "../_components/review-note";
 import { RatingSheet } from "../_components/rating-sheet";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import {
@@ -225,7 +225,6 @@ export function ListsScreen({
   lists: fromServer,
   filters: filtersFromServer,
   hasServices,
-  extra = false,
 }: {
   /** The signed-in user. The rows kept for Back belong to one user (see shown.ts). */
   userId: string;
@@ -235,8 +234,6 @@ export function ListsScreen({
   /** The filters the server loaded `lists` with (from the address it rendered). */
   filters: FilterChoice;
   hasServices: boolean;
-  /** The account has a line for the rating sheet (the server decides, per request). Named plainly: see extra-reviews.tsx. */
-  extra?: boolean;
 }) {
   // The address names the list, the filters (issue 67), and each list's sort. This screen writes it directly
   // (writeAddress), so the rows it shows can be for older filters or sorts than the address names (Back to an entry
@@ -1016,7 +1013,7 @@ export function ListsScreen({
           }
           onEdit={() => sheetEdits.current++}
           lateError={sheetLate?.sheet === sheet ? sheetLate.error : null}
-          note={extra ? <ExtraNote /> : undefined}
+          note={<ReviewNote />}
         />
       )}
     </Screen>

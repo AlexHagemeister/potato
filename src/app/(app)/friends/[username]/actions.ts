@@ -37,8 +37,6 @@ export async function loadMoreFriendListAction(
     if (result.error.code === "person_not_found") {
       return { ok: false, error: "These lists can't be shown anymore.", gone: true };
     }
-    // The expected refusal for an account without the flag: the usual wording, which names no feature, and nothing logged.
-    if (result.error.code === "feature_off") return { ok: false, error: FAILED };
     console.error("friend lists action rejected:", result.error);
     return { ok: false, error: FAILED };
   } catch (err) {

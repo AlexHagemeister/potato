@@ -362,7 +362,7 @@ export const whatsNewSeen = pgTable(
 );
 
 // ---------------------------------------------------------------------------
-// Friends (issue 224, part of Friends, issue 221). Behind the `friends` flag.
+// Friends (issue 224, part of Friends, issue 221).
 // ---------------------------------------------------------------------------
 
 /**

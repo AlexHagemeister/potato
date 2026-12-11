@@ -42,7 +42,7 @@ describe("the words for a refused username", () => {
     expect(usernameErrorMessage({ code: "username_taken" })).toBe(USERNAME_TAKEN);
   });
 
-  test("a flag that is off, and every other error, has no username wording: the action's usual line shows", () => {
+  test("every other error has no username wording: the action's usual line shows", () => {
     expect(usernameErrorMessage({ code: "feature_off" })).toBeNull();
     expect(usernameErrorMessage({ code: "unknown_user" })).toBeNull();
     expect(usernameErrorMessage({ code: "invalid_user" })).toBeNull();

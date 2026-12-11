@@ -5,15 +5,13 @@ import { useEffect } from "react";
 import { finishLayer, layerPending, startLayer, stopLayer, useLayerGate } from "./layer-gate";
 import { orNothing } from "./or-nothing";
 
-// A layer of the shell loaded as a file of its own. The layout hands this a
-// value only for an account that has the feature behind it on and something
-// to show, and only then does the browser fetch the layer's code: its words,
-// its form, and its route. An account without it downloads this loader and
-// nothing else, which is why the names here say nothing about what it loads
-// (the same pattern as extra-tab.tsx and profile/early-row.tsx).
+// The shell's ask for a username (issue 236, username-ask.tsx), loaded as a
+// file of its own. The layout hands this a value only when the account has an
+// ask due, and only then does the browser fetch the ask's code: its words, its
+// form, and its route. An account with a username never downloads it.
 // If the browser can't fetch the layer's file, the layer is over for this
 // page load: nothing shows, and whatever waits for it (the hints) goes on.
-const Layer = dynamic(() => import("./more-layer").catch(orNothing(finishLayer)), { ssr: false });
+const Layer = dynamic(() => import("./username-ask").catch(orNothing(finishLayer)), { ssr: false });
 
 /**
  * `initial` is the server's answer for this render of the shell, or null. The
@@ -22,7 +20,7 @@ const Layer = dynamic(() => import("./more-layer").catch(orNothing(finishLayer))
  * later null does not take it down, since showing it can be what made the
  * answer null. `over` takes it down: what the layer was for is settled.
  */
-export function ExtraLayer({ userId, initial, over }: { userId: string; initial: unknown; over: boolean }) {
+export function UsernameAskLayer({ userId, initial, over }: { userId: string; initial: unknown; over: boolean }) {
   const gate = useLayerGate();
 
   useEffect(() => {

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { fail, ok } from "../result";
 import type { TitleId } from "../types";
 import { createFriendsOnTitles, MAX_TITLES_PER_READ, readTitleFriends, type FriendRatingRow } from "./on-title";
 
@@ -15,15 +14,13 @@ const rating = (ref: TitleId, username: string, name: string, value: number, rev
   review,
 });
 
-/** The read bound to a flag that is on or off and a store that answers `rows` and records what it was asked. */
-function setup(opts: { flag?: boolean; released?: boolean; rows?: FriendRatingRow[] } = {}) {
-  const asked: { userId: string; refs: readonly TitleId[]; released: boolean }[] = [];
+/** The read bound to a store that answers `rows` and records what it was asked. */
+function setup(opts: { rows?: FriendRatingRow[] } = {}) {
+  const asked: { userId: string; refs: readonly TitleId[] }[] = [];
   const api = createFriendsOnTitles({
-    requireFlag: async () => (opts.flag === false ? fail({ code: "feature_off" }) : ok(null)),
-    isReleased: async () => opts.released ?? false,
     store: {
-      async ratingsOnTitles(userId, refs, released) {
-        asked.push({ userId, refs, released });
+      async ratingsOnTitles(userId, refs) {
+        asked.push({ userId, refs });
         return opts.rows ?? [];
       },
     },
@@ -32,16 +29,8 @@ function setup(opts: { flag?: boolean; released?: boolean; rows?: FriendRatingRo
 }
 
 describe("friends' ratings and reviews of titles (issue 229)", () => {
-  test("with the flag off it is refused before the input is checked or the store is asked", async () => {
-    const { api, asked } = setup({ flag: false });
-    expect(await api.getFriendsOnTitles("me", [MATRIX])).toEqual({ ok: false, error: { code: "feature_off" } });
-    expect(await api.getFriendsOnTitles("me", "not a list")).toEqual({ ok: false, error: { code: "feature_off" } });
-    expect(asked).toEqual([]);
-  });
-
   test("each title comes back with its friends: those with a review first, then by name", async () => {
     const { api, asked } = setup({
-      released: true,
       rows: [
         rating(MATRIX, "zed", "Zed", 7),
         rating(MATRIX, "amy", "amy lowercase", 9),
@@ -66,8 +55,8 @@ describe("friends' ratings and reviews of titles (issue 229)", () => {
         },
       ],
     });
-    // The store is asked as the reader, for exactly the titles, with whether the flag is released.
-    expect(asked).toEqual([{ userId: "me", refs: [WIRE, MATRIX], released: true }]);
+    // The store is asked as the reader, for exactly the titles.
+    expect(asked).toEqual([{ userId: "me", refs: [WIRE, MATRIX] }]);
   });
 
   test("a title no friend has seen is left out, and no friends at all is an empty list", async () => {

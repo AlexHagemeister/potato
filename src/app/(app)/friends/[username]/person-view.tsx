@@ -19,10 +19,8 @@ type Initial = LinkedPerson | { kind: "pick"; name: string; suggestion: string |
  * The page a username's link opens, for anyone who is not that person's friend (issue 226): the person, with one
  * button for where the two of you stand. A link to yourself says so. A reader without a username picks one first.
  * Core decided all of it (findByLink); this view only shows it and sends the button's action.
- *
- * Loaded through extra-view.tsx, so only an account with the feature fetches it. A default export for that reason.
  */
-export default function PersonView({ initial }: { initial: Initial }) {
+export function PersonView({ initial }: { initial: Initial }) {
   return (
     <Screen>
       <Link href="/friends" className="-ml-1 mb-2 inline-flex h-11 items-center gap-1 pr-3 font-medium text-accent">
@@ -91,7 +89,7 @@ function Someone({ initial }: { initial: Person }) {
         router.refresh();
       } else {
         setError(r.error);
-        // Things may have changed (they renamed, or lost the feature): ask the page again.
+        // Things may have changed (they renamed, or unfriended you): ask the page again.
         router.refresh();
       }
     } catch {

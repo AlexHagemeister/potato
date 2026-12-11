@@ -13,11 +13,11 @@ import { finishLayer } from "./layer-gate";
 import { useSheetKeys } from "./sheet-keys";
 
 /**
- * The shell's ask for a username (issue 236), loaded through extra-layer.tsx
- * only for an account the server says to ask (core/usernames/ask.ts has the
- * rules: who, when, and how often; core/usernames/ask-show.ts has when it is
- * on screen). Part of Friends (issue 221), so nothing here reaches an account
- * with the `friends` flag off.
+ * The shell's ask for a username (issue 236), loaded through
+ * username-ask-layer.tsx only for an account the server says to ask
+ * (core/usernames/ask.ts has the rules: who, when, and how often;
+ * core/usernames/ask-show.ts has when it is on screen). Part of Friends
+ * (issue 221).
  *
  * Two shapes:
  *   - "setup", for a new account: a bottom sheet with the field, as a step of

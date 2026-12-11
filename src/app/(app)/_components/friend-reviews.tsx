@@ -7,13 +7,12 @@ import { Avatar } from "./avatar";
 import { friendsOn, getServerVersion, getVersion, startOver, subscribe, want } from "./friend-ratings";
 import { Stars } from "./stars";
 
-// Friends' ratings and reviews of a title (issue 229), behind the `friends` flag: one box per friend who has the
+// Friends' ratings and reviews of a title (issue 229): one box per friend who has the
 // title on Seen, inside the Reviews section and below the user's own review (Alex's ruling on PR 233: all the reviews
 // go together at the bottom). Their picture, their name, their rating, and their review when they wrote one their
 // friends may read. Nothing at all when no friend rated it, while the read is on its way, and when it fails.
 //
-// Loaded through extra-reviews.tsx, as a file of its own, so an account without the flag never downloads it. The
-// data arrives after the card (friend-ratings.ts says how and why). Core decides who is a friend and what they may
+// The data arrives after the card (friend-ratings.ts says how and why). Core decides who is a friend and what they may
 // read, on every read.
 
 const NO_TITLES: readonly TitleId[] = [];
@@ -22,7 +21,7 @@ const NO_TITLES: readonly TitleId[] = [];
  * `title` is the card on screen. `ahead` is the cards queued behind it, nearest first (the deck's), so one request
  * reads them together. Mounting starts the reads over: nothing read before this screen opened shows on it.
  */
-export default function FriendReviews({ title, ahead = NO_TITLES }: { title: TitleId; ahead?: readonly TitleId[] }) {
+export function FriendReviews({ title, ahead = NO_TITLES }: { title: TitleId; ahead?: readonly TitleId[] }) {
   const key = formatTitleKey(title);
   // A string, so the effect below runs when the titles change and not on every render's new array.
   const aheadKeys = ahead.map(formatTitleKey).join(",");
