@@ -93,7 +93,7 @@ function SortSheet({
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="sort-sheet-heading" className="sheet-in fixed inset-0 z-50 flex flex-col bg-background">
-      <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline px-2 pt-[env(safe-area-inset-top)]">
+      <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-hairline pt-[env(safe-area-inset-top)] pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))]">
         <button
           type="button"
           onClick={() => setDraft(DEFAULT_LIST_SORT)}
@@ -110,7 +110,7 @@ function SortSheet({
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] pt-4 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
         <section className="mb-7">
           <h3 className="mb-2 px-1 text-xs font-semibold tracking-wide text-muted uppercase">Sort by</h3>
           <div role="radiogroup" aria-label="Sort by" className="overflow-hidden rounded-2xl bg-surface">

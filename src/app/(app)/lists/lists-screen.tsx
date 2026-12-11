@@ -989,7 +989,7 @@ export function ListsScreen({
         <div
           ref={toastEl}
           role="status"
-          className="fixed inset-x-4 z-40 flex min-h-12 items-center justify-between gap-3 rounded-2xl bg-surface-raised py-1 pr-1 pl-4 shadow-lg shadow-black/40"
+          className="fixed right-[var(--screen-pad-right)] left-[var(--screen-pad-left)] z-40 flex min-h-12 items-center justify-between gap-3 rounded-2xl bg-surface-raised py-1 pr-1 pl-4 shadow-lg shadow-black/40"
           style={{ bottom: "calc(var(--tab-bar-height) + env(safe-area-inset-bottom) + 0.75rem)" }}
         >
           <span className="text-sm">{toast.message}</span>

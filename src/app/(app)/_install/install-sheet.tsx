@@ -67,7 +67,7 @@ function InstallSheet({ state }: { state: InstallState }) {
 
   return (
     // Same shape as the rating sheet's confirmation: a dimmed backdrop that closes on tap, and a sheet from the bottom.
-    <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60" onClick={closeInstallSheet}>
+    <div className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]" onClick={closeInstallSheet}>
       <div
         ref={sheetRef}
         tabIndex={-1}

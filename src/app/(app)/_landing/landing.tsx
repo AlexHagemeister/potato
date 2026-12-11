@@ -47,7 +47,7 @@ export function Landing({
   return (
     <main data-landing className="fixed inset-0 z-50 flex flex-col bg-background">
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
-        <div className="mx-auto grid w-full max-w-md grid-cols-1 gap-x-16 px-5 pt-[calc(env(safe-area-inset-top)+1.25rem)] pb-10 [@media(max-height:680px)_and_(max-width:47.99rem)]:pt-[calc(env(safe-area-inset-top)+0.75rem)] md:min-h-full md:max-w-5xl md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:grid-rows-[auto_auto_1fr] md:content-center md:px-10 md:py-6">
+        <div className="mx-auto grid w-full max-w-md grid-cols-1 gap-x-16 pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] pt-[calc(env(safe-area-inset-top)+1.25rem)] pb-10 [@media(max-height:680px)_and_(max-width:47.99rem)]:pt-[calc(env(safe-area-inset-top)+0.75rem)] md:min-h-full md:max-w-5xl md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] md:grid-rows-[auto_auto_1fr] md:content-center md:pr-[max(2.5rem,env(safe-area-inset-right))] md:pl-[max(2.5rem,env(safe-area-inset-left))] md:py-6">
           <header className="md:col-start-1">
             {inviter && (
               <p
@@ -105,7 +105,7 @@ export function Landing({
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-hairline bg-bar px-5 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] md:hidden">
+      <div className="shrink-0 border-t border-hairline bg-bar pr-[max(1.25rem,env(safe-area-inset-right))] pl-[max(1.25rem,env(safe-area-inset-left))] pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] md:hidden">
         <div className="mx-auto flex max-w-md flex-col items-center gap-2 [&>button]:w-full">{signIn}</div>
       </div>
     </main>

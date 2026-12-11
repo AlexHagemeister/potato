@@ -18,10 +18,9 @@
   /* The deck's four-button row (see src/app/(app)/_shell/screen.tsx). */
   --deck-actions-height: 4.5rem;
   /*
-   * A screen's side padding (src/app/(app)/_shell/screen.tsx). On a phone in
-   * landscape the notch or Dynamic Island takes one side, and the root
-   * viewport's viewport-fit=cover lets content run under it, so the padding
-   * grows to the safe-area inset where that is wider (issue 153).
+   * A screen's side padding (src/app/(app)/_shell/screen.tsx), also used by the full-screen sheets and the Lists
+   * toast. On a phone in landscape the notch or Dynamic Island takes one side, and the root viewport's
+   * viewport-fit=cover lets content run under it, so the padding grows to the safe-area inset where that is wider (issue 153).
    */
   --screen-pad-left: max(1rem, env(safe-area-inset-left));
   --screen-pad-right: max(1rem, env(safe-area-inset-right));

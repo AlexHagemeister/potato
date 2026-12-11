@@ -146,7 +146,7 @@ function AskSheet({ suggestion, onDone }: { suggestion: string | null; onDone: (
 
   return (
     // The home-screen sheet's shape: a dimmed backdrop that closes on tap, and a sheet from the bottom.
-    <div data-slot="username-ask" className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60" onClick={close}>
+    <div data-slot="username-ask" className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]" onClick={close}>
       <div
         ref={sheetRef}
         tabIndex={-1}

@@ -83,7 +83,7 @@ export default function FeedbackAskSheet({ onClose }: { onClose: () => void }) {
     // Sized to the visual viewport, so with the keyboard up the sheet sits on top of it rather than under it.
     <div
       data-slot="feedback-ask"
-      className="fixed inset-x-0 top-0 z-50 flex h-dvh flex-col justify-end bg-black/60"
+      className="fixed inset-x-0 top-0 z-50 flex h-dvh flex-col justify-end bg-black/60 pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]"
       style={viewport ? { top: viewport.top, height: viewport.height } : undefined}
       onClick={softClose}
     >
