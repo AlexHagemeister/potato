@@ -31,28 +31,9 @@
 import { useSyncExternalStore } from "react";
 import { startTitleChange } from "../library-changes";
 import { noteTitleChangeElsewhere } from "../lists/shown";
-import {
-  addPage,
-  afterRefusal,
-  afterUndo,
-  deckInputChange,
-  dropTitles,
-  emptyQueue,
-  forgetTitle,
-  keepOutAfterUndo,
-  needsMore,
-  queuedTitles,
-  refreshQueue,
-  removeCard,
-  restartCursor,
-  resumeQueue,
-  returnToFront,
-  queueStop,
-  startAgain,
-  withShuffleSeed,
-  titleKey,
-  type DeckQueue,
-} from "@/core/deck-queue";
+import { addPage, afterRefusal, afterUndo, deckInputChange, dropTitles, emptyQueue, forgetTitle } from "@/core/deck-queue";
+import { keepOutAfterUndo, needsMore, queuedTitles, refreshQueue, removeCard, restartCursor } from "@/core/deck-queue";
+import { resumeQueue, returnToFront, queueStop, startAgain, withShuffleSeed, titleKey, type DeckQueue } from "@/core/deck-queue";
 import { readDeckResponse } from "@/core/deck-queue/card-shape";
 import { MAX_HIDDEN_CHECK } from "@/core/deck-service/constants";
 import type { DeckPage, DeckPageCard } from "@/core/deck-service/types";
@@ -148,10 +129,11 @@ interface LastSort {
    */
   writeId: string | null;
   pending: Promise<SortResult>;
-  /** The sort's result once its save settles. */
-  settled: SortResult | null;
-  /** Its Undo was tapped and not refused, so a failure of its save has nothing to say. Shared with an Undo offered again. */
-  undo: { tapped: boolean };
+  /**
+   * Shared with an Undo offered again, which is a copy: the sort's result once its save settles, and whether its
+   * Undo was tapped and not refused (then a failure of its save has nothing to say).
+   */
+  live: { settled?: SortResult; undoTapped: boolean };
   /**
    * The sort whose Undo this one's toast replaced while it was still on offer. If this sort's save fails, that
    * Undo is offered again (issue 44). One sort deep: it holds no `displaced` of its own. Null once that sort's own
@@ -791,10 +773,10 @@ function sorted(kind: SortKind, card: DeckPageCard, pending: Promise<SortResult>
   if (displaced) displaced.displaced = null;
   const message = DONE_LABEL[kind];
   const id = showToast(message);
-  const sort: LastSort = { id, card, message, writeId, pending, settled: null, undo: { tapped: false }, displaced };
+  const sort: LastSort = { id, card, message, writeId, pending, live: { undoTapped: false }, displaced };
   lastSort = sort;
   void pending.then((result) => {
-    sort.settled = result;
+    sort.live.settled = result;
   });
   void fill();
   return sort;
@@ -857,11 +839,13 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
       else saving.delete(key);
       touch(key);
       // Saved, or its Undo reached the server first and it wrote nothing, as asked (core's write_undone). If that Undo
-      // got no answer and is offered again, the screen catches up: the card is back, and the notice and toast go.
+      // got no answer and is offered again, the screen catches up: the notice and toast go, and the card is back
+      // unless the title's row keeps it out (the deck's check asks, since no Undo answer named the row).
       if (!result.ok && result.undone && lastSort?.writeId === writeId) {
         if (lastSort.failedUndoNotice !== undefined) dismissNotice(lastSort.failedUndoNotice);
         dropUndo();
         set({ queue: returnToFront(state.queue, card) });
+        void dropSortedElsewhere();
       }
       if (result.ok || result.undone) return result;
       // Only this sort's own Undo goes away. A newer sort keeps its toast, but can no longer bring this one's
@@ -875,7 +859,7 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
         set({ queue: removeCard(state.queue, card) });
         showNotice(result.error);
         void fill();
-      } else if (mine.undo.tapped) {
+      } else if (mine.live.undoTapped) {
         // The card is back, as asked, and the Undo by write id undoes the sort if it landed after all.
       } else if (state.settingsKey === settingsKey) {
         set({ queue: returnToFront(state.queue, card) });
@@ -960,7 +944,7 @@ async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult
     return result.error;
   }
   preload();
-  sorted("seen", card, Promise.resolve(result), null).settled = result;
+  sorted("seen", card, Promise.resolve(result), null).live.settled = result;
   return null;
 }
 
@@ -980,12 +964,13 @@ export async function undoLastSort() {
   const gen = generation;
   const windowAtTap = undoWindow;
   lastSort = null;
-  sort.undo.tapped = true;
+  sort.live.undoTapped = true;
   clearTimeout(toastTimer);
   const key = titleKey(sort.card);
   touch(key);
   undoingKey = key;
-  const known = sort.settled?.ok ? sort.settled.outcome : null;
+  const settled = sort.live.settled;
+  const known = settled?.ok ? settled.outcome : null;
   const queue = known ? afterUndo(state.queue, sort.card, known.previous, new Date()) : returnToFront(state.queue, sort.card);
   set({ toast: null, undoing: true, queue });
 
@@ -1023,20 +1008,20 @@ export async function undoLastSort() {
     if (undoingKey === key) undoingKey = null;
     if (gen === generation) set({ undoing: false });
   }
-  let verdict = deckUndoVerdict(answer, sort.settled ?? undefined);
-  // Refused because the title changed: whether the sort wrote anything decides what that means.
-  if (verdict === "ask_sort") verdict = deckUndoVerdict(answer, await sort.pending);
-  if (gen !== generation) return;
+  const verdict = await pairVerdict(sort, answer, gen, windowAtTap);
+  if (verdict === null) return;
   if (verdict === "undone" || verdict === "nothing_written") {
     // A retry landed: the notice its first try put up is no longer true.
     if (sort.failedUndoNotice !== undefined) dismissNotice(sort.failedUndoNotice);
-    // The row the Undo left may keep the card out: the title was on a list elsewhere.
+    // The row may keep the card out (the title was on a list elsewhere): the Undo's answer names it, or else the
+    // deck's check asks.
     if (answer?.ok) set({ queue: keepOutAfterUndo(state.queue, sort.card, answer.outcome.current, new Date()) });
+    else void dropSortedElsewhere();
     void fill();
     return;
   }
   // The sort stands, so the card leaves the deck again, and a failure of its save speaks for itself.
-  sort.undo.tapped = false;
+  sort.live.undoTapped = false;
   set({ queue: removeCard(state.queue, sort.card) });
   const notice = showNotice(answer && !answer.ok ? answer.error : noAnswer);
   shown.notice = notice;
@@ -1058,10 +1043,11 @@ export async function undoLastSort() {
  * notice and the offered Undo go, and the card comes back unless the title's row keeps it out of the deck. A refusal
  * shows its own words in place of "no answer yet". No readable answer at all changes nothing.
  */
-function undoneLate(sort: LastSort, late: DeckActionResult | null, shown: { notice?: number; again?: LastSort }, gen: number) {
+async function undoneLate(sort: LastSort, late: DeckActionResult | null, shown: { notice?: number; again?: LastSort }, gen: number) {
   if (gen !== generation || late === null) return;
   touch(titleKey(sort.card));
-  const verdict = deckUndoVerdict(late, sort.settled);
+  const verdict = await pairVerdict(sort, late, gen, undoWindow);
+  if (verdict === null) return;
   if (verdict !== "undone" && verdict !== "nothing_written") {
     if (!late.ok && shown.notice !== undefined && state.notice?.id === shown.notice) showNotice(late.error);
     return;
@@ -1070,8 +1056,22 @@ function undoneLate(sort: LastSort, late: DeckActionResult | null, shown: { noti
   if (shown.again && lastSort === shown.again) dropUndo();
   // A stale sort keeps the card out (sortCard), and so does a row the Undo left on a list.
   if (late.ok) set({ queue: afterUndo(state.queue, sort.card, late.outcome.current, new Date()) });
-  else if (!sort.settled?.ok && !sort.settled?.stale) set({ queue: returnToFront(state.queue, sort.card) });
+  else if (!sort.live.settled?.ok && !sort.live.settled?.stale) set({ queue: returnToFront(state.queue, sort.card) });
+  if (!late.ok) void dropSortedElsewhere();
   preload();
+}
+
+/**
+ * Core's deckUndoVerdict on an Undo's answer and its sort's live one. A refusal beside a sort still on its way waits
+ * for the sort, and then gives null if the screen moved on meanwhile (a new user, the card sorted again, or the Undo
+ * window ended), so a late answer never undoes what a newer tap did.
+ */
+async function pairVerdict(sort: LastSort, undo: DeckActionResult | null, gen: number, window: number) {
+  const sortsAtAsk = state.sorts;
+  const verdict = deckUndoVerdict(undo, sort.live.settled);
+  if (verdict !== "ask_sort") return gen === generation ? verdict : null;
+  const later = deckUndoVerdict(undo, await sort.pending);
+  return gen === generation && state.sorts === sortsAtAsk && undoWindow === window ? later : null;
 }
 
 /** For keys and comparisons in components. */

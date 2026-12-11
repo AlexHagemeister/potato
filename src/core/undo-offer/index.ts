@@ -108,6 +108,8 @@ export interface UndoPairAnswer {
   retry?: boolean;
   /** No answer came for the sort, so it may have written or not: read as null. */
   unanswered?: boolean;
+  /** For a sort: its Undo reached the server first, so it wrote nothing and the Undo landed (core's write_undone). */
+  undone?: boolean;
 }
 
 /**
@@ -118,12 +120,14 @@ export interface UndoPairAnswer {
  * `undo` is the Undo's answer, or null when none came. `sort` is the sort's answer: undefined while it is still on
  * its way, null (or `unanswered`) when it got none.
  *
- * - `undone`: the title is as it was before the sort, or the sort never wrote. The card stays back, unless the row
- *   the Undo's answer names keeps it out of the deck.
+ * The sort's own answer is read first, since it can settle the pair whatever became of the Undo's request.
+ *
+ * - `undone`: the Undo landed (its answer says so, or the sort's `undone` does), so the title is as it was before
+ *   the sort. The card stays back, unless the title's row keeps it out of the deck.
  * - `ask_sort`: the Undo was refused because the title changed. Read it again once the sort answers.
- * - `nothing_written`: that refusal, beside a sort that was refused or wrote nothing. A sort its guard refused can
- *   race its Undo to a wrong_state (the review of #345). Nothing changed, so the Undo has nothing to say: the sort's
- *   own answer decides where the card goes.
+ * - `nothing_written`: the sort was refused with an answer, so it wrote nothing, however the Undo fared. A sort its
+ *   guard refused can race its Undo to a wrong_state (the review of #345). Nothing changed, so the Undo has nothing
+ *   to say: the sort's own answer decides where the card goes.
  * - `try_again`: no answer, or the server's own fault. The sort may stand, so the card leaves, and the same Undo is
  *   offered again (undoAfterFailedUndo), with the same write id.
  * - `stands`: refused, beside a sort that wrote or whose answer was lost. The sort stands: the card leaves and the
@@ -132,9 +136,9 @@ export interface UndoPairAnswer {
 export type DeckUndoVerdict = "undone" | "ask_sort" | "nothing_written" | "try_again" | "stands";
 
 export function deckUndoVerdict(undo: UndoPairAnswer | null, sort: UndoPairAnswer | null | undefined): DeckUndoVerdict {
+  if (undo?.ok || sort?.undone) return "undone";
+  if (sort && !sort.ok && !sort.unanswered) return "nothing_written";
   if (undo === null || undo.retry) return "try_again";
-  if (undo.ok) return "undone";
   if (!undo.stale) return "stands";
-  if (sort === undefined) return "ask_sort";
-  return sort !== null && !sort.ok && !sort.unanswered ? "nothing_written" : "stands";
+  return sort === undefined ? "ask_sort" : "stands";
 }

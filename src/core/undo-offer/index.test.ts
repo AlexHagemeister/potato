@@ -116,10 +116,28 @@ describe("deckUndoVerdict (issue 338): an Undo sent at the tap, read beside its 
     for (const sort of [undefined, null, ok, changed, { ok: false }]) expect(deckUndoVerdict(ok, sort)).toBe("undone");
   });
 
-  test("no answer, or the server's own fault: offered again, whatever the sort answered", () => {
-    for (const sort of [undefined, null, ok, changed]) {
+  test("no answer, or the server's own fault: offered again while the sort may have written", () => {
+    for (const sort of [undefined, null, ok, { ok: false, unanswered: true }]) {
       expect(deckUndoVerdict(null, sort)).toBe("try_again");
       expect(deckUndoVerdict({ ok: false, retry: true }, sort)).toBe("try_again");
+    }
+  });
+
+  test("the sort answered that its Undo reached the server first: undone, however the Undo's request fared", () => {
+    // The Undo's own answer was lost, or is still on its way past its wait (review of #351, finding 1).
+    const undone = { ok: false, undone: true };
+    for (const undo of [null, { ok: false, retry: true }, changed, { ok: false }]) {
+      expect(deckUndoVerdict(undo, undone)).toBe("undone");
+    }
+  });
+
+  test("the sort was refused with an answer: nothing was written, however the Undo's request fared", () => {
+    // A failed save ("Couldn't save. Try again.") or a stale card: the card must not be taken out for an Undo that
+    // got no answer (review of #351, finding 1).
+    for (const sort of [{ ok: false }, changed]) {
+      for (const undo of [null, { ok: false, retry: true }, changed, { ok: false }]) {
+        expect(deckUndoVerdict(undo, sort)).toBe("nothing_written");
+      }
     }
   });
 
@@ -139,7 +157,7 @@ describe("deckUndoVerdict (issue 338): an Undo sent at the tap, read beside its 
     expect(deckUndoVerdict(changed, { ok: false, unanswered: true })).toBe("stands");
   });
 
-  test("any other refusal: the sort stands, and it is not offered again", () => {
-    for (const sort of [undefined, null, ok, changed]) expect(deckUndoVerdict({ ok: false }, sort)).toBe("stands");
+  test("any other refusal, beside a sort that wrote or is still on its way: the sort stands", () => {
+    for (const sort of [undefined, null, ok]) expect(deckUndoVerdict({ ok: false }, sort)).toBe("stands");
   });
 });
