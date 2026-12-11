@@ -9,6 +9,7 @@ import type { ListRow, ListSorts } from "@/core/lists";
 import { applyTitleRecord, placeTitleRecord } from "@/core/lists/apply-record";
 import { formatTitleKey } from "@/core/title-id";
 import { LIST_STATUSES, type ListStatus, type TitleId } from "@/core/types";
+import type { Settled } from "./settle";
 
 /** One list's rows, its cursor, and the order they were read in (the cursor belongs to it). */
 export type ListState = { rows: ListRow[]; nextCursor: string | null; sort: ListSort };
@@ -120,8 +121,10 @@ export function seedShown(renderId: string, from: Shown) {
  * An answered save stops replaying while its own Undo is under way (PR 158 review). The Undo restores the row exactly
  * as the save found it, `updatedAt` included, so a render read after the Undo landed shows the save's `previous`, and
  * only the Undo's own outcome, replayed after it, can say the save no longer stands. Once the Undo answers, the chain
- * replays in order again. If the Undo fails, the phone can't tell whether the server took it (the answer may have been
- * lost), so the save it undoes is forgotten, and fresh renders show the title as the server read it. Any other later
+ * replays in order again. If the server refused the Undo, nothing was undone and the save stands, so it replays again
+ * (issue 212). If no answer came, or the server's own fault stopped it, the phone can't tell whether the server took
+ * it, so the save it undoes is forgotten, fresh renders show the title as the server read it, and the screen reads the
+ * lists again (settle.ts). Any other later
  * save on the title writes a new `updatedAt`, so it never makes a render look older than it is: the save keeps
  * replaying, and the later save's own screen update moves the title on from where the replay left it (waiting for it
  * too could leave the title on two lists, PR 158 re-check).
@@ -197,16 +200,17 @@ export function startSave(
 }
 
 /**
- * The save answered: with what it did, or null when it failed. A failure may still have changed the server (its answer
- * may have been lost).
+ * The save settled (settle.ts): done, with what it did; refused, with nothing written; or unknown, when no answer came
+ * or the server's own fault stopped it, so it may have changed the server or not.
  */
-export function finishSave(save: Save, outcome: ActionOutcome | null) {
+export function finishSave(save: Save, settled: Settled) {
   const i = savesUnderWay.indexOf(save);
   if (i !== -1) {
     savesUnderWay.splice(i, 1);
     underWayChanged();
   }
-  if (!outcome) {
+  if (settled.kind === "refused") return;
+  if (settled.kind === "unknown") {
     // An Undo the server may have taken all the same: the save it undoes can no longer prove where the title is.
     if (save.undoes) {
       const j = savesAnswered.findIndex((s) => s.done!.outcome === save.undoes);
@@ -214,6 +218,7 @@ export function finishSave(save: Save, outcome: ActionOutcome | null) {
     }
     return;
   }
+  const { outcome } = settled;
   save.done = { outcome, at: Date.now() };
   savesAnswered.push(save);
   if (savesAnswered.length > MAX_SAVES_ANSWERED) savesAnswered.shift();

@@ -71,6 +71,8 @@ import {
 } from "../title-saves";
 import { loadListsAction, loadMoreAction } from "./actions";
 import type { ActionResult } from "./saves";
+import { settleSave, type WriteResult } from "./settle";
+import { undoAfterFailedUndo } from "@/core/undo-offer";
 
 /** The lists, in the order VISION names them under Navigation. */
 const TABS: { status: ListStatus; label: string }[] = [
@@ -688,16 +690,18 @@ export function ListsScreen({
    * read again (library-changes, issue 191). `undoes`, for an Undo, is the outcome it undoes.
    *
    * The request never hangs for good: it has a hard time limit (src/lib/post-save). A save that got no answer at
-   * all resolves as a failure, as a dropped connection always has. When that took longer than the screen waits for
-   * a save, the save may well have landed: the failure says it has no answer, not that it failed, and the lists are
-   * read again to show what the server holds.
+   * all resolves as a failure (`unanswered`), as a dropped connection always has. When that took longer than the
+   * screen waits for a save, the save may well have landed: the failure says it has no answer, not that it failed.
+   * Whenever a save's fate is unknown (no answer, however soon, or the server's own fault), the lists are read again
+   * to show what the server holds (settle.ts, issue 212). The rows stay marked stale until that read lands, so a read
+   * that fails too is made again when the connection comes back or the screen next comes up.
    */
   async function write(
     ref: TitleId,
     save: TitleSave<ActionResult<ActionOutcome>>,
     showUnderWay?: (lists: Lists) => Lists,
     undoes?: ActionOutcome,
-  ): Promise<ActionResult<ActionOutcome>> {
+  ): Promise<WriteResult> {
     const noted = startSave(userId, ref, showUnderWay, undoes);
     const finishChange = startTitleChange(ref);
     let slow = false;
@@ -709,11 +713,16 @@ export function ListsScreen({
     const answer = await pending;
     writesInFlight.delete(pending);
     clearTimeout(slowTimer);
-    const noAnswer = slow ? (undoes ? NO_ANSWER_UNDO : NO_ANSWER_SAVE) : SAVE_FAILED;
-    const result: ActionResult<ActionOutcome> = answer ?? { ok: false, error: noAnswer };
-    finishSave(noted, result.ok ? result.value : null);
+    const { result, settled, catchUp } = settleSave(answer, {
+      slow,
+      words: { failed: SAVE_FAILED, slow: undoes ? NO_ANSWER_UNDO : NO_ANSWER_SAVE },
+    });
+    finishSave(noted, settled);
     finishChange();
-    if (answer === null && slow) void reload();
+    if (catchUp) {
+      markListsStale();
+      void reload();
+    }
     return result;
   }
 
@@ -782,14 +791,23 @@ export function ListsScreen({
   /**
    * Undo for a move or an edit: restore the row in core, then show the row the Undo restored, where the one rule puts
    * it (placeTitle). For a move that is back where its time sorts it, as a reload shows it; for an edit, in place.
+   * `keep` is the row its toast keeps clear of.
+   *
+   * On failure the screen still shows the save. A refusal undid nothing, so that matches the server, and the save
+   * stands for the rows kept for Back too (finishSave). An Undo with no answer, or stopped by the server's own fault,
+   * may have landed: the lists are read again (write), and the same Undo is offered again, as on the deck and the
+   * title card (core's undoAfterFailedUndo, issue 212). If it had landed, core refuses the second try as a change
+   * made since, and changes nothing.
    */
-  function undoer(ref: TitleId, outcome: ActionOutcome, actedOn: ActedOn) {
+  function undoer(ref: TitleId, outcome: ActionOutcome, actedOn: ActedOn, keep?: string): () => Promise<void> {
     return async () => {
       setToast(null);
       const result = await write(ref, listsUndo(ref, outcome), undefined, outcome);
-      // On failure nothing was undone, so the screen already matches the server.
-      if (!result.ok) return failed(result);
-      place(ref, result.value.current, actedOn);
+      if (result.ok) return place(ref, result.value.current, actedOn);
+      const failure: Toast = { id: ++toastSeq.current, message: result.error, keep };
+      const again = undoAfterFailedUndo(failure, { unanswered: result.unanswered, retry: result.retry }, () => ++toastSeq.current);
+      setToast(again ? { ...again, undo: undoer(ref, outcome, actedOn, keep) } : failure);
+      if (result.stale) void reload();
     };
   }
 
@@ -815,7 +833,8 @@ export function ListsScreen({
       const index = lists.watchlist.rows.findIndex((r) => keyOf(r) === key);
       const next = index >= 0 ? lists.watchlist.rows[index + 1] : undefined;
       place(ref, result.value.current, actedOn);
-      show("Moved to Seen", undoer(ref, result.value, actedOn), next && keyOf(next));
+      const keep = next && keyOf(next);
+      show("Moved to Seen", undoer(ref, result.value, actedOn, keep), keep);
       return null;
     });
   }
@@ -831,7 +850,7 @@ export function ListsScreen({
     return saveFromSheet(ref, savesOf(sheet, () => editSheet(ref, shown)).save(rating, review), (result) => {
       if (!result.ok) return result.stale ? refusedInSheet(result) : result.error;
       place(ref, result.value.current, actedOn);
-      show("Rating saved", undoer(ref, result.value, actedOn), keyOf(row));
+      show("Rating saved", undoer(ref, result.value, actedOn, keyOf(row)), keyOf(row));
       return null;
     });
   }
@@ -860,7 +879,8 @@ export function ListsScreen({
     // still on Passed. A fresh render or a filter load shows the move already (withSaves), but not one that holds the
     // row only past its first page (issue 166).
     place(ref, result.value.current, actedOn);
-    show("Moved to Watchlist", undoer(ref, result.value, actedOn), next && keyOf(next));
+    const keep = next && keyOf(next);
+    show("Moved to Watchlist", undoer(ref, result.value, actedOn, keep), keep);
   }
 
   async function showMore() {

@@ -31,9 +31,11 @@ export type ActionResult<T> =
   /**
    * `stale` means the title changed elsewhere (another device, the AI connection): reload the lists. The refusals
    * of a removal and of the rating sheet's saves also carry `current`, the title's row as it is now, when it could
-   * be read.
+   * be read. `retry` marks an Undo that the server's own fault (a thrown error, never one of core's refusals) stopped:
+   * it may have been written or not, and it can be offered again (core's undoAfterFailedUndo, issue 212), as the
+   * deck's does (_deck/saves.ts).
    */
-  | { ok: false; error: string; stale?: boolean; current?: TitleRecord | null };
+  | { ok: false; error: string; stale?: boolean; retry?: boolean; current?: TitleRecord | null };
 
 const SIGNED_OUT = "You're signed out. Sign in again to save.";
 const STALE = "This title changed somewhere else. Your lists are up to date now.";
@@ -125,11 +127,11 @@ interface StaleWording {
 /**
  * Runs one save, or one of the Lists tab's reads (actions.ts), as the signed-in user. With `stale`, a refusal that
  * means the title changed elsewhere (core decides which do) is worded by `stale.message` from the title's row as it
- * is now, and carries that row.
+ * is now, and carries that row. With `retry`, the server's own fault answers with `retry` (an Undo's).
  */
 export async function run<T>(
   fn: (userId: string) => Promise<Result<T>>,
-  { outage = "Couldn't save. Try again.", stale }: { outage?: string; stale?: StaleWording } = {},
+  { outage = "Couldn't save. Try again.", stale, retry = false }: { outage?: string; stale?: StaleWording; retry?: boolean } = {},
 ): Promise<ActionResult<T>> {
   try {
     // The session read is a database read too, so it sits inside the try.
@@ -143,7 +145,8 @@ export async function run<T>(
     return { ok: false, error: stale.message(current), stale: true, ...(current !== undefined ? { current } : {}) };
   } catch (err) {
     console.error("lists action failed:", err);
-    return { ok: false, error: outage };
+    // Only here, never for one of core's refusals: those come out the same on every try.
+    return retry ? { ok: false, error: outage, retry: true } : { ok: false, error: outage };
   }
 }
 
@@ -205,7 +208,10 @@ export async function removeRatingAction(ref: TitleId, rating: number, review: s
   }
 }
 
-/** Undoes one of the actions above, if the title has not changed since. */
+/**
+ * Undoes one of the actions above, if the title has not changed since. A fault of the server's own answers with
+ * `retry`, so the screen offers the Undo again and reads the lists, since the Undo may have landed (issue 212).
+ */
 export async function undoAction(ref: TitleId, outcome: UndoInput): Promise<ActionResult<ActionOutcome>> {
-  return run((userId) => restoreTitleState(userId, ref, outcome));
+  return run((userId) => restoreTitleState(userId, ref, outcome), { retry: true });
 }
