@@ -384,7 +384,7 @@ export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; 
       if (!live) return;
       if (!statuses) {
         if (afterFailedStatusRead({ lost }) === "start_over") startOver();
-        else window.addEventListener("online", onOnline, { once: true });
+        else window.addEventListener("online", onOnline);
         return;
       }
       const now = new Map(statuses.map((s) => [formatTitleKey(s), s.status]));
