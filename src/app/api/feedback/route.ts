@@ -1,7 +1,7 @@
 import { sendFeedback } from "@/core/feedback";
 import { pgErrorCode } from "@/core/pg-error";
 import { getCurrentUserForRequest } from "@/lib/current-user";
-import { handleJsonPost } from "@/lib/json-post";
+import { FEEDBACK_BODY_LIMIT, handleJsonPost } from "@/lib/json-post";
 
 // Stores a feedback report from the signed-in user (issue 255). Thin glue
 // (CLAUDE.md rule 3): it resolves the user from the session cookie and calls
@@ -24,7 +24,7 @@ import { handleJsonPost } from "@/lib/json-post";
 //                                         the text was refused. Nothing stored.
 // 200 { ok: false, error: "too_many" }    the account's day is full.
 // 200 { ok: false, error: "failed" }      the save failed (logged). Try again.
-// 400 / 403 / 415  { ok: false, error: "failed" }: the request failed json-post's checks.
+// 400 / 403 / 413 / 415  { ok: false, error: "failed" }: the request failed json-post's checks.
 export const dynamic = "force-dynamic";
 
 export type FeedbackError = "signed_out" | "empty" | "too_long" | "invalid" | "too_many" | "failed";
@@ -55,5 +55,5 @@ export async function POST(request: Request): Promise<Response> {
       console.error(`feedback: could not store the report (${errorKind(err)}, postgres code ${pgErrorCode(err) ?? "none"})`);
       return { ok: false, error: "failed" };
     }
-  });
+  }, FEEDBACK_BODY_LIMIT);
 }

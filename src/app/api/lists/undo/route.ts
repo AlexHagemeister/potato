@@ -1,6 +1,6 @@
 import { undoAction, type ActionResult } from "@/app/(app)/lists/saves";
 import type { ActionOutcome } from "@/core/library";
-import { handleJsonPost } from "@/lib/json-post";
+import { handleJsonPost, REVIEW_BODY_LIMIT } from "@/lib/json-post";
 
 // Undo on the Lists tab: of a move, an edit, or a removal. Thin glue
 // (CLAUDE.md rule 3), like POST /api/lists/seen. `outcome` is the answer of
@@ -13,7 +13,7 @@ import { handleJsonPost } from "@/lib/json-post";
 //   POST /api/lists/undo   { title: { mediaType, tmdbId }, outcome: { previous, current } }
 //
 // 200 ActionResult<ActionOutcome>   undone, or refused with the message the screen shows
-// 400, 403, 415                     refused before undoing (src/lib/json-post): not JSON, cross-site, not sent as JSON
+// 400, 403, 413, 415                refused before undoing (src/lib/json-post): not JSON, cross-site, too big, not sent as JSON
 export const dynamic = "force-dynamic";
 
 const NOT_UNDONE: ActionResult<ActionOutcome> = { ok: false, error: "Couldn't save that. Try again." };
@@ -21,5 +21,5 @@ const NOT_UNDONE: ActionResult<ActionOutcome> = { ok: false, error: "Couldn't sa
 type Args = Parameters<typeof undoAction>;
 
 export function POST(request: Request): Promise<Response> {
-  return handleJsonPost(request, NOT_UNDONE, ({ title, outcome }) => undoAction(title as Args[0], outcome as Args[1]));
+  return handleJsonPost(request, NOT_UNDONE, ({ title, outcome }) => undoAction(title as Args[0], outcome as Args[1]), REVIEW_BODY_LIMIT);
 }

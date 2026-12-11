@@ -19,7 +19,7 @@ import { requestFlags } from "@/lib/request-flags";
 // 200 { ok: true }    recorded.
 // 200 { ok: false }   signed out, or the save failed (logged). The ask then
 //                     comes up again on the next start.
-// 400 / 403 / 415     { ok: false }: the request failed json-post's checks.
+// 400 / 403 / 413 / 415   { ok: false }: the request failed json-post's checks.
 // 404                 the flag is off for this account.
 export const dynamic = "force-dynamic";
 

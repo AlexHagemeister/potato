@@ -1,6 +1,8 @@
 import { hiddenTitles } from "@/core/deck-service";
 import type { TitleId } from "@/core/types";
+import { readCappedBody, TOO_BIG_HEADERS } from "@/lib/capped-body";
 import { getCurrentUserForRequest } from "@/lib/current-user";
+import { JSON_BODY_LIMIT } from "@/lib/json-post";
 
 // Which of the Discover screen's queued titles were sorted since they were
 // dealt (in Search, Lists, or on another device), so the deck can drop them
@@ -16,6 +18,7 @@ import { getCurrentUserForRequest } from "@/lib/current-user";
 //
 // 200 { ok: true, hidden }   the titles to drop, a subset of those sent
 // 400 { ok: false, error }   invalid: not JSON, or not a list of at most MAX_HIDDEN_CHECK titles
+// 413 { ok: false, error }   invalid: the body is over JSON_BODY_LIMIT bytes (issue 301)
 // 401 { ok: false, error }   signed_out
 // 503 { ok: false, error }   unavailable: the database failed, or core refused for another reason (logged). The deck keeps its cards.
 export const dynamic = "force-dynamic";
@@ -34,7 +37,11 @@ export async function POST(request: Request): Promise<Response> {
 
   let body: unknown;
   try {
-    body = await request.json();
+    const bytes = await readCappedBody(request, JSON_BODY_LIMIT);
+    if (bytes === "too_big") {
+      return Response.json({ ok: false, error: "invalid" } satisfies HiddenResponse, { status: 413, headers: TOO_BIG_HEADERS });
+    }
+    body = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return reply({ ok: false, error: "invalid" }, 400);
   }

@@ -12,7 +12,7 @@ import { handleJsonPost } from "@/lib/json-post";
 //   POST /api/lists/watchlist   { title: { mediaType, tmdbId } }
 //
 // 200 ActionResult<ActionOutcome>   saved, or refused with the message the screen shows
-// 400, 403, 415                     refused before saving (src/lib/json-post): not JSON, cross-site, not sent as JSON
+// 400, 403, 413, 415                refused before saving (src/lib/json-post): not JSON, cross-site, too big, not sent as JSON
 export const dynamic = "force-dynamic";
 
 const NOT_SAVED: ActionResult<ActionOutcome> = { ok: false, error: "Couldn't save that. Try again." };

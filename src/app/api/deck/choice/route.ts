@@ -14,7 +14,7 @@ import { handleJsonPost } from "@/lib/json-post";
 //   POST /api/deck/choice   { choice: DeckChoice }
 //
 // 200 { ok: true } | { ok: false, error }   saved, or refused with the message the screen shows
-// 400, 403, 415                            refused before saving (src/lib/json-post): not JSON, cross-site, not sent as JSON
+// 400, 403, 413, 415                       refused before saving (src/lib/json-post): not JSON, cross-site, too big, not sent as JSON
 export const dynamic = "force-dynamic";
 
 export type ChoiceSaveResult = Awaited<ReturnType<typeof saveDeckChoiceAction>>;

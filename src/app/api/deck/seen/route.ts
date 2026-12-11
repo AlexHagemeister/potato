@@ -1,5 +1,5 @@
 import { markSeenAction, type DeckActionResult } from "@/app/(app)/_deck/saves";
-import { handleJsonPost } from "@/lib/json-post";
+import { handleJsonPost, REVIEW_BODY_LIMIT } from "@/lib/json-post";
 
 // Seen it on a card, on Discover or on a title card, with the rating and the
 // optional review. Thin glue (CLAUDE.md rule 3), like POST /api/deck/sort: it
@@ -18,7 +18,7 @@ import { handleJsonPost } from "@/lib/json-post";
 // title card sends none, and nothing is logged.
 //
 // 200 DeckActionResult      saved, or refused with the message the screen shows
-// 400, 403, 415             refused before saving (src/lib/json-post): not JSON, cross-site, not sent as JSON
+// 400, 403, 413, 415        refused before saving (src/lib/json-post): not JSON, cross-site, too big, not sent as JSON
 export const dynamic = "force-dynamic";
 
 const NOT_SAVED: DeckActionResult = { ok: false, error: "Couldn't save. Try again." };
@@ -28,5 +28,6 @@ type Args = Parameters<typeof markSeenAction>;
 export function POST(request: Request): Promise<Response> {
   return handleJsonPost(request, NOT_SAVED, ({ title, rating, review, deck }) =>
     markSeenAction(title as Args[0], rating as Args[1], review as Args[2], deck as Args[3]),
+    REVIEW_BODY_LIMIT,
   );
 }

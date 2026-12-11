@@ -1,5 +1,5 @@
 import { undoSortAction, type DeckActionResult } from "@/app/(app)/_deck/saves";
-import { handleJsonPost } from "@/lib/json-post";
+import { handleJsonPost, REVIEW_BODY_LIMIT } from "@/lib/json-post";
 
 // Undo on Discover. Thin glue (CLAUDE.md rule 3), like POST /api/deck/sort:
 // it reads the body and calls the function that resolves the user from the
@@ -13,7 +13,7 @@ import { handleJsonPost } from "@/lib/json-post";
 //   POST /api/deck/undo   { title: { mediaType, tmdbId }, outcome: { previous, current } }
 //
 // 200 DeckActionResult      undone, or refused with the message the screen shows
-// 400, 403, 415             refused before undoing (src/lib/json-post): not JSON, cross-site, not sent as JSON
+// 400, 403, 413, 415        refused before undoing (src/lib/json-post): not JSON, cross-site, too big, not sent as JSON
 export const dynamic = "force-dynamic";
 
 const NOT_UNDONE: DeckActionResult = { ok: false, error: "Couldn't undo. Try again." };
@@ -21,5 +21,5 @@ const NOT_UNDONE: DeckActionResult = { ok: false, error: "Couldn't undo. Try aga
 type Args = Parameters<typeof undoSortAction>;
 
 export function POST(request: Request): Promise<Response> {
-  return handleJsonPost(request, NOT_UNDONE, ({ title, outcome }) => undoSortAction(title as Args[0], outcome as Args[1]));
+  return handleJsonPost(request, NOT_UNDONE, ({ title, outcome }) => undoSortAction(title as Args[0], outcome as Args[1]), REVIEW_BODY_LIMIT);
 }
