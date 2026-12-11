@@ -858,7 +858,7 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
       touch(key);
       // Saved, or its Undo reached the server first and it wrote nothing, as asked (core's write_undone). If that Undo
       // got no answer and is offered again, the screen catches up: the card is back, and the notice and toast go.
-      if (result.undone && lastSort?.writeId === writeId) {
+      if (!result.ok && result.undone && lastSort?.writeId === writeId) {
         if (lastSort.failedUndoNotice !== undefined) dismissNotice(lastSort.failedUndoNotice);
         dropUndo();
         set({ queue: returnToFront(state.queue, card) });
