@@ -9,7 +9,8 @@ import { requestFlags } from "@/lib/request-flags";
 // cookie and calls core, which owns the rule (core/usernames/ask.ts).
 //
 // Part of Friends (issue 221): with the `friends` flag off for the account,
-// the route answers an empty 404 and records nothing.
+// the route answers an empty 404 and records nothing, and every other method
+// answers the same for everyone (requestFlags.route, issue 262).
 //
 // A route rather than a server action, like /api/whats-new/seen: an app left
 // open across a deploy can't call the new deployment's server actions.
@@ -20,14 +21,13 @@ import { requestFlags } from "@/lib/request-flags";
 // 200 { ok: false }   signed out, or the save failed (logged). The ask then
 //                     comes up again on the next start.
 // 400 / 403 / 413 / 415   { ok: false }: the request failed json-post's checks.
-// 404                 the flag is off for this account.
+// 404 (empty)         the flag is off for this account, or any other method.
 export const dynamic = "force-dynamic";
 
 export type AskedResponse = { ok: boolean };
 
-export async function POST(request: Request): Promise<Response> {
-  const off = await requestFlags.offResponse("friends");
-  if (off) return off;
+// requestFlags.route reads the flag before record runs.
+async function record(request: Request): Promise<Response> {
   return handleJsonPost<AskedResponse>(request, { ok: false }, async () => {
     const user = await getCurrentUserForRequest();
     if (!user) return { ok: false };
@@ -40,3 +40,5 @@ export async function POST(request: Request): Promise<Response> {
     }
   });
 }
+
+export const { GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS } = requestFlags.route("friends", { POST: record });

@@ -1,7 +1,7 @@
 import { getFriendsOnTitles, MAX_TITLES_PER_READ, type TitleFriends } from "@/core/friends";
 import { parseTitleKey } from "@/core/title-id";
 import { getCurrentUserForRequest } from "@/lib/current-user";
-import { requestFlags } from "@/lib/request-flags";
+import { notFoundResponse, requestFlags } from "@/lib/request-flags";
 
 // The signed-in user's friends' ratings and reviews of some titles, for the
 // Reviews section of a card (issue 229), behind the `friends` flag. Thin glue
@@ -19,7 +19,8 @@ import { requestFlags } from "@/lib/request-flags";
 // 200 { ok: true, titles }    TitleFriends[]: only the titles a friend has on Seen (often none)
 // 400 { ok: false, error }    invalid: a title key does not parse, or more than MAX_TITLES_PER_READ titles
 // 401 { ok: false, error }    signed_out: no session, or the user row is gone
-// 404 (empty)                 the flag is off for this account. Nothing of the feature is in the answer.
+// 404 (empty)                 the flag is off for this account, and every other method for everyone
+//                             (requestFlags.route, issue 262). Nothing of the feature is in the answer.
 // 503 { ok: false, error }    unavailable: the database failed. The card shows nothing extra.
 export const dynamic = "force-dynamic";
 
@@ -31,10 +32,8 @@ function reply(body: FriendsOnTitlesResponse, status: number): Response {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-export async function GET(request: Request): Promise<Response> {
-  // First, before anything else is read or said: with the flag off, a signed-out caller included, an empty 404.
-  const off = await requestFlags.offResponse("friends");
-  if (off) return off;
+// requestFlags.route reads the flag before read runs: with it off, a signed-out caller included, an empty 404.
+async function read(request: Request): Promise<Response> {
   const user = await getCurrentUserForRequest();
   if (!user) return reply({ ok: false, error: "signed_out" }, 401);
 
@@ -48,7 +47,7 @@ export async function GET(request: Request): Promise<Response> {
     const result = await getFriendsOnTitles(user.id, refs);
     if (result.ok) return reply({ ok: true, titles: result.value }, 200);
     // The flag went off between the check above and core's own: the same empty 404.
-    if (result.error.code === "feature_off") return new Response(null, { status: 404 });
+    if (result.error.code === "feature_off") return notFoundResponse();
     if (result.error.code === "invalid_title") return reply({ ok: false, error: "invalid" }, 400);
     if (result.error.code === "unknown_user" || result.error.code === "invalid_user") {
       return reply({ ok: false, error: "signed_out" }, 401);
@@ -60,3 +59,5 @@ export async function GET(request: Request): Promise<Response> {
     return reply({ ok: false, error: "unavailable" }, 503);
   }
 }
+
+export const { GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS } = requestFlags.route("friends", { GET: read });

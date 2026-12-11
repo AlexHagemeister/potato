@@ -2,7 +2,7 @@ import { removePhoto, setPhoto } from "@/core/photos";
 import { MAX_PHOTO_UPLOAD_BYTES } from "@/core/photos/rule";
 import { readCappedBody, TOO_BIG_HEADERS } from "@/lib/capped-body";
 import { getCurrentUserForRequest } from "@/lib/current-user";
-import { requestFlags } from "@/lib/request-flags";
+import { notFoundResponse, requestFlags } from "@/lib/request-flags";
 
 // Your profile photo (issue 223), behind the `friends` flag: upload a new one
 // (which replaces any you had), or remove it. Thin glue (CLAUDE.md rule 3): it
@@ -25,7 +25,7 @@ import { requestFlags } from "@/lib/request-flags";
 //   429 too_many      the account's uploads for the day are used up
 //   401 signed_out
 //   503 unavailable   the photo store or the database failed
-// 404 (empty)         the flag is off for this account, and every other method.
+// 404 (empty)         the flag is off for this account, and every other method (requestFlags.route, issue 262).
 export const dynamic = "force-dynamic";
 
 export type PhotoError = "cross_site" | "not_bytes" | "too_big" | "empty" | "not_an_image" | "too_many" | "signed_out" | "unavailable";
@@ -35,11 +35,8 @@ function reply(body: PhotoResponse, status: number): Response {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-const NOTHING = () => new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
-
-/** The checks every call passes first. A Response to return, or the signed-in user's id. */
+/** The checks every call passes after the flag (read first by requestFlags.route). A Response to return, or the signed-in user's id. */
 async function admit(request: Request): Promise<Response | string> {
-  if (await requestFlags.offResponse("friends")) return NOTHING();
   const site = request.headers.get("sec-fetch-site");
   if (site === "cross-site" || site === "same-site") return reply({ ok: false, error: "cross_site" }, 403);
   const user = await getCurrentUserForRequest();
@@ -47,7 +44,7 @@ async function admit(request: Request): Promise<Response | string> {
   return user.id;
 }
 
-export async function POST(request: Request): Promise<Response> {
+async function upload(request: Request): Promise<Response> {
   const admitted = await admit(request);
   if (typeof admitted !== "string") return admitted;
   if (request.headers.get("content-type") !== "application/octet-stream") return reply({ ok: false, error: "not_bytes" }, 415);
@@ -61,7 +58,7 @@ export async function POST(request: Request): Promise<Response> {
     if (result.ok) return reply({ ok: true, photo: result.value.photo }, 200);
     switch (result.error.code) {
       case "feature_off":
-        return NOTHING();
+        return notFoundResponse();
       case "invalid_photo": {
         const reason = result.error.reason;
         if (reason === "too_big") return reply({ ok: false, error: "too_big" }, 413);
@@ -82,13 +79,13 @@ export async function POST(request: Request): Promise<Response> {
   }
 }
 
-export async function DELETE(request: Request): Promise<Response> {
+async function remove(request: Request): Promise<Response> {
   const admitted = await admit(request);
   if (typeof admitted !== "string") return admitted;
   try {
     const result = await removePhoto(admitted);
     if (result.ok) return reply({ ok: true, photo: null }, 200);
-    if (result.error.code === "feature_off") return NOTHING();
+    if (result.error.code === "feature_off") return notFoundResponse();
     if (result.error.code === "unknown_user" || result.error.code === "invalid_user") return reply({ ok: false, error: "signed_out" }, 401);
     console.error("photos: the removal was refused:", result.error);
     return reply({ ok: false, error: "unavailable" }, 503);
@@ -98,7 +95,4 @@ export async function DELETE(request: Request): Promise<Response> {
   }
 }
 
-export const GET = NOTHING;
-export const PUT = NOTHING;
-export const PATCH = NOTHING;
-export const OPTIONS = NOTHING;
+export const { GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS } = requestFlags.route("friends", { POST: upload, DELETE: remove });
