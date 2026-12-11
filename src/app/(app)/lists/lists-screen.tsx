@@ -93,6 +93,8 @@ const TOAST_MS = 5000;
 const keyOf = formatTitleKey;
 
 const SAVE_FAILED = "Couldn't save. Try again.";
+/** An Undo that got no answer, offered again beside it: the title card's words for the same case. */
+const UNDO_FAILED = "Couldn't undo. Check your connection.";
 const LOAD_FAILED = "Couldn't load more. Try again.";
 const FILTER_FAILED = "Couldn't load your lists. Try again.";
 const CATCH_UP_FAILED = "Couldn't load your latest changes. Open Lists again to retry.";
@@ -715,7 +717,7 @@ export function ListsScreen({
     clearTimeout(slowTimer);
     const { result, settled, catchUp } = settleSave(answer, {
       slow,
-      words: { failed: SAVE_FAILED, slow: undoes ? NO_ANSWER_UNDO : NO_ANSWER_SAVE },
+      words: undoes ? { failed: UNDO_FAILED, slow: NO_ANSWER_UNDO } : { failed: SAVE_FAILED, slow: NO_ANSWER_SAVE },
     });
     finishSave(noted, settled);
     finishChange();

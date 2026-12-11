@@ -213,5 +213,5 @@ export async function removeRatingAction(ref: TitleId, rating: number, review: s
  * `retry`, so the screen offers the Undo again and reads the lists, since the Undo may have landed (issue 212).
  */
 export async function undoAction(ref: TitleId, outcome: UndoInput): Promise<ActionResult<ActionOutcome>> {
-  return run((userId) => restoreTitleState(userId, ref, outcome), { retry: true });
+  return run((userId) => restoreTitleState(userId, ref, outcome), { outage: "Couldn't undo. Try again.", retry: true });
 }
