@@ -6,7 +6,7 @@
 //
 //   - Only a friend reads them. Every read, a first page and a later one
 //     alike, starts at findFriend, which knows the person only while the two
-//     accounts are friends and both have the `friends` feature. Anyone else
+//     accounts are friends and the friend has a username. Anyone else
 //     gets `person_not_found`, the same answer as for a username nobody
 //     holds. Nothing a client sends (a cursor, a key) stands in for that check.
 //   - The lists are the three VISION names. Skipped titles are no list, so

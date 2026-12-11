@@ -1,4 +1,4 @@
-// The For You taste profile on the "You might also like" row (for-you-v2, issue 284).
+// The For You taste profile on the "You might also like" row (issue 284).
 
 import { describe, expect, test } from "bun:test";
 import { detailsFor, NOW, summary } from "../deck-service/test-fakes";
@@ -41,7 +41,6 @@ const row = (tmdbId: number, rating: number): TasteRow => ({
 });
 
 interface TasteWorld {
-  on: boolean;
   /** TMDB's recommendations for the viewed title, closest first. */
   recs: TitleSummary[];
   facts: Record<string, StoredFacts>;
@@ -77,7 +76,6 @@ function service(w: TasteWorld) {
       getTopRatedSeen: async () => ok([]),
     },
     taste: {
-      isOn: async () => w.on,
       getUserTasteRows: async () => {
         if (w.rowsThrow) throw new Error("db down");
         return ok(w.rows);
@@ -103,14 +101,13 @@ async function row_(w: TasteWorld): Promise<string[]> {
 }
 
 /** Loves director 500 (titles 2 to 6), dislikes director 600 (7 to 9). TMDB lists the 600 title first. */
-function base(on: boolean): TasteWorld {
+function base(): TasteWorld {
   const f: Record<string, StoredFacts> = { "movie:1": facts({ directors: [500, 600], keywords: [900] }) };
   for (const id of [2, 3, 4, 5, 6]) f[`movie:${id}`] = facts({ directors: [500], keywords: [900] });
   for (const id of [7, 8, 9]) f[`movie:${id}`] = facts({ directors: [600] });
   f["movie:20"] = facts({ directors: [600] });
   f["movie:21"] = facts({ directors: [500], keywords: [900] });
   return {
-    on,
     recs: [summary("movie", 20, { tmdbVoteCount: 500 }), summary("movie", 21, { tmdbVoteCount: 500 })],
     facts: f,
     rows: [...[2, 3, 4, 5, 6].map((id) => row(id, 9)), ...[7, 8, 9].map((id) => row(id, 2))],
@@ -118,20 +115,20 @@ function base(on: boolean): TasteWorld {
 }
 
 describe("similarTitles with the taste profile", () => {
-  test("flag on: a title by a loved director outranks a closer one by a disliked director", async () => {
-    expect(await row_(base(true))).toEqual(["movie:21", "movie:20"]);
+  test("a title by a loved director outranks a closer one by a disliked director", async () => {
+    expect(await row_(base())).toEqual(["movie:21", "movie:20"]);
   });
 
-  test("flag off: the row is as before, and no taste lookup is made", async () => {
-    const w = base(false);
+  test("a user with no sorted titles: the row is as TMDB ranks it, and no taste lookup is made", async () => {
+    const w = { ...base(), rows: [] };
     const { svc, calls } = service(w);
     const r = await svc.similarTitles(USER, VIEWED);
     expect(r.ok && r.value.map(formatTitleKey)).toEqual(["movie:20", "movie:21"]);
     expect(calls.facts).toBe(0);
   });
 
-  test("flag on: the row holds only TMDB's recommendations for the title, re-ranked", async () => {
-    const titles = await row_(base(true));
+  test("the row holds only TMDB's recommendations for the title, re-ranked", async () => {
+    const titles = await row_(base());
     expect([...titles].sort()).toEqual(["movie:20", "movie:21"]);
   });
 
@@ -139,7 +136,7 @@ describe("similarTitles with the taste profile", () => {
     const warn = console.warn;
     console.warn = () => {};
     try {
-      expect(await row_({ ...base(true), rowsThrow: true })).toEqual(["movie:20", "movie:21"]);
+      expect(await row_({ ...base(), rowsThrow: true })).toEqual(["movie:20", "movie:21"]);
     } finally {
       console.warn = warn;
     }
@@ -149,7 +146,7 @@ describe("similarTitles with the taste profile", () => {
     const warn = console.warn;
     console.warn = () => {};
     try {
-      expect(await row_({ ...base(true), factsThrowOn: 2 })).toEqual(["movie:20", "movie:21"]);
+      expect(await row_({ ...base(), factsThrowOn: 2 })).toEqual(["movie:20", "movie:21"]);
     } finally {
       console.warn = warn;
     }

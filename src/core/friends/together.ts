@@ -8,11 +8,9 @@
 //
 //   - Only your friends, as of this read. The store finds them with the same
 //     statement every friend read uses (postgres.ts, friendsOf): the two
-//     accounts' row is `friends` and the friend has the `friends` feature and
-//     a username. A pending request, a declined one, a stranger, and someone
-//     who unfriended you a moment ago are not in it. A friend without the
-//     feature counts nowhere else (their lists, their ratings), so not here
-//     either.
+//     accounts' row is `friends` and the friend has a username. A pending
+//     request, a declined one, a stranger, and someone who unfriended you a
+//     moment ago are not in it.
 //   - Only Watchlist rows, yours and theirs. Seen, Passed, and Skipped say
 //     nothing here, and a friend never sees your skipped titles (VISION
 //     § Friends).
@@ -28,9 +26,6 @@
 //   - A friend is named by username, display name, and photo id. No account
 //     id and no email leaves core.
 //   - Nothing here writes.
-//
-// With the flag off for the reader, the read answers `feature_off` before it
-// touches a table.
 //
 // Pure: no database, no TMDB, and no framework. The app binds the real store
 // and the cached TMDB lookup in index.ts.
@@ -71,7 +66,7 @@ export interface WatchTogetherStore {
    * Up to `limit` titles on the user's Watchlist that are on the Watchlist of at least one of the user's friends
    * (friendsOf), in the order the header describes, each with those friends by name.
    */
-  sharedWatchlist(userId: string, released: boolean, limit: number): Promise<SharedTitleRow[]>;
+  sharedWatchlist(userId: string, limit: number): Promise<SharedTitleRow[]>;
 }
 
 /** Display details for many titles, keyed by formatTitleKey. A title missing from the map is unknown. */
@@ -84,23 +79,14 @@ export interface WatchTogetherApi {
   getWatchTogether(userId: unknown): Promise<Result<SharedTitle[]>>;
 }
 
-export function createWatchTogether(deps: {
-  /** Ok when the Friends flag is on for this account, otherwise `feature_off`. */
-  requireFlag: (userId: unknown) => Promise<Result<null>>;
-  /** Whether the Friends flag is released to every account. */
-  isReleased: () => Promise<boolean>;
-  store: WatchTogetherStore;
-  lookup: SharedTitleLookup;
-}): WatchTogetherApi {
-  const { requireFlag, isReleased, store, lookup } = deps;
+export function createWatchTogether(deps: { store: WatchTogetherStore; lookup: SharedTitleLookup }): WatchTogetherApi {
+  const { store, lookup } = deps;
 
   async function getWatchTogether(userId: unknown): Promise<Result<SharedTitle[]>> {
-    const allowed = await requireFlag(userId);
-    if (!allowed.ok) return allowed;
     const u = validateUserId(userId);
     if (!u.ok) return u;
 
-    const rows = await store.sharedWatchlist(u.value, await isReleased(), MAX_SHARED_TITLES);
+    const rows = await store.sharedWatchlist(u.value, MAX_SHARED_TITLES);
     if (rows.length === 0) return ok([]);
     // One batched lookup through the TMDB module's cache. A failed lookup leaves the details unknown: the rows still
     // show, since who shares them comes from the database.

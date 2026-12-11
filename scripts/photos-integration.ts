@@ -4,12 +4,11 @@
 //   bun run test:db:photos
 // It reads the URL from .env.development.local alone, refuses any URL whose
 // database is not potato_dev, and checks current_database() over the same
-// connection before writing anything. It uses throwaway test users, grants
-// them the real `friends` flag, and deletes the users at the end. Their
-// grants, usernames, photo rows, and friendships go with them.
+// connection before writing anything. It uses throwaway test users and
+// deletes them at the end. Their usernames, photo rows, and friendships go
+// with them.
 //
-// The database half is real: the photo store, the Friends store, the flag
-// check, and sharp. The blob store is one in memory, so a run spends none of
+// The database half is real: the photo store, the Friends store, and sharp. The blob store is one in memory, so a run spends none of
 // the Hobby plan's blob operations. The walk checks the real store.
 //
 // Not a *.test.ts file, so CI's `bun test` (which has no database) skips it.
@@ -36,8 +35,6 @@ delete process.env.BLOB_READ_WRITE_TOKEN;
 
 const { getDb } = await import("../src/db/client");
 const { titleStatus, users, usernames } = await import("../src/db/schema");
-const { FEATURE_FLAGS, isFlagOn, requireFlag } = await import("../src/core/flags");
-const admin = await import("../src/core/flags/admin");
 const friends = await import("../src/core/friends");
 const { createPhotos, ORPHAN_AGE_MS } = await import("../src/core/photos");
 const { postgresPhotoStore } = await import("../src/core/photos/postgres");
@@ -53,10 +50,6 @@ if (live !== REQUIRED_DATABASE) {
 }
 console.log(`Connected to ${live}.`);
 
-if ((await admin.readEarlyAccess(FEATURE_FLAGS)).some((r) => r.flag === "friends" && r.releasedAt)) {
-  console.error("Refusing to run: friends is released on potato_dev, so no account has it off.");
-  process.exit(1);
-}
 
 // A blob store in memory, with a clock the sweep check can move.
 let clock = Date.now();
@@ -79,8 +72,6 @@ const memoryBlobs: BlobStore = {
 };
 const keyOf = (id: string) => createHash("md5").update(id).digest("hex");
 const photos = createPhotos({
-  requireFlag: (userId) => requireFlag(userId, "friends"),
-  isReleased: () => isFlagOn(null, "friends"),
   store: postgresPhotoStore,
   blobs: memoryBlobs,
   toStoredPhoto,
@@ -94,14 +85,13 @@ const runId = randomUUID().slice(0, 8);
 const user = (key: string, name: string) => ({ id: `${key}-itest-photos-${runId}`, email: `dev-test-ph-${key}-${runId}@example.com`, name });
 const A = user("a", `zp${runId} Alpha`);
 const B = user("b", `zp${runId} Bravo`);
-const D = user("d", `zp${runId} Delta`); // the feature, no username
-const E = user("e", `zp${runId} Echo`); // a username, no feature
+const D = user("d", `zp${runId} Delta`); // no username
+const E = user("e", `zp${runId} Echo`); // a username, nobody's friend
 const ALL = [A, B, D, E];
 const handle = (key: string) => `p${runId}_${key}`;
 
 let checks = 0;
 const check = (label: string) => console.log(`  ok ${++checks}: ${label}`);
-const OFF = { ok: false, error: { code: "feature_off" } };
 const NOT_FOUND = { ok: false, error: { code: "photo_not_found" } };
 const row = async (id: string) =>
   (
@@ -130,18 +120,6 @@ const blobsOf = (id: string) => [...blobs.keys()].filter((p) => p.startsWith(`av
 
 await db.insert(users).values(ALL);
 try {
-  // 1. Flag off: refused, nothing written.
-  assert.deepEqual(await photos.setPhoto(A.id, new Uint8Array([0xff, 0xd8, 0xff])), OFF);
-  assert.deepEqual(await photos.removePhoto(A.id), OFF);
-  assert.deepEqual(await photos.readPhoto(A.id, "0".repeat(32)), OFF);
-  assert.equal(await row(A.id), undefined);
-  assert.equal(blobs.size, 0);
-  check("with the friends flag off, upload, remove, and read are refused and nothing is written");
-
-  for (const u of [A, B, D]) {
-    const g = await admin.grantFlag(FEATURE_FLAGS, "friends", u.email);
-    if (!g.ok) throw new Error(`grant failed: ${g.reason}`);
-  }
   await db.insert(usernames).values([
     { userId: A.id, username: handle("a") },
     { userId: B.id, username: handle("b") },
@@ -165,18 +143,14 @@ try {
   assert.equal((await photos.readPhoto(A.id, first)).ok, true);
   assert.equal((await photos.readPhoto(B.id, first)).ok, true);
   assert.deepEqual(await photos.readPhoto(D.id, first), NOT_FOUND, "no username: could find nobody, sees nobody's photo");
-  assert.deepEqual(await photos.readPhoto(E.id, first), OFF);
+  assert.equal((await photos.readPhoto(E.id, first)).ok, true, "a username is enough: no friendship needed");
   assert.deepEqual(await photos.readPhoto(B.id, "f".repeat(32)), NOT_FOUND);
   assert.deepEqual(await photos.readPhoto(B.id, first.toUpperCase()), NOT_FOUND);
-  await admin.revokeFlag(FEATURE_FLAGS, "friends", A.email);
-  assert.deepEqual(await photos.readPhoto(B.id, first), NOT_FOUND, "the owner's grant revoked: their photo is gone with them");
-  await admin.grantFlag(FEATURE_FLAGS, "friends", A.email);
-  assert.equal((await photos.readPhoto(B.id, first)).ok, true);
   await db.execute(sql`delete from usernames where user_id = ${A.id}`);
   assert.deepEqual(await photos.readPhoto(B.id, first), NOT_FOUND, "an owner with no username can't be found, so neither can their photo");
   assert.equal((await photos.readPhoto(A.id, first)).ok, true, "but they see their own");
   await db.insert(usernames).values({ userId: A.id, username: handle("a") });
-  check("its owner and anyone with a username see it; no username, no feature, a revoked owner, and a guessed id do not");
+  check("its owner and anyone with a username see it; no username and a guessed id do not");
 
   // 4. Friends shows it wherever the person appears.
   const settings = await friends.getFriendSettings(A.id);

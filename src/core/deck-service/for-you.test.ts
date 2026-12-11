@@ -1,4 +1,4 @@
-// The For You deck dealt by the new ranker (for-you-v2, issue 284), through
+// The For You deck dealt by the ranker (issue 284), through
 // the deck service with fakes.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -80,7 +80,7 @@ function rankedWorld(o: Partial<RankedWorld> = {}): RankedWorld {
   const recs: Record<string, TitleSummary[]> = {};
   for (const id of [1, 2, 3, 4, 5, 6]) recs[`movie:${id}`] = loved;
   for (const id of [7, 8]) recs[`movie:${id}`] = hated;
-  return { on: true, rows, facts: f, recs, ...o };
+  return { rows, facts: f, recs, ...o };
 }
 
 async function rankedDeck(w: FakeWorld, request: { mode?: DiscoveryMode; filters?: DeckFilters; cursor?: string | null; shuffleSeed?: string } = {}) {
@@ -130,14 +130,6 @@ describe("getDeck, For You by the new ranker", () => {
   test("the voters include the disliked titles, so their lists count against", async () => {
     const { calls } = await page(world({ ranked: rankedWorld() }));
     expect(calls.ranked.recs[0]).toContain("movie:7");
-  });
-
-  test("flag off: the recommendation streams, exactly as before", async () => {
-    const w = world({ ranked: rankedWorld({ on: false }), ratedCount: 12, seeds: [{ mediaType: "movie", tmdbId: 1 }], lists: { "for_you:movie:1": [range("movie", 101, 5)] } });
-    const { page: p, calls } = await page(w);
-    expect(calls.ranked.recs).toHaveLength(0);
-    expect(calls.lists.map((l) => l.stream)).toEqual(["for_you:movie:1"]);
-    expect(cardsOf(p).length).toBeGreaterThan(0);
   });
 
   test("other modes never take the ranked path", async () => {
@@ -277,10 +269,10 @@ describe("getDeck, For You by the new ranker", () => {
       await expect(service.getDeck(USER, { mode: "for_you", filters: { onMyServices: true } })).rejects.toThrow("streaming availability is unknown");
     });
 
-    test("a cursor from the other path is refused, so a flag change restarts the deck once", async () => {
+    test("a cursor from the other path is refused", async () => {
       const on = await page(world({ ranked: rankedWorld(), shuffleSeed: "seedA" }));
       const rankedCursor = (on.page as Extract<DeckPage, { kind: "cards" }>).nextCursor;
-      const off = await rankedDeck(world({ ranked: rankedWorld({ on: false }), ratedCount: 12, seeds: [{ mediaType: "movie", tmdbId: 1 }] }), { cursor: rankedCursor });
+      const off = await rankedDeck(world({ ratedCount: 12, seeds: [{ mediaType: "movie", tmdbId: 1 }] }), { cursor: rankedCursor });
       expect(off.result.ok).toBe(false);
 
       const streamWorld = world({ ratedCount: 12, seeds: [{ mediaType: "movie", tmdbId: 1 }], lists: { "for_you:movie:1": [range("movie", 101, 30), range("movie", 131, 30)] } });

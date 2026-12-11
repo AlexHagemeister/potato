@@ -8,7 +8,8 @@ import type { SortKind } from "./saves";
 import { CardView } from "./card-view";
 import { LoadingCard } from "./loading-card";
 import { useDeckHandoff } from "./deck-handoff";
-import { ExtraNote, ExtraReviews } from "../_components/extra-reviews";
+import { FriendReviews } from "../_components/friend-reviews";
+import { ReviewNote } from "../_components/review-note";
 import { Reviews } from "../_components/reviews";
 import { DeckButtons } from "./deck-buttons";
 import { SortGhosts } from "./sort-ghost";
@@ -156,17 +157,13 @@ function Body({
  * holds the mode picker and the filters, and a change to either refetches the
  * queue the same way (the store's chooseDeck). `hasServices` says whether the
  * user picked any streaming services, which "On my services" needs.
- * `savedChoice` is the mode and filters saved to the profile. `extra`: the
- * account has something for a Reviews section under each card (the server
- * decides, per request). The name says nothing about what, because prop names
- * survive the build (extra-reviews.tsx).
+ * `savedChoice` is the mode and filters saved to the profile.
  */
 export function Deck({
   userId,
   settingsKey,
   hasServices,
   savedChoice,
-  extra = false,
   firstSeed = null,
   askedMode = null,
 }: {
@@ -174,7 +171,6 @@ export function Deck({
   settingsKey: string;
   hasServices: boolean;
   savedChoice: DeckChoice;
-  extra?: boolean;
   /** The seed of the first deal, whose page a full load's HTML already asked for (early-page.ts). Used only when the deck starts for a user. */
   firstSeed?: string | null;
   /** A mode the address asks for ("/?mode=for_you", from a What's new note's button): the deck switches to it once, keeping its filters. */
@@ -324,7 +320,7 @@ export function Deck({
             {/*
               A frame around the card, not keyed by it, so it stays from card to card. A layer of the shell can sit in
               it over the top of the poster and scroll with the card, clear of the title, the IMDb rating, and the four
-              buttons (_shell/extra-layer.tsx). It adds nothing to the layout. `data-arrive` plays how the card on top
+              buttons (_shell/username-ask-layer.tsx). It adds nothing to the layout. `data-arrive` plays how the card on top
               arrives after a sort (sort-motion.ts, globals.css).
             */}
             <div data-slot="card-frame" data-arrive={arrival} className="relative">
@@ -335,7 +331,7 @@ export function Deck({
               the card and sits under it, so the card and the four buttons never wait for it or move (VISION invariant
               4). Not keyed by the card: it stays mounted from card to card and reads the queued cards together.
             */}
-            {extra && <Reviews yours={null} more={<ExtraReviews title={card} ahead={state.queue.cards.slice(1)} />} />}
+            <Reviews yours={null} more={<FriendReviews title={card} ahead={state.queue.cards.slice(1)} />} />
           </>
         ) : (
           <Body
@@ -386,7 +382,7 @@ export function Deck({
             return error;
           }}
           onEdit={() => seenEdits.current++}
-          note={extra ? <ExtraNote /> : undefined}
+          note={<ReviewNote />}
         />
       )}
     </Screen>

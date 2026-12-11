@@ -51,18 +51,16 @@ export interface ReleaseNote<Flag extends string = FlagName> {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   // Friends (issue 221). Text approved by Alex on 2026-12-02 ("yesh that looks good").
   //
-  // The date is the day the note merged, before any release of the flag. For a
-  // flagged note the moment that counts is when the flag reached the account,
-  // if that is later (whats-new.ts): an account with early access sees the
-  // note once (at its grant, or at this deploy if it was granted before), and
-  // everyone else once at the release. The date only has to be no later than
-  // the release, and it is.
+  // The date is the release of the `friends` flag, set when the flag was
+  // removed, so an account created after the release never sees the note.
+  // The ask for a username (usernames/ask.ts FRIENDS_RELEASED_AT) counts from
+  // the same moment.
   //
   // The button opens the Friends tab, which asks for a username first when
   // the account has none (issue 236), with the field already open.
   {
     id: "friends",
-    date: "2026-12-02T00:00:00Z",
+    date: "2026-12-04T06:30:23.603Z",
     text: [
       "Friends has sprouted!",
       "• Pick a username and add your people",
@@ -73,24 +71,21 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
       "Friends see your Watchlist, your Seen list with your ratings and reviews, and your Passed list.",
     ].join("\n"),
     button: { label: "Set your username", path: "/friends" },
-    flag: "friends",
   },
   // Search by pulling down (issue 252). Alex approved this text on 2026-12-03 (PR #295).
   //
-  // Flagged like Friends: an account with early access sees it once at its grant, everyone else once at the
-  // release. The date is the day it was drafted, no later than any release.
+  // The date is the release of the `pull-search` flag, set when the flag was removed.
   {
     id: "pull-search",
-    date: "2026-12-03T00:00:00Z",
+    date: "2026-12-04T06:30:24.087Z",
     text: "Search went underground. Pull down from the top of any screen and it pops right up. One less tab, a little more elbow room.",
-    flag: "pull-search",
   },
+  // For You's new ranker (issue 284). The date is the release of the `for-you-v2` flag, set when the flag was removed.
   {
     id: "for-you-v2",
-    date: "2026-12-04T00:00:00Z",
+    date: "2026-12-04T21:45:16.025Z",
     text: "Potato has improved the For You discovery algorithm to better match your taste.",
     button: { label: "Try For You", path: "/?mode=for_you" },
-    flag: "for-you-v2",
   },
 ];
 

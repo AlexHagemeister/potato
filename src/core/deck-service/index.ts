@@ -4,7 +4,6 @@
 // injected ones (tests).
 
 import { PostgresRatingsStore } from "../imdb/postgres";
-import { isFlagOn } from "../flags";
 import { getTitleState, getTitleStatesFor, getTopRatedSeen, getUserSettings, getUserTasteRows, getUserTitleStates } from "../library";
 import { ok, type Result } from "../result";
 import { getTmdb } from "../tmdb/app-client";
@@ -37,13 +36,13 @@ let service: DeckService | undefined;
 
 function appService(): DeckService {
   // onStats: the deck's lookup counts go into the /api/deck call's timing line (src/core/timing, issue 292).
-  // ranked: For You dealt by the new ranker for accounts with the for-you-v2 flag (issue 284).
+  // ranked: For You dealt by the ranker (issue 284).
   service ??= createDeckService({
     tmdb: getTmdb(),
     ratings: new PostgresRatingsStore(),
     library: libraryForDeck,
     onStats: recordDeckStats,
-    ranked: { isOn: (userId) => isFlagOn(userId, "for-you-v2"), tmdb: getTmdb(), getUserTasteRows },
+    ranked: { tmdb: getTmdb(), getUserTasteRows },
   });
   return service;
 }

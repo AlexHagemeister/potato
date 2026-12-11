@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createFlags } from "../flags";
 import type { UsernameProblem } from "./rule";
 import { createUsernames, type UsernameStore } from "./usernames";
-
-// A test-only flag stands in for `friends`, granted per test, as the
-// feature-flags skill asks: both sides of the flag are tested here.
-const FLAG = "test-friends";
 
 /** A store in memory, shaped like the usernames table (one row per user, each name held once), that counts its calls. */
 function memoryStore(knownUsers: string[] = ["user-a", "user-b"]) {
@@ -35,19 +30,13 @@ function memoryStore(knownUsers: string[] = ["user-a", "user-b"]) {
   return { store, byUser, calls: () => calls };
 }
 
-function setup(granted: string[] = ["user-a", "user-b"]) {
+function setup() {
   const db = memoryStore();
-  const grants = new Set(granted);
-  const flags = createFlags([FLAG] as const, {
-    read: async (flag, userId) => ({ released: false, granted: flag === FLAG && userId !== null && grants.has(userId) }),
-  });
-  const usernames = createUsernames({ requireFlag: (userId) => flags.require(userId, FLAG), store: db.store });
-  return { ...db, grants, usernames };
+  const usernames = createUsernames({ store: db.store });
+  return { ...db, usernames };
 }
 
-const FEATURE_OFF = { ok: false, error: { code: "feature_off" } } as const;
-
-describe("usernames with the flag on", () => {
+describe("usernames", () => {
   test("a user has no username until they set one", async () => {
     const { usernames } = setup();
     expect(await usernames.getUsername("user-a")).toEqual({ ok: true, value: null });
@@ -120,8 +109,7 @@ describe("usernames with the flag on", () => {
   });
 
   test("an id with no user row is unknown_user", async () => {
-    const { usernames, grants } = setup();
-    grants.add("ghost");
+    const { usernames } = setup();
     expect(await usernames.setUsername("ghost", "potato_fan")).toEqual({ ok: false, error: { code: "unknown_user" } });
   });
 });
@@ -151,66 +139,19 @@ describe("picking a first username (the asks for one)", () => {
   });
 
   test("an id with no user row is unknown_user", async () => {
-    const { usernames, grants } = setup();
-    grants.add("ghost");
+    const { usernames } = setup();
     expect(await usernames.pickFirstUsername("ghost", "potato_fan")).toEqual({ ok: false, error: { code: "unknown_user" } });
-  });
-
-  test("with the flag off it is refused before the rule, and the store is never touched", async () => {
-    const { usernames, calls } = setup([]);
-    expect(await usernames.pickFirstUsername("user-a", "NOT valid!")).toEqual(FEATURE_OFF);
-    expect(await usernames.pickFirstUsername("user-a", "potato_fan")).toEqual(FEATURE_OFF);
-    expect(calls()).toBe(0);
   });
 });
 
-describe("usernames with the flag off", () => {
-  test("reading and setting are refused with feature_off, and the store is never touched", async () => {
-    const { usernames, byUser, calls } = setup(["user-a"]);
-    expect(await usernames.getUsername("user-b")).toEqual(FEATURE_OFF);
-    expect(await usernames.setUsername("user-b", "potato_fan")).toEqual(FEATURE_OFF);
-    expect(calls()).toBe(0);
-    expect(byUser.size).toBe(0);
-  });
-
-  test("the refusal comes before the rule: a bad name gets feature_off, not a hint about usernames", async () => {
-    const { usernames } = setup([]);
-    expect(await usernames.setUsername("user-a", "NOT valid!")).toEqual(FEATURE_OFF);
-    expect(await usernames.setUsername("user-a", undefined)).toEqual(FEATURE_OFF);
-  });
-
-  test("a signed-out or malformed caller is refused the same way", async () => {
+describe("callers", () => {
+  test("a signed-out or malformed caller is refused, and the store is never touched", async () => {
     const { usernames, calls } = setup();
     for (const caller of [null, undefined, "", 42, {}]) {
-      expect(await usernames.getUsername(caller)).toEqual(FEATURE_OFF);
-      expect(await usernames.setUsername(caller, "potato_fan")).toEqual(FEATURE_OFF);
+      expect(await usernames.getUsername(caller)).toEqual({ ok: false, error: { code: "invalid_user" } });
+      expect(await usernames.setUsername(caller, "potato_fan")).toEqual({ ok: false, error: { code: "invalid_user" } });
+      expect(await usernames.pickFirstUsername(caller, "potato_fan")).toEqual({ ok: false, error: { code: "invalid_user" } });
     }
     expect(calls()).toBe(0);
-  });
-
-  test("a grant and a revoke take effect on the next call, and a revoke keeps the saved name hidden, not deleted", async () => {
-    const { usernames, grants, byUser } = setup([]);
-    expect(await usernames.setUsername("user-a", "potato_fan")).toEqual(FEATURE_OFF);
-    grants.add("user-a");
-    expect(await usernames.setUsername("user-a", "potato_fan")).toEqual({ ok: true, value: "potato_fan" });
-    grants.delete("user-a");
-    expect(await usernames.getUsername("user-a")).toEqual(FEATURE_OFF);
-    expect(await usernames.setUsername("user-a", "other_name")).toEqual(FEATURE_OFF);
-    expect(byUser.get("user-a")).toBe("potato_fan");
-  });
-
-  test("one flag read per call", async () => {
-    let reads = 0;
-    const flags = createFlags([FLAG] as const, {
-      read: async () => {
-        reads += 1;
-        return { released: false, granted: true };
-      },
-    });
-    const usernames = createUsernames({ requireFlag: (userId) => flags.require(userId, FLAG), store: memoryStore().store });
-    await usernames.getUsername("user-a");
-    expect(reads).toBe(1);
-    await usernames.setUsername("user-a", "potato_fan");
-    expect(reads).toBe(2);
   });
 });

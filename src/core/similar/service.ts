@@ -14,7 +14,7 @@
 // So at most 2 + 2 * 5 + 40 = 52 lookups, plus one IMDb ratings query (and a
 // one-row probe of the ratings table when it finds nothing).
 //
-// For accounts with the for-you-v2 flag (issue 284), the For You taste profile
+// The For You taste profile (issue 284)
 // re-ranks the row's shortlist (TASTE_WEIGHT): within TASTE_BUDGET, so at most
 // 8 + 40 = 48 more facts lookups on a cold cache, none started after
 // TASTE_BUDGET.gatherMs. The row takes no candidates from outside TMDB's
@@ -55,11 +55,10 @@ export interface SimilarServiceDeps {
   library: SimilarLibrary;
   now?: () => Date;
   /**
-   * The For You taste profile on the row (issue 284), for the accounts `isOn` says yes to (the for-you-v2 flag in
-   * the app). Absent: every account gets the row as before.
+   * The For You taste profile on the row (issue 284). The app always passes it. Absent (tests): the row is ranked
+   * without it.
    */
   taste?: {
-    isOn(userId: string): Promise<boolean>;
     tmdb: Pick<TmdbClient, "titleFacts">;
     getUserTasteRows(userId: string): Promise<Result<TasteRow[]>>;
     /** Milliseconds, for the time limit. */
@@ -167,11 +166,10 @@ export function createSimilarService(deps: SimilarServiceDeps) {
   }
 
   /**
-   * The taste profile for this row, or null when the flag is off or the user has no rows: a re-rank of its
+   * The taste profile for this row, or null when the user has no rows: a re-rank of its
    * shortlist. Any lookup failing only leaves out what it would have added.
    */
   async function readTaste(taste: NonNullable<SimilarServiceDeps["taste"]>, userId: string) {
-    if (!(await taste.isOn(userId))) return null;
     const rows = await taste.getUserTasteRows(userId);
     if (!rows.ok || rows.value.length === 0) return null;
     const clockMs = taste.clock ?? Date.now;

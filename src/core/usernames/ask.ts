@@ -1,6 +1,5 @@
 // Asking for a username (issue 236): when the app itself brings it up, for an
-// account that has none. Part of Friends (issue 221), so behind the `friends`
-// flag like the rest of this folder.
+// account that has none. Part of Friends (issue 221).
 //
 // The rules, all here in core so the app and the future AI connection get the
 // same answers (CLAUDE.md architecture rule 3, VISION invariant 7):
@@ -8,15 +7,15 @@
 //   - An account with a username is never asked, on any device. Whether it
 //     has one is read from the database on each app start.
 //   - A new account is asked once, as a step of first-run setup ("setup").
-//     New means created at or after the moment the flag reached it, which is
-//     exactly the accounts What's new never tells about Friends
-//     (whats-new.ts): everyone else gets that note, with its button, as their
-//     first ask.
+//     New means created at or after the moment Friends reached every account
+//     (FRIENDS_RELEASED_AT), which is exactly the accounts What's new never
+//     tells about Friends (the note's date is the same moment): everyone else
+//     gets that note, with its button, as their first ask.
 //   - After that, an account still without a username gets a reminder
 //     ("reminder") at most once every REMINDER_DAYS. The week is counted from
 //     the latest of: the last time the app asked (the setup step or a
 //     reminder), the last time the account closed What's new, and the moment
-//     the flag reached the account. So a reminder never follows the note, or
+//     Friends reached every account. So a reminder never follows the note, or
 //     another ask, by less than a week.
 //   - Nothing is asked on an app start where a What's-new note is showing
 //     (askOnThisStart).
@@ -29,11 +28,8 @@
 // The Friends tab asks too, when it is opened without a username (the tab's
 // own first step). That ask is not counted here: it is the person's own move.
 //
-// With the flag off for an account, both functions answer `feature_off`
-// before they read or write anything else.
-//
-// createUsernameAsk binds the rules to the flag, a store, and two reads from
-// other parts of core. The app binds the real ones in index.ts. Tests bind
+// createUsernameAsk binds the rules to a store and two reads from other parts
+// of core. The app binds the real ones in index.ts. Tests bind
 // fakes.
 
 import { suggestUsername } from "../friends/rule";
@@ -44,6 +40,12 @@ export const REMINDER_DAYS = 7;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * When Friends reached every account: the release of its flag on production, which `bun run flags:prod list`
+ * printed before the flag was removed. The Friends What's-new note carries the same moment as its date.
+ */
+export const FRIENDS_RELEASED_AT = new Date("2026-12-04T06:30:23.603Z");
+
 /** How the app asks: as a step of first-run setup, or as a reminder to someone who had the app before. */
 export type AskKind = "setup" | "reminder";
 
@@ -52,8 +54,8 @@ export interface AskFacts {
   hasUsername: boolean;
   /** When the account was created. */
   createdAt: Date;
-  /** When the flag reached the account (flags/since.ts). */
-  flagSince: Date;
+  /** When Friends reached every account (FRIENDS_RELEASED_AT in the app). */
+  friendsSince: Date;
   /** When the app last asked, or null when it never has. */
   askedAt: Date | null;
   /** When the account last closed What's new, or null when it never has. */
@@ -64,8 +66,8 @@ export interface AskFacts {
 /** Whether an ask is due for this account now, and which. Null: none. Pure. */
 export function askDue(facts: AskFacts): AskKind | null {
   if (facts.hasUsername) return null;
-  if (facts.askedAt === null && facts.createdAt.getTime() >= facts.flagSince.getTime()) return "setup";
-  const last = Math.max(facts.flagSince.getTime(), facts.askedAt?.getTime() ?? 0, facts.noteClosedAt?.getTime() ?? 0);
+  if (facts.askedAt === null && facts.createdAt.getTime() >= facts.friendsSince.getTime()) return "setup";
+  const last = Math.max(facts.friendsSince.getTime(), facts.askedAt?.getTime() ?? 0, facts.noteClosedAt?.getTime() ?? 0);
   return facts.now.getTime() - last >= REMINDER_DAYS * DAY_MS ? "reminder" : null;
 }
 
@@ -108,18 +110,18 @@ export interface AskAnswer {
 }
 
 export interface UsernameAsks {
-  /** Whether the account has a username, and the ask that is due for it now. Errors: `feature_off`, `invalid_user`, `unknown_user`. */
+  /** Whether the account has a username, and the ask that is due for it now. Errors: `invalid_user`, `unknown_user`. */
   getUsernameAsk(userId: unknown): Promise<Result<AskAnswer>>;
   /**
    * Records that the app has just asked this account, which starts the week
-   * before the next reminder. Errors: `feature_off`, `invalid_user`, `unknown_user`.
+   * before the next reminder. Errors: `invalid_user`, `unknown_user`.
    */
   markUsernameAsked(userId: unknown): Promise<Result<null>>;
 }
 
 export function createUsernameAsk(deps: {
-  /** When the Friends flag reached this account, or null when it is off for it (flags/since.ts). */
-  flagOnSince: (userId: string) => Promise<Date | null>;
+  /** When Friends reached every account (FRIENDS_RELEASED_AT in the app). */
+  friendsSince: Date;
   store: UsernameAskStore;
   /** When this account last closed What's new, or null. */
   noteClosedAt: (userId: string) => Promise<Date | null>;
@@ -127,13 +129,11 @@ export function createUsernameAsk(deps: {
   displayName: (userId: string) => Promise<string | null>;
   now?: () => Date;
 }): UsernameAsks {
-  const { flagOnSince, store, noteClosedAt, displayName } = deps;
+  const { friendsSince, store, noteClosedAt, displayName } = deps;
   const now = deps.now ?? (() => new Date());
 
   async function getUsernameAsk(userId: unknown): Promise<Result<AskAnswer>> {
     const u = validateUserId(userId);
-    const flagSince = u.ok ? await flagOnSince(u.value) : null;
-    if (flagSince === null) return fail({ code: "feature_off" });
     if (!u.ok) return u;
     const account = await store.read(u.value);
     if (!account) return fail({ code: "unknown_user" });
@@ -149,15 +149,13 @@ export function createUsernameAsk(deps: {
         return null;
       }),
     ]);
-    const kind = askDue({ ...account, flagSince, noteClosedAt: closedAt, now: now() });
+    const kind = askDue({ ...account, friendsSince, noteClosedAt: closedAt, now: now() });
     if (kind === null) return ok({ hasUsername: false, ask: null });
     return ok({ hasUsername: false, ask: { kind, suggestion: suggestUsername(name) } });
   }
 
   async function markUsernameAsked(userId: unknown): Promise<Result<null>> {
     const u = validateUserId(userId);
-    const flagSince = u.ok ? await flagOnSince(u.value) : null;
-    if (flagSince === null) return fail({ code: "feature_off" });
     if (!u.ok) return u;
     const outcome = await store.markAsked(u.value, now());
     return outcome === "unknown_user" ? fail({ code: "unknown_user" }) : ok(null);

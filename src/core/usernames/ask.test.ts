@@ -4,14 +4,14 @@ import { askDue, askOnThisStart, createUsernameAsk, REMINDER_DAYS, type AskAccou
 const DAY = 24 * 60 * 60 * 1000;
 const at = (iso: string) => new Date(iso);
 
-// The flag reached the account on 1 December. "Now" is set per test.
-const FLAG_SINCE = at("2026-12-01T12:00:00Z");
+// Friends reached every account on 1 December. "Now" is set per test.
+const FRIENDS_SINCE = at("2026-12-01T12:00:00Z");
 
 function facts(over: Partial<AskFacts>): AskFacts {
   return {
     hasUsername: false,
     createdAt: at("2026-11-01T00:00:00Z"),
-    flagSince: FLAG_SINCE,
+    friendsSince: FRIENDS_SINCE,
     askedAt: null,
     noteClosedAt: null,
     now: at("2026-12-02T12:00:00Z"),
@@ -26,15 +26,15 @@ describe("askDue: an account with a username", () => {
   });
 });
 
-describe("askDue: a new account (created once the flag had reached everyone)", () => {
+describe("askDue: a new account (created once Friends had reached everyone)", () => {
   const createdAt = at("2026-12-05T00:00:00Z");
 
   test("is asked at once, as a setup step", () => {
     expect(askDue(facts({ createdAt, now: at("2026-12-05T00:00:05Z") }))).toBe("setup");
   });
 
-  test("an account created at the very moment the flag reached it is new", () => {
-    expect(askDue(facts({ createdAt: FLAG_SINCE, now: FLAG_SINCE }))).toBe("setup");
+  test("an account created at the very moment Friends reached everyone is new", () => {
+    expect(askDue(facts({ createdAt: FRIENDS_SINCE, now: FRIENDS_SINCE }))).toBe("setup");
   });
 
   test("still gets the setup step when it first shows up long after it was created", () => {
@@ -50,13 +50,13 @@ describe("askDue: a new account (created once the flag had reached everyone)", (
 });
 
 describe("askDue: an account that had the app before", () => {
-  test("is not asked in the week after the flag reached it: the What's-new note is its first ask", () => {
-    expect(askDue(facts({ now: FLAG_SINCE }))).toBeNull();
-    expect(askDue(facts({ now: new Date(FLAG_SINCE.getTime() + REMINDER_DAYS * DAY - 1) }))).toBeNull();
+  test("is not asked in the week after Friends reached it: the What's-new note is its first ask", () => {
+    expect(askDue(facts({ now: FRIENDS_SINCE }))).toBeNull();
+    expect(askDue(facts({ now: new Date(FRIENDS_SINCE.getTime() + REMINDER_DAYS * DAY - 1) }))).toBeNull();
   });
 
   test("gets a reminder, never the setup step, once a week has passed", () => {
-    expect(askDue(facts({ now: new Date(FLAG_SINCE.getTime() + REMINDER_DAYS * DAY) }))).toBe("reminder");
+    expect(askDue(facts({ now: new Date(FRIENDS_SINCE.getTime() + REMINDER_DAYS * DAY) }))).toBe("reminder");
     expect(askDue(facts({ now: at("2027-03-01T00:00:00Z") }))).toBe("reminder");
   });
 
@@ -68,7 +68,7 @@ describe("askDue: an account that had the app before", () => {
   });
 
   test("closing What's new starts a new week too, so a reminder never follows the note closely", () => {
-    // Opened the app for the first time ten days after the flag reached it, and closed the note then.
+    // Opened the app for the first time ten days after Friends reached it, and closed the note then.
     const noteClosedAt = at("2026-12-11T09:00:00Z");
     expect(askDue(facts({ noteClosedAt, now: at("2026-12-11T09:05:00Z") }))).toBeNull();
     expect(askDue(facts({ noteClosedAt, now: at("2026-12-18T08:59:59Z") }))).toBeNull();
@@ -100,7 +100,7 @@ describe("askOnThisStart", () => {
 });
 
 /** A store in memory that counts its calls, with the other reads the rule takes. */
-function setup(options: { flagSince?: Date | null; account?: Partial<AskAccount> | null; noteClosedAt?: Date | null; name?: string | null | Error; now?: Date }) {
+function setup(options: { account?: Partial<AskAccount> | null; noteClosedAt?: Date | null; name?: string | null | Error; now?: Date }) {
   const accounts = new Map<string, AskAccount>();
   if (options.account !== null) {
     accounts.set("user-a", { createdAt: at("2026-11-01T00:00:00Z"), hasUsername: false, askedAt: null, ...options.account });
@@ -121,7 +121,7 @@ function setup(options: { flagSince?: Date | null; account?: Partial<AskAccount>
     },
   };
   const asks = createUsernameAsk({
-    flagOnSince: async (userId) => (userId === "user-a" || userId === "ghost" ? (options.flagSince === undefined ? FLAG_SINCE : options.flagSince) : null),
+    friendsSince: FRIENDS_SINCE,
     store,
     noteClosedAt: async () => {
       calls.noteClosedAt += 1;
@@ -137,28 +137,16 @@ function setup(options: { flagSince?: Date | null; account?: Partial<AskAccount>
   return { asks, accounts, calls, setNow: (next: Date) => void (now = next) };
 }
 
-const FEATURE_OFF = { ok: false, error: { code: "feature_off" } } as const;
-
-describe("the ask with the flag off", () => {
-  test("both functions answer feature_off and touch nothing", async () => {
-    const { asks, calls } = setup({ flagSince: null });
-    expect(await asks.getUsernameAsk("user-a")).toEqual(FEATURE_OFF);
-    expect(await asks.markUsernameAsked("user-a")).toEqual(FEATURE_OFF);
+describe("the ask", () => {
+  test("a caller that is no user is refused, and nothing is read or written", async () => {
+    const { asks, calls } = setup({});
+    for (const bad of [null, undefined, "", 7, {}]) {
+      expect(await asks.getUsernameAsk(bad)).toMatchObject({ ok: false, error: { code: "invalid_user" } });
+      expect(await asks.markUsernameAsked(bad)).toMatchObject({ ok: false, error: { code: "invalid_user" } });
+    }
     expect(calls).toEqual({ read: 0, markAsked: 0, noteClosedAt: 0, displayName: 0 });
   });
 
-  test("a caller that is no user gets the same answer", async () => {
-    const { asks, calls } = setup({});
-    for (const bad of [null, undefined, "", 7, {}]) {
-      expect(await asks.getUsernameAsk(bad)).toEqual(FEATURE_OFF);
-      expect(await asks.markUsernameAsked(bad)).toEqual(FEATURE_OFF);
-    }
-    expect(await asks.getUsernameAsk("user-b")).toEqual(FEATURE_OFF);
-    expect(calls.read + calls.markAsked).toBe(0);
-  });
-});
-
-describe("the ask with the flag on", () => {
   test("an account with a username gets none, after one read and nothing more", async () => {
     const { asks, calls } = setup({ account: { hasUsername: true } });
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: true, ask: null } });

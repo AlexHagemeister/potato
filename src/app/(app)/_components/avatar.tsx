@@ -10,8 +10,7 @@ import { defaultAvatar } from "@/core/photos/rule";
 // Friends tab, a friend's lists, a shared link, friends' reviews on a card,
 // your own Profile), and for a strip of small ones.
 //
-// Only screens for an account with the `friends` feature render it. The photo
-// comes from the app's own route, which asks core whether this reader may
+// The photo comes from the app's own route, which asks core whether this reader may
 // see it. When that fails (the photo store is down or out of its month's
 // quota, or the photo changed a moment ago), the default picture shows, and
 // the photo is tried once more RETRY_MS later: a store that was down for a

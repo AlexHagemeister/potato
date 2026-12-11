@@ -1,6 +1,5 @@
 // Usernames (issue 222): the handle friends find each other by. The first
-// slice of Friends (issue 221), so every function here is behind the
-// `friends` flag.
+// slice of Friends (issue 221).
 //
 // The rules, all here in core so the app and the future AI connection get the
 // same answers (CLAUDE.md architecture rule 3, VISION invariant 7):
@@ -18,11 +17,8 @@
 //     it must not change the handle friends were given. The write itself
 //     refuses: no read before it.
 //
-// With the flag off for an account, both functions answer `feature_off`
-// before they check the input or touch the usernames table.
-//
-// createUsernames binds the rules to a flag check and a store. The app binds
-// the real ones in index.ts. Tests bind a test flag and a store in memory.
+// createUsernames binds the rules to a store. The app binds the real one in
+// index.ts. Tests bind a store in memory.
 
 import { fail, ok, validateUserId, type Result } from "../result";
 import { validateUsername } from "./rule";
@@ -64,24 +60,16 @@ export interface Usernames {
   pickFirstUsername(userId: unknown, username: unknown): Promise<Result<string | null>>;
 }
 
-export function createUsernames(deps: {
-  /** Ok when the Friends flag is on for this account, otherwise `feature_off`. */
-  requireFlag: (userId: unknown) => Promise<Result<null>>;
-  store: UsernameStore;
-}): Usernames {
-  const { requireFlag, store } = deps;
+export function createUsernames(deps: { store: UsernameStore }): Usernames {
+  const { store } = deps;
 
   async function getUsername(userId: unknown): Promise<Result<string | null>> {
-    const allowed = await requireFlag(userId);
-    if (!allowed.ok) return allowed;
     const u = validateUserId(userId);
     if (!u.ok) return u;
     return ok(await store.read(u.value));
   }
 
   async function setUsername(userId: unknown, username: unknown): Promise<Result<string>> {
-    const allowed = await requireFlag(userId);
-    if (!allowed.ok) return allowed;
     const u = validateUserId(userId);
     if (!u.ok) return u;
     const valid = validateUsername(username);
@@ -93,8 +81,6 @@ export function createUsernames(deps: {
   }
 
   async function pickFirstUsername(userId: unknown, username: unknown): Promise<Result<string | null>> {
-    const allowed = await requireFlag(userId);
-    if (!allowed.ok) return allowed;
     const u = validateUserId(userId);
     if (!u.ok) return u;
     const valid = validateUsername(username);

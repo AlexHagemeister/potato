@@ -103,7 +103,7 @@ export const RATINGS_PROBE_TTL_MS = 60 * 60 * 1000;
 export const MAX_HIDDEN_CHECK = 100;
 
 /**
- * The For You deck dealt by the new ranker (src/core/for-you, the for-you-v2 flag, issue 284). Each call rebuilds
+ * The For You deck dealt by the ranker (src/core/for-you, issue 284). Each call rebuilds
  * the ranker's pool from the shared caches and the user's rows as they are now, so a sort shapes the next page.
  * - batch: cards per page. Small, so a page dealt after a few sorts already reflects them. The Discover queue asks
  *   for a page when it falls under QUEUE_LOW_WATER (5), so a page of 5 keeps it from asking again at once.

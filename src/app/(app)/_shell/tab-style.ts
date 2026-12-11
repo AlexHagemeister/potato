@@ -1,5 +1,5 @@
-// The look every tab in the tab bar shares, so a tab loaded on its own
-// (extra-tab.tsx) matches the rest.
+// The look every tab in the tab bar shares, so a tab with code of its own
+// (friends-tab.tsx) matches the rest.
 
 export const iconProps = {
   width: 26,

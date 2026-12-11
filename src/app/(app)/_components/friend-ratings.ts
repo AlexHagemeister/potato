@@ -1,5 +1,5 @@
-// Friends' ratings and reviews for the cards on screen (issue 229), as the browser holds them. Imported only by
-// more-reviews.tsx, so it ships in that file's chunk, which an account without the `friends` flag never downloads.
+// Friends' ratings and reviews for the cards on screen (issue 229), as the browser holds them. Read by
+// friend-reviews.tsx.
 //
 // How the data reaches a card, and why:
 //

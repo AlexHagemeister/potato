@@ -126,11 +126,10 @@ export interface DeckServiceDeps {
   /** Called with each getDeck call's counts. For the smoke test and tuning. */
   onStats?: (stats: DeckStats) => void;
   /**
-   * The For You deck dealt by the new ranker (./for-you.ts, issue 284), for the accounts `isOn` says yes to (the
-   * for-you-v2 flag in the app). Absent: every account gets the recommendation streams.
+   * The For You deck dealt by the ranker (./for-you.ts, issue 284). The app always passes it. Absent (tests): For You
+   * is dealt from the recommendation streams.
    */
   ranked?: {
-    isOn(userId: string): Promise<boolean>;
     tmdb: ForYouTmdb;
     getUserTasteRows(userId: string): Promise<Result<TasteRow[]>>;
   };
@@ -206,10 +205,10 @@ export function createDeckService(deps: DeckServiceDeps) {
     const mediaTypes: MediaType[] = filters.mediaTypes?.length
       ? MEDIA_TYPES.filter((m) => filters.mediaTypes!.includes(m))
       : [...MEDIA_TYPES];
-    if (mode === "for_you" && deps.ranked && (await deps.ranked.isOn(u.value))) {
+    if (mode === "for_you" && deps.ranked) {
       return rankedDeck(u.value, deps.ranked, parsed.value, mediaTypes, now);
     }
-    // A ranked deck's cursor reads no streams: a flag turned off mid-deck starts the deck again.
+    // A ranked deck's cursor reads no streams, so another mode, or a service without the ranker, refuses it.
     if (cursor?.ranked) return invalid("cursor belongs to a different deal, start again without a cursor");
 
     // Independent reads, in parallel. The seeds are read on every call, so the cursor never carries titles.

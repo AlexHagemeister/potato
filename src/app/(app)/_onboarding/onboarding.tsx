@@ -23,8 +23,8 @@ import { hideHints, nextHint, noteSort, startOnboarding, stopOnboarding, useOnbo
  * First-run onboarding (issue 139), a layer in the app shell, in Alex's order: the home-screen steps first (the
  * install prompt, which opens by itself over the deck as it always has), then a hint on each of the four card
  * buttons, then one on the Profile tab. The hints wait until the install prompt has had its chance and is closed,
- * and until What's new (issue 231), which comes after the prompt, is closed too, and then any extra layer of the
- * shell (extra-layer.tsx).
+ * and until What's new (issue 231), which comes after the prompt, is closed too, and then the shell's ask for a
+ * username, when there is one (username-ask-layer.tsx).
  * The deck is underneath throughout (VISION invariant 8), and nothing here is modal. Only a new account sees the
  * hints (core's rules), and only once per device.
  */

@@ -22,8 +22,10 @@ const flagged = routeFiles(APP).filter((path) => /requestFlags|feature_off/.test
 const METHOD = "(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)";
 
 describe("flagged route files", () => {
-  test("there are some (the scan finds them)", () => {
-    expect(flagged.length).toBeGreaterThan(0);
+  // No route is behind a flag today (the last ones went with the `friends` flag). The scan still has to find the
+  // route files, so a flagged route added later is checked.
+  test("the scan finds the route files", () => {
+    expect(routeFiles(APP).length).toBeGreaterThan(0);
   });
 
   test.each(flagged.map((path) => [relative(APP, path), path]))("%s exports its methods through requestFlags.route", (_, path) => {

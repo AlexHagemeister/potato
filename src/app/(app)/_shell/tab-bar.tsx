@@ -3,13 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Fragment, useSyncExternalStore, type ReactNode } from "react";
-import { ExtraTab } from "./extra-tab";
+import { FriendsTab } from "./friends-tab";
 import { listsTabHref, rememberedSeenSort, subscribeSeenSort } from "./seen-sort-memory";
 import { useSignedOutCover } from "./signed-out-cover";
 import { iconProps, tabLinkClass } from "./tab-style";
 
 interface Tab {
-  href: "/" | "/search" | "/lists" | "/profile";
+  href: "/" | "/lists" | "/profile";
   label: string;
   icon: ReactNode;
 }
@@ -23,16 +23,6 @@ const TABS: Tab[] = [
       <svg {...iconProps}>
         <rect x="6" y="3" width="12" height="16" rx="2" />
         <path d="M3 7v12a2 2 0 0 0 2 2h10" />
-      </svg>
-    ),
-  },
-  {
-    href: "/search",
-    label: "Search",
-    icon: (
-      <svg {...iconProps}>
-        <circle cx="11" cy="11" r="6.5" />
-        <path d="m20 20-4.2-4.2" />
       </svg>
     ),
   },
@@ -70,14 +60,11 @@ function isActive(pathname: string, href: Tab["href"]): boolean {
  * (issue 151). The bar's background runs edge to edge; its tabs keep clear of
  * the side safe areas of a phone in landscape (issue 153).
  *
- * `extra` adds one more tab, before Profile, for an account that has a
- * flagged feature with a tab (the layout decides). Its code loads only then
- * (extra-tab.tsx).
- *
- * `noSearch` leaves the Search tab out, for an account that opens search
- * another way (issue 252; the layout decides).
+ * Friends (issue 224) sits before Profile, with code of its own for its dot
+ * (friends-tab.tsx). There is no Search tab: search opens by pulling down
+ * (issue 252).
  */
-export function TabBar({ extra = false, noSearch = false }: { extra?: boolean; noSearch?: boolean }) {
+export function TabBar() {
   const pathname = usePathname();
   const covered = useSignedOutCover();
   // The Lists tab reopens Seen in the sort last picked on this device. Null on the server and until hydration, so
@@ -87,15 +74,15 @@ export function TabBar({ extra = false, noSearch = false }: { extra?: boolean; n
     <nav
       aria-label="Main"
       inert={covered}
-      // Where search opens by a pull, the screen slides down under the bar, so the bar sits above it.
-      className={`shrink-0 border-t border-hairline bg-bar pb-[env(safe-area-inset-bottom)] ${noSearch ? "relative z-10" : ""}`}
+      // Search opens by a pull: the screen slides down under the bar, so the bar sits above it.
+      className="relative z-10 shrink-0 border-t border-hairline bg-bar pb-[env(safe-area-inset-bottom)]"
     >
       <ul className="flex h-[var(--tab-bar-height)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
-        {TABS.filter((tab) => !(noSearch && tab.href === "/search")).map((tab) => {
+        {TABS.map((tab) => {
           const active = isActive(pathname, tab.href);
           return (
             <Fragment key={tab.href}>
-              {extra && tab.href === "/profile" && <ExtraTab />}
+              {tab.href === "/profile" && <FriendsTab />}
             <li className="flex flex-1">
               <Link
                 href={tab.href === "/lists" ? listsTabHref(seenSort) : tab.href}

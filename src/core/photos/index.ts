@@ -1,5 +1,5 @@
-// The app's profile photos: the rules in photos.ts, behind the `friends`
-// flag, on Postgres and Vercel Blob. Start at photos.ts for the rules.
+// The app's profile photos: the rules in photos.ts, on Postgres and Vercel
+// Blob. Start at photos.ts for the rules.
 //
 // This file reaches the database and the blob store. Client code imports
 // rule.ts instead.
@@ -9,16 +9,12 @@
 // a sharp that fails to load must cost an upload, not the IMDb load.
 import { createHash, randomBytes } from "node:crypto";
 import { vercelBlobStore } from "../blob";
-import { isFlagOn, requireFlag } from "../flags";
 import { createPhotos } from "./photos";
 import { postgresPhotoStore } from "./postgres";
 
 export { createPhotos, ORPHAN_AGE_MS, PHOTO_PREFIX, type PhotoDeps, type Photos, type PhotoStore } from "./photos";
 
 const photos = createPhotos({
-  requireFlag: (userId) => requireFlag(userId, "friends"),
-  // A signed-out caller gets a flag only once it is released (core/flags).
-  isReleased: () => isFlagOn(null, "friends"),
   store: postgresPhotoStore,
   blobs: vercelBlobStore,
   toStoredPhoto: async (bytes) => (await import("./image")).toStoredPhoto(bytes),

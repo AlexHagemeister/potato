@@ -6,8 +6,7 @@
 //
 //   - Only your friends, as of this read. The store finds them with the same
 //     statement findFriend uses (postgres.ts, friendsOf): the two accounts'
-//     row is `friends` and both have the `friends` feature. A request not
-//     accepted, a declined one, a stranger, and someone who unfriended you a
+//     row is `friends`. A request not accepted, a declined one, a stranger, and someone who unfriended you a
 //     moment ago are not in it. Nothing a client sends stands in for that.
 //   - Only titles on their Seen list. A Watchlist, Passed, or Skipped row
 //     says nothing here.
@@ -20,9 +19,6 @@
 //   - One read takes up to MAX_TITLES_PER_READ titles, so a screen that
 //     holds several cards (the deck) asks once for all of them.
 //   - Nothing here writes.
-//
-// With the flag off for the reader, the read answers `feature_off` before it
-// checks the input or touches a table.
 //
 // Pure: no database and no framework, so a screen can import the shapes and
 // the reader of a JSON answer (readTitleFriends). The app binds the real
@@ -59,11 +55,10 @@ export interface FriendRatingRow extends TitleId, FriendOnTitle {}
 export interface FriendRatingStore {
   /**
    * The Seen rows the user's friends hold for these titles. A friend is an
-   * account whose row with the user is `friends` right now and that has the
-   * feature (everyone when `released`, else those with a grant). `review` is
+   * account whose row with the user is `friends` right now. `review` is
    * null unless the row's visibility is "friends".
    */
-  ratingsOnTitles(userId: string, refs: readonly TitleId[], released: boolean): Promise<FriendRatingRow[]>;
+  ratingsOnTitles(userId: string, refs: readonly TitleId[]): Promise<FriendRatingRow[]>;
 }
 
 export interface FriendsOnTitlesApi {
@@ -84,18 +79,10 @@ function byReviewThenName(a: FriendOnTitle, b: FriendOnTitle): number {
   );
 }
 
-export function createFriendsOnTitles(deps: {
-  /** Ok when the Friends flag is on for this account, otherwise `feature_off`. */
-  requireFlag: (userId: unknown) => Promise<Result<null>>;
-  /** Whether the Friends flag is released to every account. */
-  isReleased: () => Promise<boolean>;
-  store: FriendRatingStore;
-}): FriendsOnTitlesApi {
-  const { requireFlag, isReleased, store } = deps;
+export function createFriendsOnTitles(deps: { store: FriendRatingStore }): FriendsOnTitlesApi {
+  const { store } = deps;
 
   async function getFriendsOnTitles(userId: unknown, refs: unknown): Promise<Result<TitleFriends[]>> {
-    const allowed = await requireFlag(userId);
-    if (!allowed.ok) return allowed;
     const u = validateUserId(userId);
     if (!u.ok) return u;
     if (!Array.isArray(refs)) return fail({ code: "invalid_title", message: "titles must be a list" });
@@ -110,7 +97,7 @@ export function createFriendsOnTitles(deps: {
     }
     if (wanted.size === 0) return ok([]);
 
-    const rows = await store.ratingsOnTitles(u.value, [...wanted.values()], await isReleased());
+    const rows = await store.ratingsOnTitles(u.value, [...wanted.values()]);
     const byTitle = new Map<string, TitleFriends>();
     for (const row of rows) {
       const key = formatTitleKey(row);

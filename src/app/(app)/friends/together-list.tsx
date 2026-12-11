@@ -27,8 +27,7 @@ export function friendNames(friends: SharedWith[]): string {
  * your friend however you like (Alex, on PR 300). Core decides which titles show and in what order (core/friends
  * together.ts).
  *
- * Part of the Friends screen, which loads only for an account with the feature (extra-screen.tsx, issue 262). It reads its own
- * data when it mounts; the screen remounts it when your friends change, so an unfriend or an accept shows at once.
+ * Part of the Friends screen. It reads its own data when it mounts; the screen remounts it when your friends change, so an unfriend or an accept shows at once.
  */
 export default function TogetherList({ hasFriends }: { hasFriends: boolean }) {
   const headingId = useId();

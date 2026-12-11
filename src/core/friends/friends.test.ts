@@ -1,12 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { createFlags } from "../flags";
 import { createFriends, type FriendStore, type PairAction, type PairRow, type Person } from "./friends";
 import { RECENT_FRIENDS_MAX } from "./rule";
 
-// A test-only flag stands in for `friends`, granted per test, as the
-// feature-flags skill asks: both sides of the flag are tested here.
-const FLAG = "test-friends";
 
 /** Person.key for an account id, as postgres.ts makes it. */
 const keyFor = (id: string) => createHash("md5").update(id).digest("hex");
@@ -22,15 +18,13 @@ interface User {
 
 /**
  * A store in memory, shaped like the tables: one row per ordered pair. It
- * follows postgres.ts's statements, including who counts as having the
- * feature (`granted` here, or released).
+ * follows postgres.ts's statements.
  */
-function memoryStore(users: User[], granted: Set<string>) {
+function memoryStore(users: User[]) {
   const byId = new Map(users.map((u) => [u.id, { displayName: null, findable: true, ...u }]));
   const pairs = new Map<string, { status: PairRow["status"]; requestedBy: string; updatedAt: Date }>();
   let clock = 0;
   const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-  const has = (id: string, released: boolean) => released || granted.has(id);
   const nameOf = (u: User) => u.displayName ?? u.googleName;
   const seen = (me: string, row: { status: PairRow["status"]; requestedBy: string } | undefined) =>
     row ? { status: row.status, requestedByMe: row.requestedBy === me } : null;
@@ -62,10 +56,10 @@ function memoryStore(users: User[], granted: Set<string>) {
       u.findable = findable;
       return "saved";
     },
-    async search(me, q, limit, released) {
+    async search(me, q, limit) {
       calls += 1;
       const hits = [...byId.values()].filter((u) => {
-        if (u.id === me || !u.username || !has(u.id, released)) return false;
+        if (u.id === me || !u.username) return false;
         if (u.username === q.exactUsername) return true;
         if (!u.findable) return false;
         const name = nameOf(u).toLowerCase();
@@ -87,28 +81,28 @@ function memoryStore(users: User[], granted: Set<string>) {
         .slice(0, limit)
         .map((u) => ({ username: u.username!, key: keyFor(u.id), name: nameOf(u), photo: u.photo ?? null, row: seen(me, pairs.get(key(me, u.id))) }));
     },
-    async list(me, released) {
+    async list(me) {
       calls += 1;
       const rows: PairRow[] = [];
       for (const [k, row] of pairs) {
         const [a, b] = k.split("|");
         if (a !== me && b !== me) continue;
         const other = byId.get(a === me ? b : a)!;
-        if (!other.username || !has(other.id, released)) continue;
+        if (!other.username) continue;
         rows.push({ username: other.username, key: keyFor(other.id), name: nameOf(other), photo: other.photo ?? null, status: row.status, requestedByMe: row.requestedBy === me, updatedAt: row.updatedAt });
       }
       return rows;
     },
-    async findFriend(me, username, released) {
+    async findFriend(me, username) {
       calls += 1;
-      const other = [...byId.values()].find((u) => u.username === username && u.id !== me && has(u.id, released));
+      const other = [...byId.values()].find((u) => u.username === username && u.id !== me);
       if (!other || pairs.get(key(me, other.id))?.status !== "friends") return null;
       return { id: other.id, username, key: keyFor(other.id), name: nameOf(other), photo: other.photo ?? null };
     },
-    async act(me, target, action: PairAction, released) {
+    async act(me, target, action: PairAction) {
       calls += 1;
       const other = [...byId.values()].find(
-        (u) => u.username === target.username && keyFor(u.id) === target.key && u.id !== me && has(u.id, released),
+        (u) => u.username === target.username && keyFor(u.id) === target.key && u.id !== me,
       );
       if (!other) return "not_found";
       const k = key(me, other.id);
@@ -150,7 +144,6 @@ const USERS: User[] = [
   { id: "c", googleName: "Casey Alexander", username: "casey" },
   { id: "d", googleName: "Dana Private", username: "dana_x", findable: false },
   { id: "e", googleName: "Eve No Username" },
-  { id: "f", googleName: "Frank Noflag", username: "frank" },
 ];
 
 /** The target an action sends for the person who holds `username` in USERS. */
@@ -160,19 +153,10 @@ function to(username: string) {
   return { username, key: keyFor(u.id) };
 }
 
-function setup(opts: { granted?: string[]; released?: boolean } = {}) {
-  const granted = new Set(opts.granted ?? ["a", "b", "c", "d", "e"]);
-  const db = memoryStore(USERS.map((u) => ({ ...u })), granted);
-  let released = opts.released ?? false;
-  const flags = createFlags([FLAG] as const, {
-    read: async (flag, userId) => ({ released, granted: flag === FLAG && userId !== null && granted.has(userId) }),
-  });
-  const friends = createFriends({
-    requireFlag: (userId) => flags.require(userId, FLAG),
-    isReleased: () => flags.isOn(null, FLAG),
-    store: db.store,
-  });
-  return { ...db, granted, friends, release: () => (released = true) };
+function setup() {
+  const db = memoryStore(USERS.map((u) => ({ ...u })));
+  const friends = createFriends({ store: db.store });
+  return { ...db, friends };
 }
 
 const names = (r: { ok: boolean; value?: unknown }) => (r.ok ? (r.value as { username: string }[]).map((p) => p.username) : r);
@@ -201,17 +185,11 @@ describe("search", () => {
     expect(to("potato_lord").key).not.toBe(to("casey").key);
     expect(to("potato_lord").key).toMatch(/^[0-9a-f]{32}$/);
   });
-  test("never finds yourself, someone without a username, or someone without the feature", async () => {
+  test("never finds yourself, or someone without a username", async () => {
     const { friends } = setup();
     expect(names(await friends.searchPeople("c", "alex"))).toEqual(["alex"]);
     expect(names(await friends.searchPeople("a", "alex"))).toEqual(["casey"]);
     expect(names(await friends.searchPeople("a", "eve"))).toEqual([]);
-    expect(names(await friends.searchPeople("a", "frank"))).toEqual([]);
-  });
-  test("once released, everyone with a username can be found", async () => {
-    const { friends, release } = setup();
-    release();
-    expect(names(await friends.searchPeople("a", "frank"))).toEqual(["frank"]);
   });
   test("with find-by-name off, only the whole username finds them", async () => {
     const { friends } = setup();
@@ -349,13 +327,12 @@ describe("requests", () => {
     await friends.act("b", to("alex"), "accept");
     expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "friends" });
   });
-  test("nobody, yourself, no feature, or a malformed target is person_not_found", async () => {
+  test("nobody, yourself, or a malformed target is person_not_found", async () => {
     const { friends } = setup();
     const key = to("potato_lord").key;
     const targets: unknown[] = [
       { username: "nobody", key },
       to("alex"),
-      to("frank"),
       { username: "", key },
       { username: "POTATO_LORD", key },
       { username: "a".repeat(41), key },
@@ -393,18 +370,6 @@ describe("requests", () => {
   test("sending needs a username of your own; answering does not reach that check", async () => {
     const { friends } = setup();
     expect(await friends.act("e", to("alex"), "send")).toEqual({ ok: false, error: { code: "username_required" } });
-  });
-  test("someone who loses the feature drops out of your lists, and their rows stay", async () => {
-    const { friends, granted, pairs } = setup();
-    await friends.act("a", to("potato_lord"), "send");
-    await friends.act("b", to("alex"), "accept");
-    granted.delete("b");
-    const a = await friends.getFriends("a");
-    expect(a.ok && a.value.friends).toEqual([]);
-    expect(pairs.size).toBe(1);
-    granted.add("b");
-    const a2 = await friends.getFriends("a");
-    expect(a2.ok && a2.value.friends.map((p) => p.username)).toEqual(["potato_lord"]);
   });
   test("lists: incoming and outgoing newest first, friends by name", async () => {
     const { friends } = setup();
@@ -448,26 +413,15 @@ describe("waiting requests: the dot on the Friends tab", () => {
     expect(await friends.countWaitingRequests("a")).toEqual({ ok: true, value: 0 });
   });
 
-  test("a sender who loses the feature stops counting, and the flag off for you is feature_off", async () => {
-    const { friends, granted } = setup();
-    await friends.act("b", to("alex"), "send");
-    granted.delete("b");
-    expect(await friends.countWaitingRequests("a")).toEqual({ ok: true, value: 0 });
-    granted.add("b");
-    granted.delete("a");
-    const off = await friends.countWaitingRequests("a");
-    expect(!off.ok && off.error.code).toBe("feature_off");
-  });
 });
 
 describe("the strip of newest friends (issue 227)", () => {
-  /** You ("me") and `n` others, each granted the flag, named so that by name they sort the other way from how they were added. */
+  /** You ("me") and `n` others, named so that by name they sort the other way from how they were added. */
   function crowd(n: number) {
     const others: User[] = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, googleName: `Pal ${String.fromCharCode(122 - i)}`, username: `pal_${i}` }));
     const users: User[] = [{ id: "me", googleName: "Me Myself", username: "me_myself" }, ...others];
-    const db = memoryStore(users, new Set(users.map((u) => u.id)));
-    const flags = createFlags([FLAG] as const, { read: async () => ({ released: true, granted: true }) });
-    const friends = createFriends({ requireFlag: (u) => flags.require(u, FLAG), isReleased: () => flags.isOn(null, FLAG), store: db.store });
+    const db = memoryStore(users);
+    const friends = createFriends({ store: db.store });
     /** Makes "me" and the i-th other friends, in the order called. */
     async function befriend(i: number) {
       const other = others[i];
@@ -554,8 +508,7 @@ describe("your name and findability", () => {
     expect(await friends.setFindableByName("b", "no")).toEqual({ ok: false, error: { code: "invalid_findable" } });
   });
   test("an id with no user is unknown_user", async () => {
-    const { friends, granted } = setup();
-    granted.add("ghost");
+    const { friends } = setup();
     expect(await friends.getFriendSettings("ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
     expect(await friends.setDisplayName("ghost", "Ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
   });
@@ -592,13 +545,6 @@ describe("findFriend", () => {
     for (const name of ["alex", "nobody", "Potato_Lord", "", "a b", "%", null, 7, { username: "casey" }]) {
       expect(await friends.findFriend("a", name)).toEqual(NOBODY);
     }
-  });
-  test("a friend who loses the feature can't be found", async () => {
-    const { friends, granted } = setup();
-    await friends.act("a", to("potato_lord"), "send");
-    await friends.act("b", to("alex"), "accept");
-    granted.delete("b");
-    expect(await friends.findFriend("a", "potato_lord")).toEqual(NOBODY);
   });
 });
 
@@ -645,23 +591,11 @@ describe("findByLink (a shared link, issue 226)", () => {
     await friends.setDisplayName("a", "Al");
     expect(await friends.findByLink("a", "alex")).toEqual({ ok: true, value: { kind: "self", username: "alex", name: "Al", photo: null } });
   });
-  test("nobody, no username, no feature, a name that only starts the same, and non-usernames are all the same nobody", async () => {
+  test("nobody, no username, a name that only starts the same, and non-usernames are all the same nobody", async () => {
     const { friends } = setup();
-    for (const u of ["nobody_here", "frank", "potato", "casey_", "Potato_Lord", "@casey", "a b", "", 42, null, undefined, "x".repeat(41)]) {
+    for (const u of ["nobody_here", "potato", "casey_", "Potato_Lord", "@casey", "a b", "", 42, null, undefined, "x".repeat(41)]) {
       expect(await friends.findByLink("a", u)).toEqual(NOBODY);
     }
-  });
-  test("someone who loses the feature can't be found by their link", async () => {
-    const { friends, granted } = setup();
-    expect((await friends.findByLink("a", "potato_lord")).ok).toBe(true);
-    granted.delete("b");
-    expect(await friends.findByLink("a", "potato_lord")).toEqual(NOBODY);
-  });
-  test("once released, anyone with a username is found", async () => {
-    const { friends, release } = setup();
-    expect(await friends.findByLink("a", "frank")).toEqual(NOBODY);
-    release();
-    expect((await friends.findByLink("a", "frank")).ok).toBe(true);
   });
   test("you need a username of your own, as for a search", async () => {
     const { friends } = setup();
@@ -669,22 +603,14 @@ describe("findByLink (a shared link, issue 226)", () => {
   });
 });
 
-describe("with the flag off", () => {
-  const OFF = { ok: false, error: { code: "feature_off" } } as const;
-  test("every function answers feature_off before reading input or the store", async () => {
-    const { friends, calls } = setup({ granted: [] });
-    expect(await friends.getFriendSettings("a")).toEqual(OFF);
-    expect(await friends.setDisplayName("a", "NOT valid \u0000")).toEqual(OFF);
-    expect(await friends.setFindableByName("a", "nope")).toEqual(OFF);
-    expect(await friends.getFriends("a")).toEqual(OFF);
-    expect(await friends.searchPeople("a", "")).toEqual(OFF);
-    expect(await friends.findFriend("a", "potato_lord")).toEqual(OFF);
-    expect(await friends.findByLink("a", "potato_lord")).toEqual(OFF);
-    expect(await friends.findByLink("a", "NOT A NAME")).toEqual(OFF);
-    for (const action of ["send", "cancel", "accept", "decline", "unfriend"] as const) {
-      expect(await friends.act("a", to("potato_lord"), action)).toEqual(OFF);
+describe("callers", () => {
+  test("a signed-out or malformed caller is refused before the store is read", async () => {
+    const { friends, calls } = setup();
+    for (const caller of [null, undefined, "", 42]) {
+      expect(await friends.getFriends(caller)).toMatchObject({ ok: false, error: { code: "invalid_user" } });
+      expect(await friends.searchPeople(caller, "alex")).toMatchObject({ ok: false, error: { code: "invalid_user" } });
+      expect(await friends.act(caller, to("potato_lord"), "send")).toMatchObject({ ok: false, error: { code: "invalid_user" } });
     }
-    for (const caller of [null, undefined, "", 42]) expect(await friends.getFriends(caller)).toEqual(OFF);
     expect(calls()).toBe(0);
   });
 });

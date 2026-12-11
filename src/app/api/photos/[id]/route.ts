@@ -1,9 +1,8 @@
 import { readPhoto } from "@/core/photos";
 import { getCurrentUserForRequest } from "@/lib/current-user";
-import { notFoundResponse, requestFlags } from "@/lib/request-flags";
+import { notFoundResponse } from "@/lib/request-flags";
 
-// One profile photo's bytes (issue 223), behind the `friends` flag. The photo
-// store is private, so this route is the only way a photo reaches a screen.
+// One profile photo's bytes (issue 223). The photo store is private, so this route is the only way a photo reaches a screen.
 // Thin glue (CLAUDE.md rule 3): it resolves the reader from the session
 // cookie, never from client input, and asks core, which decides whether this
 // reader may see this photo (core/photos/photos.ts) on every request.
@@ -11,18 +10,16 @@ import { notFoundResponse, requestFlags } from "@/lib/request-flags";
 //   GET /api/photos/<photo id>
 //
 // 200 image/webp     the photo. A photo id names one upload and its bytes never change, so the browser may keep it.
-// 404 (empty)        everything else alike: the flag off for the reader, signed out, an id that is malformed,
-//                    never existed, was replaced or removed, or is not this reader's to see. Every method but
-//                    GET answers the same (requestFlags.route), so nothing here says the route exists (issue 262).
+// 404 (empty)        everything else alike: signed out, an id that is malformed, never existed, was replaced or
+//                    removed, or is not this reader's to see.
 // 503 (empty)        the photo store failed. The screen shows the default picture instead.
 export const dynamic = "force-dynamic";
 
 /** A week. The id in the URL changes with every new photo, so a kept copy is never the wrong picture. */
 const KEEP_SECONDS = 7 * 24 * 60 * 60;
 
-// requestFlags.route reads the flag before read runs.
-async function read(_request: Request, { params }: { params: Promise<{ id: string }> }): Promise<Response> {
-  // After the release the flag is on for a signed-out caller too. A photo never is.
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }): Promise<Response> {
+  // A photo is never shown to a signed-out caller.
   const user = await getCurrentUserForRequest();
   if (!user) return notFoundResponse();
   const { id } = await params;
@@ -49,5 +46,3 @@ async function read(_request: Request, { params }: { params: Promise<{ id: strin
     return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }
-
-export const { GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS } = requestFlags.route("friends", { GET: read });

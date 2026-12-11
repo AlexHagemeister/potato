@@ -1,6 +1,6 @@
 "use server";
 
-// The Search tab's one server action. Thin glue (CLAUDE.md rule 3): it
+// Search's one server action. Thin glue (CLAUDE.md rule 3): it
 // resolves the user from the session cookie, never from client input, and
 // calls core, which checks the titles. It reads; it writes nothing.
 //

@@ -31,10 +31,6 @@ function messageFor(error: CoreError): string {
       return usernameErrorMessage(error) ?? "Couldn't save that. Try again.";
     case "invalid_display_name":
       return displayNameErrorMessage(error.reason);
-    case "feature_off":
-      // The expected refusal for an account without the flag, not a fault:
-      // the usual wording, which names no feature, and nothing logged.
-      return "Couldn't save that. Try again.";
     default:
       // invalid_settings and the rest carry developer wording, not screen copy.
       console.error("profile action rejected:", error);
@@ -98,9 +94,7 @@ export async function saveServicesAction(providerIds: number[]): Promise<ActionR
 
 /**
  * Sets or changes the signed-in user's username (issue 222) and returns it as
- * saved. Core checks the `friends` flag, the rule, and whether the name is
- * taken. With the flag off for the account it answers the usual "Couldn't
- * save that" and saves nothing.
+ * saved. Core checks the rule and whether the name is taken.
  */
 export async function setUsernameAction(username: string): Promise<ActionResult<string>> {
   return run((userId) => setUsername(userId, username));
@@ -118,8 +112,7 @@ export async function pickFirstUsernameAction(username: string): Promise<ActionR
 
 /**
  * Changes the name friends see (issue 224) and returns the Friends settings.
- * Null goes back to the name on the Google account. Core checks the
- * `friends` flag and the rule.
+ * Null goes back to the name on the Google account. Core checks the rule.
  */
 export async function setDisplayNameAction(name: string | null): Promise<ActionResult<FriendSettings>> {
   return run((userId) => setDisplayName(userId, name));
