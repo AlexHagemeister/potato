@@ -131,17 +131,28 @@ async function withPrevious(
 }
 
 /**
- * How long a write id's row in title_writes is kept (issue 337): long past the moment a sort and its Undo could
- * still be on their way, even from an app that was offline. Each claim and each Undo by write id deletes its user's
- * older rows, in the same statement, so the table holds about a week of one user's sorts.
+ * How long a write id is good for (issue 337): long past the moment a sort and its Undo could still be on their
+ * way, even from an app that was offline. A client must not send a write, or an Undo by its id, later than this
+ * after the tap. Core can't tell an id that old from a new one once its title_writes row is gone, so a sort sent
+ * that late would write as a new sort. Each claim deletes its user's older rows, in the same statement, so the
+ * table holds about a week of one user's sorts, plus the ids still marked on a row (below).
  */
 export const WRITE_ID_TTL_DAYS = 7;
 
-/** The CTE that deletes the user's title_writes rows past WRITE_ID_TTL_DAYS. `at` is the server's clock. */
-function pruneWriteIds(userId: string, at: Date): SQL {
+/**
+ * The CTE that deletes the user's title_writes rows past WRITE_ID_TTL_DAYS. `at` is the server's clock.
+ *
+ * It keeps `keep` (the id the statement is claiming, so the claim's conflict and this delete never meet on one
+ * row), and any id still marked on one of the user's title rows: that write stands and can still be undone, and
+ * its row is what tells a resend of it from a new sort. Only a sort's claim prunes, never an Undo: an Undo then
+ * holds one key and waits on nothing else, so it can't join a lock cycle with a prune.
+ */
+function pruneWriteIds(userId: string, at: Date, keep: string): SQL {
   const cutoff = new Date(at.getTime() - WRITE_ID_TTL_DAYS * 24 * 60 * 60 * 1000);
   return sql`prune as (
-      delete from title_writes where user_id = ${userId} and created_at < ${cutoff.toISOString()}
+      delete from title_writes w where w.user_id = ${userId} and w.created_at < ${cutoff.toISOString()}
+        and w.write_id <> ${keep}
+        and not exists (select 1 from title_status s where s.user_id = w.user_id and s.write_id = w.write_id)
     )`;
 }
 
@@ -158,7 +169,17 @@ function claimWriteId(userId: string, ref: TitleId, writeId: string, at: Date): 
       values (${userId}, ${writeId}, ${ref.mediaType}, ${ref.tmdbId}, ${at.toISOString()}, ${at.toISOString()})
       on conflict (user_id, write_id) do nothing
       returning 1
-    ), ${pruneWriteIds(userId, at)}`;
+    ), ${pruneWriteIds(userId, at, writeId)}`;
+}
+
+/**
+ * Gives back the write id of a sort its guard refused (issue 337), so the same tap can be sent again with the same id
+ * and write once the title allows it. Only while the claim is still the sort's alone: an Undo that marked the id in
+ * the meantime keeps it, so a resend then finds the Undo and writes nothing.
+ */
+async function releaseWriteId(userId: string, writeId: string): Promise<void> {
+  await getDb().execute(sql`delete from title_writes
+    where user_id = ${userId} and write_id = ${writeId} and sort_at is not null and undone_at is null`);
 }
 
 /**
@@ -403,7 +424,9 @@ async function cardAction(
     // The row the write replaced is the one its own lock read (the write mark), not the statement's snapshot.
     if (written) return ok({ previous: mark ? mark.previous : before, current: written });
     if (!claimed) return writeIdTaken(u, r, writeId!, guard);
-    // No row back means the guard refused the row it locked. Under REPLACEABLE that can only be a Seen row.
+    // No row back means the guard refused the row it locked. Under REPLACEABLE that can only be a Seen row. A refused
+    // write gives its id back, so the same tap sent again (a retry the refusal invites) writes when the title allows.
+    if (writeId !== null) await releaseWriteId(u, writeId);
     return guard === "on_no_list" ? onNoListRefused(u, r, now) : fail(seenRefused());
   });
 }
@@ -436,14 +459,20 @@ const WRITE_ID_OTHER_TITLE = "this write id was used for another title";
 /**
  * The answer to a card write whose write id was claimed before (issue 337), so it wrote nothing:
  * - the id was used for another title: invalid_write_id;
- * - an Undo of the id came first: write_undone, and the title is as that Undo left it;
+ * - an Undo of the id came first, or came after the write and was marked: write_undone, and the title is as that
+ *   Undo left it. If the Undo was marked but its restore never ran (its second statement failed), the write would
+ *   still stand, so this finishes the restore first, and write_undone stays true;
  * - the same write sent again (a retry whose first send landed): the first send's answer, read back from the row,
- *   while the row is still the one that write left; otherwise the refusal the write's guard gives for the row now.
+ *   while the row is still the one that write left. If a later write has replaced it since, the refusal for the row
+ *   now (wrong_state, or not_found on no list), and nothing is written: the tap already landed once.
  */
 async function writeIdTaken(userId: string, ref: TitleId, writeId: string, guard: CardGuard): Promise<Outcome> {
   const used = await readWriteId(userId, writeId);
   if (used && !sameTitle(used.ref, ref)) return fail({ code: "invalid_write_id", message: WRITE_ID_OTHER_TITLE });
-  if (used?.undone) return fail({ code: "write_undone" });
+  if (used?.undone) {
+    await restoreWrite(userId, ref, writeId, new Date());
+    return fail({ code: "write_undone" });
+  }
   const now = await getTitleMarked(userId, ref);
   if (now.record && now.mark?.writeId === writeId) return ok({ previous: now.mark.previous, current: now.record });
   if (now.record?.status === "seen") return fail(seenRefused());
@@ -864,9 +893,10 @@ export async function undoWrite(userId: string, ref: TitleId, writeId: string): 
 
   return guardUser(async () => {
     // 1. Mark the id undone. A sort claiming the same id right now holds its key until it commits, and this insert
-    // waits for it. One that has not reached the server finds this mark and writes nothing.
+    // waits for it. One that has not reached the server finds this mark and writes nothing. This statement prunes
+    // nothing (pruneWriteIds says why).
     const marked = await getDb().execute(sql`
-      with ${pruneWriteIds(u, at)}, mark as (
+      with mark as (
         insert into title_writes as w (user_id, write_id, media_type, tmdb_id, created_at, undone_at)
         values (${u}, ${w}, ${r.mediaType}, ${r.tmdbId}, ${at.toISOString()}, ${at.toISOString()})
         on conflict (user_id, write_id) do update set undone_at = coalesce(w.undone_at, excluded.undone_at)
@@ -879,52 +909,70 @@ export async function undoWrite(userId: string, ref: TitleId, writeId: string): 
     if (sorted === null || sorted === undefined) {
       return fail({ code: "invalid_write_id", message: WRITE_ID_OTHER_TITLE });
     }
-    if (!sorted) return unchanged(u, r);
 
     // 2. Put the row back, only while its last write is this id. A fresh statement, so it sees the write's row
-    // even if that write committed while step 1 waited on it.
-    const back = sql`
-      update title_status set
-        status = write_previous->>'status',
-        rating = (write_previous->>'rating')::numeric,
-        review = write_previous->>'review',
-        review_visibility = write_previous->>'review_visibility',
-        skip_until = (write_previous->>'skip_until')::timestamptz,
-        created_at = (write_previous->>'created_at')::timestamptz,
-        updated_at = (write_previous->>'updated_at')::timestamptz,
-        write_id = null,
-        write_previous = null
-      where ${pk(u, r)} and write_id = ${w} and write_previous is not null
-      returning *`;
-    const restored = sql`(exists (select 1 from gone) or exists (select 1 from back))`;
-    const result = await getDb().execute(sql`
-      with prev as (
-        select * from title_status where ${pk(u, r)}
-      ), gone as (
-        delete from title_status where ${pk(u, r)} and write_id = ${w} and write_previous is null returning *
-      ), back as (
-        ${back}
-      ), done as (
-        update title_writes set restored_at = coalesce(restored_at, ${at.toISOString()})
-        where user_id = ${u} and write_id = ${w} and ${restored}
-      ), unlog as (
-        delete from deck_sort_events where ${pk(u, r)} and write_id = ${w} and ${restored}
-      )
-      select (select row_to_json(prev) from prev) as previous,
-             (select row_to_json(gone) from gone) as gone,
-             (select row_to_json(back) from back) as back`);
-    const row = (result.rows[0] ?? {}) as { previous?: unknown; gone?: unknown; back?: unknown };
-    const gone = recordFromJson(row.gone);
-    if (gone) return ok({ previous: gone, current: null });
-    const put = recordFromJson(row.back);
-    if (put) return ok({ previous: recordFromJson(row.previous), current: put });
+    // even if that write committed while step 1 waited on it. It runs even when step 1 found no sort: the row's
+    // own write mark is what says the write stands, should its title_writes row ever be gone.
+    const done = await restoreWrite(u, r, w, at);
+    if (done.outcome) return ok(done.outcome);
+    if (!sorted) return unchanged(u, r);
 
     // Nothing to put back. Either an Undo of this id already did (this one is a repeat), or a later write replaced
     // the write's row before any Undo could (refused).
     const used = await readWriteId(u, w);
     if (used?.restored) return unchanged(u, r);
-    return conflict(await rowNow(u, r, recordFromJson(row.previous)), []);
+    return conflict(await rowNow(u, r, done.previous), []);
   });
+}
+
+/**
+ * An Undo by write id's restore (undoWrite's second statement): puts the title back from the row's write mark, or
+ * deletes the row when the write created it, only while the row's write id is `writeId`. In the same statement it
+ * stamps the id restored and deletes the sort log's row of the write. `outcome` is null when nothing was put back.
+ */
+async function restoreWrite(
+  u: string,
+  r: TitleId,
+  w: string,
+  at: Date,
+): Promise<{ outcome: ActionOutcome | null; previous: TitleRecord | null }> {
+  const back = sql`
+    update title_status set
+      status = write_previous->>'status',
+      rating = (write_previous->>'rating')::numeric,
+      review = write_previous->>'review',
+      review_visibility = write_previous->>'review_visibility',
+      skip_until = (write_previous->>'skip_until')::timestamptz,
+      created_at = (write_previous->>'created_at')::timestamptz,
+      updated_at = (write_previous->>'updated_at')::timestamptz,
+      write_id = null,
+      write_previous = null
+    where ${pk(u, r)} and write_id = ${w} and write_previous is not null
+    returning *`;
+  const restored = sql`(exists (select 1 from gone) or exists (select 1 from back))`;
+  const result = await getDb().execute(sql`
+    with prev as (
+      select * from title_status where ${pk(u, r)}
+    ), gone as (
+      delete from title_status where ${pk(u, r)} and write_id = ${w} and write_previous is null returning *
+    ), back as (
+      ${back}
+    ), done as (
+      update title_writes set restored_at = coalesce(restored_at, ${at.toISOString()})
+      where user_id = ${u} and write_id = ${w} and undone_at is not null and ${restored}
+    ), unlog as (
+      delete from deck_sort_events where ${pk(u, r)} and write_id = ${w} and ${restored}
+    )
+    select (select row_to_json(prev) from prev) as previous,
+           (select row_to_json(gone) from gone) as gone,
+           (select row_to_json(back) from back) as back`);
+  const row = (result.rows[0] ?? {}) as { previous?: unknown; gone?: unknown; back?: unknown };
+  const previous = recordFromJson(row.previous);
+  const gone = recordFromJson(row.gone);
+  if (gone) return { outcome: { previous: gone, current: null }, previous };
+  const put = recordFromJson(row.back);
+  if (put) return { outcome: { previous, current: put }, previous };
+  return { outcome: null, previous };
 }
 
 /** An Undo by write id that changed nothing, and needed to change nothing: the title as it is now, on both sides. */

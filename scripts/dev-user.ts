@@ -214,6 +214,10 @@ switch (target.command) {
         // As the app writes them: every row holds 'friends', the column's default (issue 229, migration 0009).
         reviewVisibility: "friends" as const,
         skipUntil: row.status === "skipped" ? skipUntil : null,
+        // No write mark (issue 337), as any write but a card write with a write id leaves a row, so no Undo by an
+        // earlier write id can roll the seeded row back.
+        writeId: null,
+        writePrevious: null,
       };
       await db
         .insert(titleStatus)

@@ -1703,14 +1703,80 @@ try {
     assert.equal((res.rows[0] as { n: number }).n, 0);
   });
 
-  await check("an Undo of a sort that was refused is refused, and changes nothing", async () => {
+  const writeIdRows = async (user: string, id: string) =>
+    ((await db.execute(sql`select count(*)::int as n from title_writes where user_id = ${user} and write_id = ${id}`)).rows[0] as { n: number }).n;
+
+  await check("a sort its guard refused gives its write id back, so the same tap sent again writes once the title allows", async () => {
+    // A Discover card whose title went on a list meanwhile (on_no_list), then came off it.
     const ref = fresh();
-    unwrap(await lib.markSeen(A, ref, { rating: 5 }, { now: tick() }));
-    const seen = await state(A, ref);
+    unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
     const id = wid();
-    assert.equal(code(await lib.passTitle(A, ref, { now: tick(), writeId: id })), "wrong_state");
-    assert.equal(code(await lib.undoWrite(A, ref, id)), "wrong_state");
-    assert.deepEqual(await state(A, ref), seen);
+    assert.equal(code(await lib.passTitle(A, ref, { now: tick(), writeId: id, shownOnNoList: true })), "wrong_state");
+    assert.equal(await writeIdRows(A, id), 0, "the refused sort's claim is gone");
+    unwrap(await lib.removeTitle(A, ref));
+    const retry = unwrap(await lib.passTitle(A, ref, { now: tick(), writeId: id, shownOnNoList: true }));
+    assert.equal(retry.current?.status, "passed", "the same id writes on the retry");
+    unwrap(await lib.undoWrite(A, ref, id));
+    assert.equal(await rowCount(A, ref), 0, "and its Undo by that id undoes it");
+    // A Seen title (replaceable guard): refused, and the id given back too.
+    const ref2 = fresh();
+    unwrap(await lib.markSeen(A, ref2, { rating: 5 }, { now: tick() }));
+    const seen = await state(A, ref2);
+    const id2 = wid();
+    assert.equal(code(await lib.passTitle(A, ref2, { now: tick(), writeId: id2 })), "wrong_state");
+    assert.equal(await writeIdRows(A, id2), 0);
+    // An Undo of the refused tap changes nothing and says so, and the tap sent after it writes nothing.
+    assert.deepEqual(unwrap(await lib.undoWrite(A, ref2, id2)), { previous: seen, current: seen });
+    assert.deepEqual(await lib.passTitle(A, ref2, { now: tick(), writeId: id2 }), { ok: false, error: { code: "write_undone" } });
+    assert.deepEqual(await state(A, ref2), seen);
+  });
+
+  await check("a sort sent again after a half-done Undo finishes the Undo before it answers write_undone", async () => {
+    const ref = fresh();
+    unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
+    const before = await state(A, ref);
+    const id = wid();
+    unwrap(await lib.passTitle(A, ref, { now: tick(), writeId: id }));
+    // The Undo's first statement landed, its second never ran.
+    await db.execute(sql`update title_writes set undone_at = now() where user_id = ${A} and write_id = ${id}`);
+    assert.deepEqual(await lib.passTitle(A, ref, { now: tick(), writeId: id }), { ok: false, error: { code: "write_undone" } });
+    assert.deepEqual(await state(A, ref), before, "write_undone is true: the title is back");
+    assert.deepEqual(await markOf(A, ref), { write_id: null, write_previous: null });
+  });
+
+  await check("a write id still marked on its row outlives the prune, so a late Undo restores and a late resend writes nothing", async () => {
+    const ref = fresh();
+    unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
+    const before = await state(A, ref);
+    const id = wid();
+    const first = unwrap(await lib.passTitle(A, ref, { now: tick(), writeId: id }));
+    const old = new Date(Date.now() - (lib.WRITE_ID_TTL_DAYS + 1) * 86_400_000);
+    await db.execute(sql`update title_writes set created_at = ${old.toISOString()} where user_id = ${A} and write_id = ${id}`);
+    unwrap(await lib.passTitle(A, fresh(), { now: tick(), writeId: wid() })); // prunes A's old, unmarked ids
+    assert.equal(await writeIdRows(A, id), 1, "kept: its sort still stands");
+    assert.deepEqual(unwrap(await lib.passTitle(A, ref, { now: tick(), writeId: id })), first, "a late resend answers as the first did");
+    assert.deepEqual(await state(A, ref), first.current, "and writes nothing");
+    // Even with its title_writes row gone (deleted by hand here), the row's own mark lets a late Undo restore.
+    await db.execute(sql`delete from title_writes where user_id = ${A} and write_id = ${id}`);
+    const undone = unwrap(await lib.undoWrite(A, ref, id));
+    assert.equal(undone.previous?.status, "passed");
+    assert.deepEqual(await state(A, ref), before, "the late Undo put the title back");
+    // The Undo left its mark, so a resend after it writes nothing.
+    assert.deepEqual(await lib.passTitle(A, ref, { now: tick(), writeId: id }), { ok: false, error: { code: "write_undone" } });
+    assert.deepEqual(await state(A, ref), before);
+  });
+
+  await check("an old Undo-first mark is pruned by a sort, and the prune never meets the id the sort claims", async () => {
+    const ref = fresh();
+    const id = wid();
+    unwrap(await lib.undoWrite(A, ref, id));
+    const old = new Date(Date.now() - (lib.WRITE_ID_TTL_DAYS + 1) * 86_400_000);
+    await db.execute(sql`update title_writes set created_at = ${old.toISOString()} where user_id = ${A} and write_id = ${id}`);
+    // The sort with that same id: the claim conflicts with the old row, which this statement's prune leaves alone.
+    assert.deepEqual(await lib.passTitle(A, ref, { now: tick(), writeId: id }), { ok: false, error: { code: "write_undone" } });
+    assert.equal(await rowCount(A, ref), 0);
+    unwrap(await lib.passTitle(A, fresh(), { now: tick(), writeId: wid() }));
+    assert.equal(await writeIdRows(A, id), 0, "another sort prunes it");
   });
 
   await check("write ids older than WRITE_ID_TTL_DAYS are pruned by the user's next sort", async () => {

@@ -621,8 +621,9 @@ export const deckSortEvents = pgTable(
  * of it first did, and restored_at when an Undo put the title back. Keyed by user, so two users' ids never meet, and
  * bound to one title, so an id can't be replayed on another.
  *
- * A row is only needed while a sort or its Undo may still be on its way, so each sort and Undo by write id deletes
- * its user's rows older than WRITE_ID_TTL_DAYS (library/actions.ts). Deleting the user deletes its rows (cascade).
+ * A row is only needed while a sort or its Undo may still be on its way, so each sort with a write id deletes its
+ * user's rows older than WRITE_ID_TTL_DAYS, except an id still marked on a title row (library/actions.ts,
+ * pruneWriteIds). Deleting the user deletes its rows (cascade).
  */
 export const titleWrites = pgTable(
   "title_writes",
