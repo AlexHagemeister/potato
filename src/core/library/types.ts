@@ -103,8 +103,22 @@ export interface DeckOptions {
   deck?: DeckSortContext;
 }
 
+/** The option a card write that can be undone by its id takes (issue 337). */
+export interface WriteIdOptions {
+  /**
+   * The client's own id for this write, made when the button is tapped (a random UUID: 1 to 64 letters, digits,
+   * dashes, or underscores). It lets undoWrite undo the write by naming it, so the Undo can be sent before the
+   * write's answer comes, and the two can reach the server in either order. Each tap gets a new id. The same id
+   * sent again is the same tap: it answers as the first send did, without writing twice, unless it was undone
+   * meanwhile (write_undone). A send its guard refused gives its id back, so the same tap may be sent again with
+   * the same id. Send neither the write nor its Undo later than WRITE_ID_TTL_DAYS after the tap (library/actions.ts).
+   * Left out, the write can be undone only by its outcome (restoreTitleState).
+   */
+  writeId?: string;
+}
+
 /** Options for Pass, Skip, and Watchlist. */
-export interface SortOptions extends ActionOptions, DeckOptions {
+export interface SortOptions extends ActionOptions, DeckOptions, WriteIdOptions {
   /**
    * The caller showed the title on no list, as a Discover card always does
    * (issue 83). The write then goes ahead only while the deck may still show

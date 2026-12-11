@@ -13,6 +13,7 @@ import {
   validateRating,
   validateReview,
   validateTitleRef,
+  validateWriteId,
 } from "./validate";
 
 describe("rating bounds: 0.5 to 10 in half steps", () => {
@@ -329,5 +330,20 @@ describe("a save's deck context (issue 284)", () => {
     expect(problem({ mode: "blend", source: "blend" })).toBe("deck.source is not a pool");
     expect(problem({ mode: "blend" })).toBe("deck.source is not a pool");
     expect(problem({ mode: "for_you", source: "popular" })).toBe("deck.source must be deck.mode unless the mode is blend");
+  });
+});
+
+describe("write ids (issue 337)", () => {
+  test("a random UUID, and any 1 to 64 letters, digits, dashes, or underscores, is a write id", () => {
+    for (const id of [crypto.randomUUID(), "a", "A_b-9", "x".repeat(64)]) {
+      expect(validateWriteId(id)).toEqual({ ok: true, value: id });
+    }
+  });
+
+  test("anything else is invalid_write_id", () => {
+    for (const id of ["", "x".repeat(65), "a b", "a.b", "é", "a\n", 42, null, undefined, {}]) {
+      const r = validateWriteId(id);
+      expect(r.ok ? null : r.error.code).toBe("invalid_write_id");
+    }
   });
 });

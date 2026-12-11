@@ -58,6 +58,16 @@ export type CoreError =
    * (library/validate.ts). `message` names the field and the rule it broke.
    */
   | { code: "invalid_snapshot"; message: string }
+  /**
+   * A write id (issue 337) is not 1 to 64 letters, digits, dashes, or underscores, or it was used before for
+   * another title. `message` says which.
+   */
+  | { code: "invalid_write_id"; message: string }
+  /**
+   * The card write's write id was undone before the write reached the server (undoWrite, issue 337), so the write
+   * saved nothing. Expected when a sort and its Undo are sent back to back: the title is as the Undo left it.
+   */
+  | { code: "write_undone" }
   /** A list status, sort, cursor, limit, or filter is invalid. */
   | { code: "invalid_list_query"; message: string }
   /** A filter needs title metadata and no details lookup was passed. */

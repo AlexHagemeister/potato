@@ -747,6 +747,8 @@ describe("hardening: bad input fails closed or throws (issue 20)", () => {
       skipUntil: null,
       createdAt: NOW,
       updatedAt: NOW,
+      writeId: null,
+      writePrevious: null,
       ...o,
     });
     const rows: TitleStatusRow[] = [
