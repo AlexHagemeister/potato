@@ -48,7 +48,7 @@ const blobToken = parseEnv(readFileSync(ENV_FILE, "utf8")).BLOB_READ_WRITE_TOKEN
 process.env.BLOB_READ_WRITE_TOKEN = blobToken;
 
 const { getDb } = await import("../src/db/client");
-const { deckSortEvents, feedback, feedbackAsks, feedbackQuota, friendProfiles, friendships, profilePhotos, titleStatus, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
+const { deckSortEvents, feedback, feedbackAsks, feedbackQuota, friendProfiles, friendships, profilePhotos, titleStatus, titleWrites, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
 const { deleteAllPhotosOf } = await import("../src/core/photos");
 const { deleteAccount } = await import("../src/core/account/delete");
 const { skipUntilFrom } = await import("../src/core/deck/constants");
@@ -105,6 +105,10 @@ async function show(userId: string): Promise<void> {
     .select({ n: sql<number>`count(*)::int` })
     .from(deckSortEvents)
     .where(eq(deckSortEvents.userId, userId));
+  const writeIds = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(titleWrites)
+    .where(eq(titleWrites.userId, userId));
   const pairs = await db
     .select({ status: friendships.status, mine: sql<boolean>`${friendships.requestedBy} = ${userId}` })
     .from(friendships)
@@ -123,7 +127,7 @@ async function show(userId: string): Promise<void> {
       `friends ${friendCount}, requests in ${incoming}, requests out ${outgoing}; ` +
       `What's-new notes closed ${closedNotes.length}; ` +
       `feedback sent ${reports.length}, last asked for some ${feedbackAsked[0]?.askedAt.toISOString() ?? "never"}; ` +
-      `Discover sorts logged ${sortsLogged[0]?.n ?? 0}`,
+      `Discover sorts logged ${sortsLogged[0]?.n ?? 0}; write ids kept ${writeIds[0]?.n ?? 0}`,
   );
 }
 
@@ -186,13 +190,15 @@ switch (target.command) {
     const feedbackAskRows = await db.delete(feedbackAsks).where(eq(feedbackAsks.userId, userId)).returning({ userId: feedbackAsks.userId });
     // Its Discover sort log too (issue 284), so a walk's checks of the log start from none.
     const sortsLogged = await db.delete(deckSortEvents).where(eq(deckSortEvents.userId, userId)).returning({ id: deckSortEvents.id });
+    // Its write ids too (issue 337), so no Undo left from an earlier walk can meet a sort of this one.
+    const writeIds = await db.delete(titleWrites).where(eq(titleWrites.userId, userId)).returning({ id: titleWrites.writeId });
     console.log(
       `  deleted ${titles.length} title rows, ${settings.length} settings row, ${names.length} username, ${asks.length} username ask, ` +
         `${profiles.length} Friends profile, ${pairRows.length} requests and friendships, ` +
         `${photoRows.length} photo row and ${photoBlobs} photo blobs, ` +
         `${notes.length} closed What's-new notes, ${reports.length} feedback reports with the day's count, ` +
         `${feedbackAskRows.length} feedback ask, ` +
-        `and ${sortsLogged.length} logged Discover sorts`,
+        `${sortsLogged.length} logged Discover sorts, and ${writeIds.length} write ids`,
     );
     await show(userId);
     break;

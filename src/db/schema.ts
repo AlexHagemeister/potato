@@ -127,6 +127,18 @@ export const titleStatus = pgTable(
     skipUntil: timestamp("skip_until", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
+    /**
+     * The client's id for the write that left this row, when that write named one: a card write sent with a write
+     * id (issue 337). Any write that names none sets it back to null. An Undo by write id (library/actions.ts,
+     * undoWrite) changes the row only while this is still its id, so a later write always wins.
+     */
+    writeId: text("write_id"),
+    /**
+     * Set only alongside write_id: the row as it was before that write, read from the row the write itself locked,
+     * or null when the write created the row. It is what an Undo by write id puts back. It never holds a rating or
+     * review, because a card write never replaces a Seen row (library/transitions.ts, REPLACEABLE).
+     */
+    writePrevious: jsonb("write_previous"),
   },
   (t) => [
     primaryKey({ name: "title_status_pkey", columns: [t.userId, t.mediaType, t.tmdbId] }),
@@ -583,6 +595,8 @@ export const deckSortEvents = pgTable(
     /** Set exactly when status is "seen": the rating the sort wrote. */
     rating: numeric("rating", { precision: 3, scale: 1, mode: "number" }),
     sortedAt: timestamp("sorted_at", { withTimezone: true }).notNull(),
+    /** The client's write id the sort was sent with (issue 337), or null. An Undo by write id deletes by it. */
+    writeId: text("write_id"),
   },
   (t) => [
     // A user's sorts of a title in time order: what an Undo deletes, and what a reader of one user's log scans.
@@ -594,5 +608,41 @@ export const deckSortEvents = pgTable(
     check("deck_sort_events_source_of_mode_check", sql`${t.mode} = 'blend' or ${t.source} = ${t.mode}`),
     check("deck_sort_events_status_check", sql`${t.status} in ('watchlist', 'passed', 'seen', 'skipped')`),
     check("deck_sort_events_rating_iff_seen_check", sql`(${t.status} = 'seen') = (${t.rating} is not null)`),
+  ],
+);
+
+/**
+ * The write ids a user's card writes and Undos have named (issue 337), so a sort and its Undo can reach the server
+ * in either order. A sort sent with a write id claims its row here in the same statement as its write, and an Undo
+ * of that id marks the row undone. The primary key orders the two: whichever lands second waits for the first. So
+ * an Undo that lands first leaves a mark that the sort then finds, and the sort writes nothing.
+ *
+ * sort_at is when the sort with this id reached the server (null while only its Undo has), undone_at when an Undo
+ * of it first did, and restored_at when an Undo put the title back. Keyed by user, so two users' ids never meet, and
+ * bound to one title, so an id can't be replayed on another.
+ *
+ * A row is only needed while a sort or its Undo may still be on its way, so each sort and Undo by write id deletes
+ * its user's rows older than WRITE_ID_TTL_DAYS (library/actions.ts). Deleting the user deletes its rows (cascade).
+ */
+export const titleWrites = pgTable(
+  "title_writes",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    writeId: text("write_id").notNull(),
+    mediaType: text("media_type", { enum: MEDIA_TYPES }).notNull(),
+    tmdbId: integer("tmdb_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    sortAt: timestamp("sort_at", { withTimezone: true }),
+    undoneAt: timestamp("undone_at", { withTimezone: true }),
+    restoredAt: timestamp("restored_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ name: "title_writes_pkey", columns: [t.userId, t.writeId] }),
+    check("title_writes_media_type_check", sql`${t.mediaType} in ('movie', 'tv')`),
+    check("title_writes_tmdb_id_check", sql`${t.tmdbId} > 0`),
+    check("title_writes_write_id_check", sql`${t.writeId} ~ '^[A-Za-z0-9_-]{1,64}$'`),
+    check("title_writes_restored_after_undone_check", sql`${t.restoredAt} is null or ${t.undoneAt} is not null`),
   ],
 );

@@ -74,6 +74,17 @@ export function validateDeckContext(
   return { ok: true, value: { mode, source } as DeckSortContext };
 }
 
+/**
+ * A client's write id (issue 337): 1 to 64 letters, digits, dashes, or underscores, which a random UUID is. The
+ * title_writes_write_id_check constraint holds the same rule.
+ */
+const WRITE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function validateWriteId(writeId: unknown): Result<string> {
+  if (typeof writeId === "string" && WRITE_ID.test(writeId)) return ok(writeId);
+  return fail({ code: "invalid_write_id", message: "a write id is 1 to 64 letters, digits, dashes, or underscores" });
+}
+
 /** titleIdError's rules (the one statement of them), returned as a typed error instead of thrown. */
 export function validateTitleRef(ref: unknown): Result<TitleId> {
   const error = titleIdError(ref);

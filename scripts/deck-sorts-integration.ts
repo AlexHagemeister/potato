@@ -33,7 +33,7 @@ process.env.DATABASE_URL = url;
 process.env.BLOB_READ_WRITE_TOKEN = env.BLOB_READ_WRITE_TOKEN ?? "";
 
 const { getDb } = await import("../src/db/client");
-const { deckSortEvents, titleStatus, users } = await import("../src/db/schema");
+const { deckSortEvents, titleStatus, titleWrites, users } = await import("../src/db/schema");
 const library = await import("../src/core/library");
 const { SKIP_DAYS } = await import("../src/core/deck/constants");
 const { deleteAccount } = await import("../src/core/account/delete");
@@ -320,11 +320,80 @@ try {
   }
   check("the table refuses a pool that isn't the mode, unknown modes and pools, a rating without Seen, and an unknown user");
 
-  // 12. Deleting the account deletes its log.
+  // 12. A sort with a write id logs the id, and an Undo by that id deletes exactly its row (issue 337).
+  {
+    const ref = title();
+    const first = randomUUID();
+    must(await library.skipTitle(U.id, ref, { ...deckCard(), writeId: first, now: new Date(Date.now() - (SKIP_DAYS + 1) * 86_400_000) }));
+    const id = randomUUID();
+    must(await library.passTitle(U.id, ref, { ...deckCard(), writeId: id }));
+    const logged = await eventsOf(U.id, ref);
+    assert.deepEqual(
+      logged.map((e) => [e.status, e.writeId]),
+      [
+        ["skipped", first],
+        ["passed", id],
+      ],
+    );
+    must(await library.undoWrite(U.id, ref, id));
+    assert.deepEqual((await eventsOf(U.id, ref)).map((e) => e.writeId), [first], "only the undone sort's row went");
+    // Sent again, the Undo deletes nothing more.
+    must(await library.undoWrite(U.id, ref, id));
+    assert.equal((await eventsOf(U.id, ref)).length, 1);
+  }
+  check("a sort with a write id logs it, and its Undo by that id deletes only that row");
+
+  // 13. An Undo that lands before its sort: the sort writes nothing, so it logs nothing. Seen it too.
+  {
+    const ref = title("tv");
+    const id = randomUUID();
+    must(await library.undoWrite(U.id, ref, id));
+    const late = await library.markSeen(U.id, ref, { rating: 7 }, { deck: FOR_YOU, writeId: id });
+    assert.deepEqual(late, { ok: false, error: { code: "write_undone" } });
+    assert.equal((await eventsOf(U.id, ref)).length, 0);
+    assert.equal(await rowOf(U.id, ref), null);
+  }
+  check("a sort whose Undo landed first writes and logs nothing");
+
+  // 14. A sort and its Undo sent at once, many times, in both orders: never a log row left, never a row changed.
+  {
+    for (let i = 0; i < 20; i++) {
+      const ref = title();
+      const id = randomUUID();
+      const sort = () => library.watchlistTitle(U.id, ref, { ...deckCard(BLEND_POPULAR), writeId: id });
+      const undo = () => library.undoWrite(U.id, ref, id);
+      const [u] = i % 2 === 0 ? await Promise.all([undo(), sort()]) : (await Promise.all([sort(), undo()])).reverse();
+      assert.equal(u.ok, true, `run ${i}: the Undo is never refused`);
+      // Retries of both change nothing either.
+      await sort();
+      await undo();
+      assert.equal(await rowOf(U.id, ref), null, `run ${i}: no title row`);
+      assert.equal((await eventsOf(U.id, ref)).length, 0, `run ${i}: no log row`);
+    }
+  }
+  check("a sort and its Undo sent at once leave no title row and no log row, in either order, retries included");
+
+  // 15. The Seen it sheet's second Save (an edit with the sort's write id): the Undo by id deletes the sort's row.
+  {
+    const ref = title();
+    const id = randomUUID();
+    must(await library.markSeen(U.id, ref, { rating: 6 }, { deck: FOR_YOU, writeId: id }));
+    must(await library.updateRatingReview(U.id, ref, { rating: 9 }, { rating: 6 }, { writeId: id }));
+    assert.equal((await eventsOf(U.id, ref)).length, 1, "the edit logs nothing new");
+    must(await library.undoWrite(U.id, ref, id));
+    assert.equal((await eventsOf(U.id, ref)).length, 0);
+    assert.equal(await rowOf(U.id, ref), null);
+  }
+  check("an Undo by write id after the Seen it sheet's second Save deletes the sort's row");
+
+  // 16. Deleting the account deletes its log, and its write ids (issue 337).
   {
     const ref = title();
     must(await library.passTitle(GONE.id, ref, deckCard()));
-    assert.equal((await eventsOf(GONE.id)).length, 1);
+    must(await library.passTitle(GONE.id, title(), { ...deckCard(), writeId: randomUUID() }));
+    must(await library.undoWrite(GONE.id, title(), randomUUID()));
+    assert.equal((await eventsOf(GONE.id)).length, 2);
+    assert.equal((await db.select().from(titleWrites).where(eq(titleWrites.userId, GONE.id))).length, 2);
     if (process.env.BLOB_READ_WRITE_TOKEN) {
       assert.equal(await deleteAccount(GONE.id), true);
     } else {
@@ -332,8 +401,9 @@ try {
       await db.delete(users).where(eq(users.id, GONE.id));
     }
     assert.equal((await eventsOf(GONE.id)).length, 0);
+    assert.equal((await db.select().from(titleWrites).where(eq(titleWrites.userId, GONE.id))).length, 0);
   }
-  check("deleting the account leaves none of its sort log");
+  check("deleting the account leaves none of its sort log and none of its write ids");
 } finally {
   const ids = ALL.map((u) => u.id);
   await db.delete(users).where(inArray(users.id, ids));
