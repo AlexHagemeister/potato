@@ -16,7 +16,7 @@ import { handleJsonPost, REVIEW_BODY_LIMIT } from "@/lib/json-post";
 // 400, 403, 413, 415                refused before undoing (src/lib/json-post): not JSON, cross-site, too big, not sent as JSON
 export const dynamic = "force-dynamic";
 
-const NOT_UNDONE: ActionResult<ActionOutcome> = { ok: false, error: "Couldn't save that. Try again." };
+const NOT_UNDONE: ActionResult<ActionOutcome> = { ok: false, error: "Couldn't undo. Try again." };
 
 type Args = Parameters<typeof undoAction>;
 

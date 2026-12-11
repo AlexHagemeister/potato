@@ -8,11 +8,10 @@ import type { ActionResult } from "./saves";
 /**
  * What a save is known to have done:
  * - `done`: the server took it, with this outcome.
- * - `refused`: the server answered no. For an Undo that is one of core's refusals or a signed-out session: nothing
- *   was written, so the save it was undoing still stands. (The other saves don't mark the server's own fault, so it
- *   lands here too. For them `refused` and `unknown` differ only in the read the screen makes.)
- * - `unknown`: no answer came (a dropped connection, the request's time limit), or the server's own fault stopped an
- *   Undo (`retry`: a thrown error, which can follow a write that landed). It may have been written or not.
+ * - `refused`: the server answered no, with one of core's refusals or a signed-out session. Nothing was written, so a
+ *   save an Undo was undoing still stands.
+ * - `unknown`: no answer came (a dropped connection, the request's time limit), or the server's own fault stopped it
+ *   (`retry`: a thrown error, which can follow a write that landed). It may have been written or not.
  */
 export type Settled = { kind: "done"; outcome: ActionOutcome } | { kind: "refused" } | { kind: "unknown" };
 
@@ -43,4 +42,13 @@ export function settleSave(
   if (answer.ok) return { result: answer, settled: { kind: "done", outcome: answer.value }, catchUp: false };
   if (answer.retry) return { result: answer, settled: { kind: "unknown" }, catchUp: true };
   return { result: answer, settled: { kind: "refused" }, catchUp: false };
+}
+
+/**
+ * The toast after a failed Undo. `current` is the toast up when the answer came, and `tappedAt` the last toast id
+ * given out when the Undo was tapped. A toast that went up after the tap (a newer move or edit) stays, with its own
+ * Undo: a failure never takes down a newer Undo (VISION invariant 2). Otherwise the failure shows.
+ */
+export function failedUndoToast<T extends { id: number }>(current: T | null, tappedAt: number, failure: T): T {
+  return current !== null && current.id > tappedAt ? current : failure;
 }

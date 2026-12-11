@@ -30,9 +30,10 @@ export function undoAfterFailedTap<T extends { id: number }>(kept: T | null, fai
 /**
  * The toast to show after an Undo failed (issues 176 and 211): the Undo just tapped, as a new toast with the same
  * stored outcome, when it can be tried again: its request got no answer at all (`unanswered`, a dropped
- * connection), or the server's own fault (a thrown error, never a core refusal) stopped it with nothing written
- * (`retry`, set only in a catch for the server's own fault: the deck's `saves.ts`, and the Lists tab's `run` for its
- * Undo), so that message always has an Undo behind it. After Remove rating, that Undo is the only way
+ * connection), or the server's own fault (a thrown error, never a core refusal) stopped it (`retry`, set only in a
+ * catch for the server's own fault: the deck's `saves.ts`, and the Lists tab's `run`), so that message always has an
+ * Undo behind it. Either way the first try may have written or not: a thrown error can follow a commit. Trying again
+ * is safe either way, by the compare-and-set below. After Remove rating, that Undo is the only way
  * back to the rating and review. Null when the server refused it: because the title changed, or bad input, it
  * would be refused the same way again.
  *
@@ -44,8 +45,8 @@ export function undoAfterFailedTap<T extends { id: number }>(kept: T | null, fai
  * first request does the same. Nothing is lost (the row comes back with its rating and review), and the window is
  * seconds, so this is accepted and documented for now; issue 193 holds the options for closing it.
  *
- * The deck's Undo (its client store's undoLastSort) and the Lists tab's (lists-screen's undoer) use this rule too. Its Undo never restores a removal: the
- * deck's actions only write a row. A deck sort's Undo names the sort's write id (issue 338), so the retry of one
+ * The deck's Undo (its client store's undoLastSort) and the Lists tab's (lists-screen's undoer) use this rule too.
+ * The deck's Undo never restores a removal: the deck's actions only write a row. A deck sort's Undo names the sort's write id (issue 338), so the retry of one
  * that landed is not refused: core undoes a write once, and answers the second try with the row as it is.
  */
 export function undoAfterFailedUndo<T extends { id: number }>(

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ActionOutcome, TitleRecord } from "@/core/library/types";
-import { settleSave } from "./settle";
+import { failedUndoToast, settleSave } from "./settle";
 
 const record = (status: TitleRecord["status"]): TitleRecord => ({
   mediaType: "movie",
@@ -62,5 +62,20 @@ describe("settleSave (issue 212)", () => {
     expect(result).toEqual({ ok: false, error: words.slow, unanswered: true });
     expect(settled).toEqual({ kind: "unknown" });
     expect(catchUp).toBe(true);
+  });
+});
+
+describe("failedUndoToast (VISION invariant 2)", () => {
+  const failure = { id: 9, message: "Couldn't undo. Check your connection." };
+  test("with no toast up, the failure shows", () => {
+    expect(failedUndoToast(null, 4, failure)).toBe(failure);
+  });
+  test("a toast that went up after the Undo was tapped stays, with its own Undo", () => {
+    const newer = { id: 6, message: "Moved to Watchlist" };
+    expect(failedUndoToast(newer, 4, failure)).toBe(newer);
+  });
+  test("a toast from before the tap is replaced", () => {
+    const older = { id: 3, message: "Rating saved" };
+    expect(failedUndoToast(older, 4, failure)).toBe(failure);
   });
 });

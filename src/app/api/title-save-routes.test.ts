@@ -28,7 +28,7 @@ const routes = [
   { url: "/api/lists/watchlist", POST: await load("./lists/watchlist/route"), refused: "Couldn't save that. Try again." },
   { url: "/api/lists/rating", POST: await load("./lists/rating/route"), refused: "Couldn't save that. Try again." },
   { url: "/api/lists/rating/remove", POST: await load("./lists/rating/remove/route"), refused: "Couldn't remove. Try again." },
-  { url: "/api/lists/undo", POST: await load("./lists/undo/route"), refused: "Couldn't save that. Try again." },
+  { url: "/api/lists/undo", POST: await load("./lists/undo/route"), refused: "Couldn't undo. Try again." },
 ];
 
 const VALID = {

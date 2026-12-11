@@ -71,7 +71,7 @@ import {
 } from "../title-saves";
 import { loadListsAction, loadMoreAction } from "./actions";
 import type { ActionResult } from "./saves";
-import { settleSave, type WriteResult } from "./settle";
+import { failedUndoToast, settleSave, type WriteResult } from "./settle";
 import { undoAfterFailedUndo } from "@/core/undo-offer";
 
 /** The lists, in the order VISION names them under Navigation. */
@@ -93,6 +93,8 @@ const TOAST_MS = 5000;
 const keyOf = formatTitleKey;
 
 const SAVE_FAILED = "Couldn't save. Try again.";
+/** A save that got no answer before the screen's wait ran out: the deck's and the title card's words (issue 212). */
+const SAVE_UNANSWERED = "Couldn't save. Check your connection.";
 /** An Undo that got no answer, offered again beside it: the title card's words for the same case. */
 const UNDO_FAILED = "Couldn't undo. Check your connection.";
 const LOAD_FAILED = "Couldn't load more. Try again.";
@@ -717,7 +719,7 @@ export function ListsScreen({
     clearTimeout(slowTimer);
     const { result, settled, catchUp } = settleSave(answer, {
       slow,
-      words: undoes ? { failed: UNDO_FAILED, slow: NO_ANSWER_UNDO } : { failed: SAVE_FAILED, slow: NO_ANSWER_SAVE },
+      words: undoes ? { failed: UNDO_FAILED, slow: NO_ANSWER_UNDO } : { failed: SAVE_UNANSWERED, slow: NO_ANSWER_SAVE },
     });
     finishSave(noted, settled);
     finishChange();
@@ -800,15 +802,20 @@ export function ListsScreen({
    * may have landed: the lists are read again (write), and the same Undo is offered again, as on the deck and the
    * title card (core's undoAfterFailedUndo, issue 212). If it had landed, core refuses the second try as a change
    * made since, and changes nothing.
+   *
+   * A toast that went up after the tap (a newer move or edit, with its own Undo) stays: the failure never takes down
+   * a newer Undo (VISION invariant 2, failedUndoToast). The row still shows the save, so nothing is hidden.
    */
   function undoer(ref: TitleId, outcome: ActionOutcome, actedOn: ActedOn, keep?: string): () => Promise<void> {
     return async () => {
       setToast(null);
+      const tappedAt = toastSeq.current;
       const result = await write(ref, listsUndo(ref, outcome), undefined, outcome);
       if (result.ok) return place(ref, result.value.current, actedOn);
       const failure: Toast = { id: ++toastSeq.current, message: result.error, keep };
       const again = undoAfterFailedUndo(failure, { unanswered: result.unanswered, retry: result.retry }, () => ++toastSeq.current);
-      setToast(again ? { ...again, undo: undoer(ref, outcome, actedOn, keep) } : failure);
+      const next = again ? { ...again, undo: undoer(ref, outcome, actedOn, keep) } : failure;
+      setToast((current) => failedUndoToast(current, tappedAt, next));
       if (result.stale) void reload();
     };
   }
