@@ -44,7 +44,8 @@ export function undoAfterFailedTap<T extends { id: number }>(kept: T | null, fai
  * seconds, so this is accepted and documented for now; issue 193 holds the options for closing it.
  *
  * The deck's Undo (its client store's undoLastSort) uses this rule too. Its Undo never restores a removal: the
- * deck's actions only write a row.
+ * deck's actions only write a row. A deck sort's Undo names the sort's write id (issue 338), so the retry of one
+ * that landed is not refused: core undoes a write once, and answers the second try with the row as it is.
  */
 export function undoAfterFailedUndo<T extends { id: number }>(
   spent: T,

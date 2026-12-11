@@ -150,11 +150,8 @@ interface LastSort {
   pending: Promise<SortResult>;
   /** The sort's result once its save settles. */
   settled: SortResult | null;
-  /**
-   * Its Undo was tapped, and has not been refused. The card is back, as asked, so a failure of the sort's own save
-   * has nothing to say: the Undo by write id is undoing whatever it did.
-   */
-  undoTapped: boolean;
+  /** Its Undo was tapped and not refused, so a failure of its save has nothing to say. Shared with an Undo offered again. */
+  undo: { tapped: boolean };
   /**
    * The sort whose Undo this one's toast replaced while it was still on offer. If this sort's save fails, that
    * Undo is offered again (issue 44). One sort deep: it holds no `displaced` of its own. Null once that sort's own
@@ -794,7 +791,7 @@ function sorted(kind: SortKind, card: DeckPageCard, pending: Promise<SortResult>
   if (displaced) displaced.displaced = null;
   const message = DONE_LABEL[kind];
   const id = showToast(message);
-  const sort: LastSort = { id, card, message, writeId, pending, settled: null, undoTapped: false, displaced };
+  const sort: LastSort = { id, card, message, writeId, pending, settled: null, undo: { tapped: false }, displaced };
   lastSort = sort;
   void pending.then((result) => {
     sort.settled = result;
@@ -859,7 +856,13 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
       if (left > 0) saving.set(key, left);
       else saving.delete(key);
       touch(key);
-      // Saved, or its Undo reached the server first and it wrote nothing, as asked (core's write_undone).
+      // Saved, or its Undo reached the server first and it wrote nothing, as asked (core's write_undone). If that Undo
+      // got no answer and is offered again, the screen catches up: the card is back, and the notice and toast go.
+      if (result.undone && lastSort?.writeId === writeId) {
+        if (lastSort.failedUndoNotice !== undefined) dismissNotice(lastSort.failedUndoNotice);
+        dropUndo();
+        set({ queue: returnToFront(state.queue, card) });
+      }
       if (result.ok || result.undone) return result;
       // Only this sort's own Undo goes away. A newer sort keeps its toast, but can no longer bring this one's
       // Undo back. If this was the last sort, the Undo its toast replaced is offered again (issue 44), even after
@@ -872,7 +875,7 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
         set({ queue: removeCard(state.queue, card) });
         showNotice(result.error);
         void fill();
-      } else if (mine.undoTapped) {
+      } else if (mine.undo.tapped) {
         // The card is back, as asked, and the Undo by write id undoes the sort if it landed after all.
       } else if (state.settingsKey === settingsKey) {
         set({ queue: returnToFront(state.queue, card) });
@@ -977,7 +980,7 @@ export async function undoLastSort() {
   const gen = generation;
   const windowAtTap = undoWindow;
   lastSort = null;
-  sort.undoTapped = true;
+  sort.undo.tapped = true;
   clearTimeout(toastTimer);
   const key = titleKey(sort.card);
   touch(key);
@@ -1033,7 +1036,7 @@ export async function undoLastSort() {
     return;
   }
   // The sort stands, so the card leaves the deck again, and a failure of its save speaks for itself.
-  sort.undoTapped = false;
+  sort.undo.tapped = false;
   set({ queue: removeCard(state.queue, sort.card) });
   const notice = showNotice(answer && !answer.ok ? answer.error : noAnswer);
   shown.notice = notice;

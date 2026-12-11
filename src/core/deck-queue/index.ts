@@ -304,10 +304,10 @@ export function afterUndo(queue: DeckQueue, card: DeckPageCard, restored: Undone
  * nothing changes, and the same queue comes back.
  *
  * It never puts a card back. When the Undo was tapped before the sort's save
- * settled, the card went back on top at the tap. Once the save settles, this
- * takes it out again if it must. Something may have taken the card out
- * meanwhile (a settings change refreshed the queue, so its streaming data is
- * stale), and that must stand.
+ * settled, the card went back on top at the tap. Once the Undo answers with
+ * the row it left (issue 338), this takes it out again if it must. Something
+ * may have taken the card out meanwhile (a settings change refreshed the
+ * queue, so its streaming data is stale), and that must stand.
  */
 export function keepOutAfterUndo(queue: DeckQueue, card: DeckPageCard, restored: UndoneRow | null, now: Date): DeckQueue {
   if (rowVisible(card, restored, now)) return queue;

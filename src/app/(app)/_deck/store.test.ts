@@ -563,6 +563,38 @@ describe("a failed Undo leaves the state honest", () => {
     expect(undosSent()).toHaveLength(2);
   });
 
+  test("no answer, then the sort answers that its Undo landed: the card is back, and the notice and Undo go", async () => {
+    store.sortCard("pass", CARDS[0]);
+    undoAnswer = async () => {
+      throw new Error("network down");
+    };
+    await store.undoLastSort();
+    expect(queued(101)).toBe(false);
+    expect(snapshot().notice?.message).toBe("Couldn't undo. Check your connection.");
+    answerSort(0, { ok: false, error: "Undone.", undone: true });
+    await settle();
+    expect(top()).toBe(101);
+    expect(snapshot().notice).toBeNull();
+    expect(snapshot().toast).toBeNull();
+    await store.undoLastSort();
+    expect(undosSent()).toHaveLength(1);
+  });
+
+  test("no answer, retried, and then the sort fails: the retry's card stays, and nothing is said", async () => {
+    store.sortCard("pass", CARDS[0]);
+    undoAnswer = async () => {
+      throw new Error("network down");
+    };
+    await store.undoLastSort();
+    undoAnswer = async () => ({ ok: true, outcome: { previous: null, current: null } });
+    await store.undoLastSort();
+    expect(top()).toBe(101);
+    answerSort(0, { ok: false, error: "Couldn't save. Try again." });
+    await settle();
+    expect(top()).toBe(101);
+    expect(snapshot().notice).toBeNull();
+  });
+
   test("thrown while the sort is still on its way: offered again, and the retry names the same write id", async () => {
     store.sortCard("watchlist", CARDS[0]);
     undoAnswer = async () => {
