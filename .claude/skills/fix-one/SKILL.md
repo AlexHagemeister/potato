@@ -105,6 +105,8 @@ Precedent to reason from, not rules:
 
 CLAUDE.md's rules for building, reviewing, and merging bind you and your team, and the rules file says how you launch agents, wait for them, and merge. What follows is how to brief and review well.
 
+Anything that needs the running app, a walk included, goes to an agent from the start, and the agent starts its own dev server. You never start a server or open the desktop app's browser pane yourself. On 2026-12-13 a shift tried that. With nobody there to approve it, the pane was declined, and the permission check then read the agent launched after it as a way around the refusal (#356).
+
 ### Briefing the builder
 
 Brief it as you would a capable colleague who was not in the room. It carries:
