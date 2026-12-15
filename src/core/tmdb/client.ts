@@ -67,9 +67,18 @@ export interface TmdbClientOptions {
    * write still runs. Defaults to awaiting the write where it happens (scripts, crons, tests).
    */
   defer?: DeferWrite;
+  /**
+   * Asked once per lookupTitles call (issue 359): the deferrer for refreshing expired titles, when the work in
+   * progress may show their cached copies meanwhile. Undefined, or no option, means expired titles are refetched
+   * before lookupTitles answers.
+   */
+  deferRefresh?: () => DeferWrite | undefined;
 }
 
-/** Runs a cache write now and resolves when it is done, or hands it on to run later and resolves at once. */
+/**
+ * Runs a cache write, or a refresh that ends in some, now and resolves when it is done, or hands it on to run later and
+ * resolves at once.
+ */
 export type DeferWrite = (write: () => Promise<void>) => void | Promise<void>;
 
 export type TmdbClient = ReturnType<typeof createTmdbClient>;
@@ -487,8 +496,16 @@ export function createTmdbClient(options: TmdbClientOptions) {
    * availability, so a list never triggers provider refreshes. A title TMDB
    * does not know, or whose lookup fails with nothing cached, is left out of
    * the map, so one bad title does not sink the batch.
+   *
+   * Expired titles are refetched before it answers, except where a deferrer
+   * is in scope (the deferRefresh option, the user's own Lists): there it
+   * answers from their expired copies and refreshes them in one deferred run.
    */
-  async function lookupTitles(ids: readonly TitleId[]): Promise<Map<string, DetailsCore>> {
+  function lookupTitles(ids: readonly TitleId[]): Promise<Map<string, DetailsCore>> {
+    return readTitles(ids, options.deferRefresh?.());
+  }
+
+  async function readTitles(ids: readonly TitleId[], deferRefresh?: DeferWrite): Promise<Map<string, DetailsCore>> {
     const unique = [...new Map(ids.map((id) => [formatTitleKey(id), id])).values()];
     const out = new Map<string, DetailsCore>();
     // One cache read for the whole batch when the store supports it: a list
@@ -501,13 +518,21 @@ export function createTmdbClient(options: TmdbClientOptions) {
         console.warn("tmdb cache batch read failed, reading titles one by one:", err);
       }
     }
+    const expired: TitleId[] = [];
     const misses = unique.filter((id) => {
       const entry = prefetched.get(detailsKey(id));
-      if (!entry || entry.expiresAt.getTime() <= now().getTime()) return true;
+      if (!entry) return true;
+      if (entry.expiresAt.getTime() <= now().getTime()) {
+        if (!deferRefresh) return true;
+        expired.push(id);
+      }
       out.set(formatTitleKey(id), entry.data as DetailsCore);
       return false;
     });
-    // Misses and expired entries take the usual path: refetch, or serve stale if TMDB fails.
+    // The refresh is this same read with no deferrer. It reads the cache again first, so a title refetched since
+    // (by attachProviderIds, say) costs no second request.
+    if (deferRefresh && expired.length > 0) await deferRefresh(async () => void (await readTitles(expired)));
+    // Misses, and expired entries with no deferrer, take the usual path: refetch, or serve stale if TMDB fails.
     await mapWithConcurrency(misses, TMDB_FANOUT_CONCURRENCY, async (id) => {
       try {
         const loaded = await loadDetails(id, false);
@@ -765,10 +790,16 @@ export function createTmdbClient(options: TmdbClientOptions) {
 }
 
 /** A client using TMDB_API_READ_TOKEN from the environment. */
-export function createTmdbClientFromEnv(cache: CacheStore, fetchFn?: FetchFn, facts?: TitleFactsStore, defer?: DeferWrite): TmdbClient {
+export function createTmdbClientFromEnv(
+  cache: CacheStore,
+  fetchFn?: FetchFn,
+  facts?: TitleFactsStore,
+  defer?: DeferWrite,
+  deferRefresh?: () => DeferWrite | undefined,
+): TmdbClient {
   const token = process.env.TMDB_API_READ_TOKEN;
   if (!token) throw new Error("TMDB_API_READ_TOKEN is not set");
-  return createTmdbClient({ token, cache, fetch: fetchFn, facts, defer });
+  return createTmdbClient({ token, cache, fetch: fetchFn, facts, defer, deferRefresh });
 }
 
 function poolParams(pool: DiscoverPool): Params {

@@ -6,11 +6,13 @@
 // Some expired rows are still useful. For three kinds of row (title details,
 // a title's watch providers, and the watch-regions list) the TMDB client
 // serves the expired copy when a TMDB call fails (src/core/tmdb/client.ts,
-// "serving stale"). The grace period keeps that outage cover for a month
-// after expiry. The other kinds (search, discover, recommendations, genres,
-// the provider list) are read fresh-only, so for them the grace period buys
-// nothing: they simply wait the same 30 days before they go. One grace period
-// for all kinds keeps the purge free of any knowledge of TMDB's key format.
+// "serving stale"). The user's own lists also show an expired copy of a
+// title's details while it is refreshed (issue 359). The grace period keeps
+// both for a month after expiry. The other kinds (search, discover,
+// recommendations, genres, the provider list) are read fresh-only, so for
+// them the grace period buys nothing: they simply wait the same 30 days
+// before they go. One grace period for all kinds keeps the purge free of any
+// knowledge of TMDB's key format.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
