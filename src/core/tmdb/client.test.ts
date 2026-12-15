@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { AsyncResource } from "node:async_hooks";
 import { MemoryCacheStore, type CacheStore } from "../cache/cache-store";
 import type { Candidate } from "../types";
-import { createTmdbClient } from "./client";
+import { currentRefreshDeferrer, withDeferredRefresh } from "./app-client";
+import { createTmdbClient, type DeferWrite } from "./client";
 import { TMDB_FANOUT_CONCURRENCY, TMDB_MAX_BACKOFF_MS, TMDB_TTL_MS } from "./constants";
 import { isPermanentTmdbFailure, retryDelayMs, TmdbError } from "./http";
 import { posterUrl, logoUrl } from "./images";
@@ -743,6 +745,131 @@ test("image URL helpers", () => {
   expect(posterUrl("/abc.jpg", "w342")).toBe("https://image.tmdb.org/t/p/w342/abc.jpg");
   expect(posterUrl(null)).toBeNull();
   expect(logoUrl("/n.png")).toBe("https://image.tmdb.org/t/p/w92/n.png");
+});
+
+describe("lookupTitles with a refresh deferrer (issue 359, the Lists reads)", () => {
+  const movies = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ mediaType: "movie" as const, tmdbId: from + i }));
+  const titleOf = (map: Map<string, { title: string }>, id: number) => map.get(`movie:${id}`)?.title;
+
+  /**
+   * A client inside withDeferredRefresh, as a Lists read is. TMDB answers "v1", then "v2" once `tmdb.version` says so;
+   * while `tmdb.down` it never answers, and while `tmdb.failing` it answers 500. Deferred work waits in `deferred`.
+   */
+  function listsSetup(defer?: DeferWrite) {
+    const tmdb = { version: 1, down: false, failing: false };
+    const calls: string[] = [];
+    let inFlight = 0;
+    const peak = { requests: 0 };
+    const clock = { now: new Date("2026-11-06T12:00:00Z") };
+    const client = createTmdbClient({
+      token: "t",
+      cache: new MemoryCacheStore(),
+      fetch: async (input) => {
+        const path = new URL(input).pathname.replace("/3", "");
+        calls.push(path);
+        if (tmdb.down) return new Promise<Response>(() => {});
+        if (tmdb.failing) return status(500)();
+        peak.requests = Math.max(peak.requests, ++inFlight);
+        await Bun.sleep(1);
+        inFlight--;
+        const id = Number(path.split("/")[2]);
+        return json({ ...matrixDetails, id, title: `T${id} v${tmdb.version}` })();
+      },
+      now: () => clock.now,
+      sleep: async () => {},
+      defer,
+      deferRefresh: currentRefreshDeferrer,
+    });
+    const deferred: (() => Promise<void>)[] = [];
+    /** One request's work on Lists. Next runs an after() callback in the async context it was made in, hence the bind. */
+    const onLists = <T>(work: () => Promise<T>) =>
+      withDeferredRefresh((refresh) => void deferred.push(AsyncResource.bind(refresh)), work);
+    /** Runs what was deferred all at once, as Next's after() does. */
+    const afterResponse = () => Promise.all(deferred.splice(0).map((run) => run()));
+    const expire = () => {
+      clock.now = new Date(clock.now.getTime() + TMDB_TTL_MS.details + 24 * HOUR);
+      tmdb.version++;
+    };
+    return { client, tmdb, calls, peak, deferred, onLists, afterResponse, expire };
+  }
+
+  test("answers from expired copies while TMDB never answers, and refreshes them in the deferred work", async () => {
+    const { client, tmdb, calls, deferred, onLists, afterResponse, expire } = listsSetup();
+    const ids = movies(1, 3);
+    await client.lookupTitles(ids);
+    expire();
+    calls.length = 0;
+    tmdb.down = true;
+    const shown = await Promise.race([onLists(() => client.lookupTitles(ids)), Bun.sleep(500).then(() => "still waiting on TMDB" as const)]);
+    if (typeof shown === "string") throw new Error(shown);
+    expect(ids.map((id) => titleOf(shown, id.tmdbId))).toEqual(["T1 v1", "T2 v1", "T3 v1"]);
+    expect(calls).toHaveLength(0);
+
+    tmdb.down = false;
+    await afterResponse();
+    expect(calls).toHaveLength(3);
+    const next = await onLists(() => client.lookupTitles(ids));
+    expect(ids.map((id) => titleOf(next, id.tmdbId))).toEqual(["T1 v2", "T2 v2", "T3 v2"]);
+    expect(calls).toHaveLength(3); // all fresh: no request,
+    expect(deferred).toHaveLength(0); // and nothing more deferred
+  });
+
+  test("a title with no copy is still awaited, its write included, so the services filter's read right after is a hit", async () => {
+    const { client, calls, onLists, afterResponse, expire } = listsSetup();
+    await client.lookupTitles(movies(1, 1));
+    expire();
+    calls.length = 0;
+    await onLists(async () => {
+      const found = await client.lookupTitles(movies(1, 2));
+      expect([titleOf(found, 1), titleOf(found, 2)]).toEqual(["T1 v1", "T2 v2"]);
+      expect(calls).toEqual(["/movie/2"]);
+      // Where title 1 streams has expired too, so this waits for it, and refreshes its details on the way.
+      await client.attachProviderIds([...found.values()], "US");
+      expect(calls).toEqual(["/movie/2", "/movie/1"]);
+    });
+    await afterResponse();
+    expect(calls).toHaveLength(2); // the refresh finds title 1 fresh already
+  });
+
+  test("the three lists of one request share one fan-out, though after() runs its callbacks at once", async () => {
+    const { client, calls, peak, deferred, onLists, afterResponse, expire } = listsSetup();
+    const lists = [movies(1, 30), movies(101, 30), movies(201, 30)];
+    for (const ids of lists) await client.lookupTitles(ids);
+    expire();
+    calls.length = 0;
+    peak.requests = 0;
+    await onLists(() => Promise.all(lists.map((ids) => client.lookupTitles(ids))));
+    expect(deferred).toHaveLength(3); // one per lookup, never one per title
+    await afterResponse();
+    expect(calls).toHaveLength(90);
+    expect(peak.requests).toBe(TMDB_FANOUT_CONCURRENCY);
+  });
+
+  test("a refresh that fails is only a warning, and the copy still shows next time", async () => {
+    const { client, tmdb, onLists, afterResponse, expire } = listsSetup();
+    await client.lookupTitles(movies(1, 2));
+    expire();
+    tmdb.failing = true;
+    await onLists(() => client.lookupTitles(movies(1, 2)));
+    await quietly(afterResponse); // resolves
+    const again = await onLists(() => client.lookupTitles(movies(1, 2)));
+    expect([titleOf(again, 1), titleOf(again, 2)]).toEqual(["T1 v1", "T2 v1"]);
+  });
+
+  test("under a write deferrer too, the refresh's writes are handed on and land", async () => {
+    const writes: (() => Promise<void>)[] = [];
+    const { client, calls, onLists, afterResponse, expire } = listsSetup((write) => void writes.push(write));
+    const land = () => Promise.all(writes.splice(0).map((write) => write()));
+    await client.lookupTitles(movies(1, 2));
+    await land();
+    expire();
+    await onLists(() => client.lookupTitles(movies(1, 2)));
+    await afterResponse();
+    await land();
+    calls.length = 0;
+    expect(titleOf(await client.lookupTitles(movies(1, 2)), 1)).toBe("T1 v2");
+    expect(calls).toHaveLength(0);
+  });
 });
 
 describe("getWatchRegions", () => {

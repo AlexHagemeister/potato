@@ -10,20 +10,26 @@
 import type { ListSort } from "@/core/library";
 import { normalizeFilterChoice, toDeckFilters, type FilterChoice } from "@/core/filters";
 import { getAllLists, getListRows, listSortFor, normalizeListSorts, type ListRowsPage, type ListSorts } from "@/core/lists";
+import { withDeferredRefresh } from "@/core/tmdb";
 import type { ListStatus } from "@/core/types";
+import { deferAfterResponse } from "@/lib/after-response";
 import { run, type ActionResult } from "./saves";
 
 /** The filters for a choice from the client. Core cleans the choice, and the server's clock dates the era. */
 const filtersFrom = (choice: unknown) => toDeckFilters(normalizeFilterChoice(choice), new Date());
+
+/** Titles with expired details show their cached copy, and are refreshed after the response (issue 359). */
+const refreshLater = <T>(read: () => Promise<T>) => withDeferredRefresh(deferAfterResponse, read);
 
 /** The first page of every list under these filters, each in its own sort. Core checks the sorts (normalizeListSorts). */
 export async function loadListsAction(
   choice: FilterChoice,
   sorts: ListSorts,
 ): Promise<ActionResult<Record<ListStatus, ListRowsPage>>> {
-  return run((userId) => getAllLists(userId, { filters: filtersFrom(choice), sorts: normalizeListSorts(sorts) }), {
-    outage: "Couldn't load your lists. Try again.",
-  });
+  return run(
+    (userId) => refreshLater(() => getAllLists(userId, { filters: filtersFrom(choice), sorts: normalizeListSorts(sorts) })),
+    { outage: "Couldn't load your lists. Try again." },
+  );
 }
 
 /**
@@ -36,7 +42,8 @@ export async function loadMoreAction(
   choice: FilterChoice,
   sort: ListSort,
 ): Promise<ActionResult<ListRowsPage>> {
-  return run((userId) => getListRows(userId, status, { cursor, filters: filtersFrom(choice), sort: listSortFor(status, sort) }), {
-    outage: "Couldn't load more. Try again.",
-  });
+  return run(
+    (userId) => refreshLater(() => getListRows(userId, status, { cursor, filters: filtersFrom(choice), sort: listSortFor(status, sort) })),
+    { outage: "Couldn't load more. Try again." },
+  );
 }

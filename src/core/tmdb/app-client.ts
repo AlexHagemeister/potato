@@ -26,6 +26,26 @@ const deferWrite: DeferWrite = (write) => {
   return defer ? defer(write) : write();
 };
 
+/** The refresh deferrer for the work in progress, set by withDeferredRefresh. */
+const refreshDeferrers = new AsyncLocalStorage<DeferWrite>();
+
+/**
+ * Runs `work` with lookupTitles answering from expired copies and `defer` running their refresh (issue 359): the
+ * reads of the user's own lists hand it Next's after(), so a list opened after a week away shows at once. Only that
+ * refresh is deferred. A title with no copy is still fetched and written before lookupTitles answers, since the
+ * lists read it back in the same request (attachProviderIds).
+ *
+ * The refreshes run one after another, because after() starts its callbacks all at once and the three lists are three
+ * lookups: together they stay within one lookup's fan-out (TMDB_FANOUT_CONCURRENCY).
+ */
+export function withDeferredRefresh<T>(defer: DeferWrite, work: () => Promise<T>): Promise<T> {
+  let last = Promise.resolve();
+  return refreshDeferrers.run((refresh) => defer(() => (last = last.then(refresh))), work);
+}
+
+/** The app client's deferRefresh option. Exported for the tests. */
+export const currentRefreshDeferrer = (): DeferWrite | undefined => refreshDeferrers.getStore();
+
 /**
  * The app's TMDB client: environment token, Postgres cache (tmdb_cache), titles' facts in title_facts.
  * Created on first use. In a local dev run only, the dev seam can make chosen
@@ -47,8 +67,8 @@ function createAppClient(): TmdbClient {
     titles: process.env[DEV_UNKNOWN_PROVIDERS_VAR],
   });
   const facts = new PostgresTitleFactsStore();
-  if (!unknownTitles) return createTmdbClientFromEnv(cache, undefined, facts, deferWrite);
+  if (!unknownTitles) return createTmdbClientFromEnv(cache, undefined, facts, deferWrite, currentRefreshDeferrer);
   console.warn(`${DEV_UNKNOWN_PROVIDERS_VAR}: streaming availability is unknown for ${[...unknownTitles].join(", ")} (dev only)`);
   const seam = withUnknownProviders(unknownTitles, cache, (input, init) => fetch(input, init));
-  return createTmdbClientFromEnv(seam.cache, seam.fetch, facts, deferWrite);
+  return createTmdbClientFromEnv(seam.cache, seam.fetch, facts, deferWrite, currentRefreshDeferrer);
 }

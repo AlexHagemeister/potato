@@ -1,6 +1,8 @@
 import { filterChoiceFromParams, toDeckFilters } from "@/core/filters";
 import { getAllLists, listSortsFromParams } from "@/core/lists";
 import { getUserSettings } from "@/core/settings/user-settings";
+import { withDeferredRefresh } from "@/core/tmdb";
+import { deferAfterResponse } from "@/lib/after-response";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { SignedOutScreen } from "../_shell/signed-out";
 import { ListsScreen } from "./lists-screen";
@@ -22,7 +24,8 @@ export default async function ListsPage({ searchParams }: PageProps<"/lists">) {
   const sorts = listSortsFromParams(params);
 
   const [result, settings] = await Promise.all([
-    getAllLists(user.id, { filters: toDeckFilters(filters, new Date()), sorts }),
+    // Titles with expired details show their cached copy, and are refreshed after the response (issue 359).
+    withDeferredRefresh(deferAfterResponse, () => getAllLists(user.id, { filters: toDeckFilters(filters, new Date()), sorts })),
     getUserSettings(user.id),
   ]);
   // unknown_user: the session outlived the user row, as on Discover.
