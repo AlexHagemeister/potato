@@ -68,7 +68,10 @@ const friendsOnTitles = createFriendsOnTitles({ store: postgresFriendRatingStore
 /** Your friends' ratings and reviews of up to MAX_TITLES_PER_READ titles. See FriendsOnTitlesApi.getFriendsOnTitles. */
 export const getFriendsOnTitles = friendsOnTitles.getFriendsOnTitles;
 
-/** Display details from the TMDB module's cached lookup (CLAUDE.md rule 4): one batched read, no streaming refresh. */
+/**
+ * Display details from the TMDB module's cached lookup (CLAUDE.md rule 4): one batched read, no streaming refresh. The
+ * Watch together action puts it under withDeferredRefresh, so expired details show at once (issue 361).
+ */
 const sharedTitleLookup: SharedTitleLookup = async (refs) => {
   const found = await getTmdb().lookupTitles(refs);
   return new Map(

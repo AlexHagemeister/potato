@@ -4,6 +4,8 @@ import { findByLink, getFriendLists, getFriendSettings } from "@/core/friends";
 import { suggestUsername } from "@/core/friends/rule";
 import { listSortsFromParams } from "@/core/lists";
 import { getUserSettings } from "@/core/settings/user-settings";
+import { withDeferredRefresh } from "@/core/tmdb";
+import { deferAfterResponse } from "@/lib/after-response";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { SignedOutScreen } from "../../_shell/signed-out";
 import { FriendListsScreen } from "./friend-lists-screen";
@@ -34,7 +36,10 @@ export default async function FriendPage({ params, searchParams }: PageProps<"/f
   const sorts = listSortsFromParams(query);
 
   const [result, settings] = await Promise.all([
-    getFriendLists(user.id, username, { filters: toDeckFilters(filters, new Date()), sorts }),
+    // Titles with expired details show their cached copy, and are refreshed after the response (issues 359 and 361).
+    withDeferredRefresh(deferAfterResponse, () =>
+      getFriendLists(user.id, username, { filters: toDeckFilters(filters, new Date()), sorts }),
+    ),
     // The reader's own settings: "On my services" on a friend's list means the reader's services.
     getUserSettings(user.id),
   ]);

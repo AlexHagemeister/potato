@@ -31,8 +31,8 @@ const refreshDeferrers = new AsyncLocalStorage<DeferWrite>();
 
 /**
  * Runs `work` with lookupTitles answering from expired copies and `defer` running their refresh (issue 359): the
- * reads of the user's own lists hand it Next's after(), so a list opened after a week away shows at once. Only that
- * refresh is deferred. A title with no copy is still fetched and written before lookupTitles answers, since the
+ * reads of the user's own lists, a friend's lists, and Watch together (issue 361) hand it Next's after(), so a list
+ * opened after a week away shows at once. Only that refresh is deferred. A title with no copy is still fetched and written before lookupTitles answers, since the
  * lists read it back in the same request (attachProviderIds).
  *
  * The refreshes run one after another, because after() starts its callbacks all at once and the three lists are three
