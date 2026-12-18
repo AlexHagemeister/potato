@@ -498,8 +498,9 @@ export function createTmdbClient(options: TmdbClientOptions) {
    * the map, so one bad title does not sink the batch.
    *
    * Expired titles are refetched before it answers, except where a deferrer
-   * is in scope (the deferRefresh option, the user's own Lists): there it
-   * answers from their expired copies and refreshes them in one deferred run.
+   * is in scope (the deferRefresh option: Lists, a friend's lists, Watch
+   * together): there it answers from their expired copies and refreshes them
+   * in one deferred run.
    */
   function lookupTitles(ids: readonly TitleId[]): Promise<Map<string, DetailsCore>> {
     return readTitles(ids, options.deferRefresh?.());

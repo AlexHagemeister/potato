@@ -6,7 +6,9 @@ import { normalizeFilterChoice, toDeckFilters, type FilterChoice } from "@/core/
 import { getFriendListRows } from "@/core/friends";
 import type { ListSort } from "@/core/library/types";
 import type { ListRowsPage } from "@/core/lists";
+import { withDeferredRefresh } from "@/core/tmdb";
 import type { ListStatus } from "@/core/types";
+import { deferAfterResponse } from "@/lib/after-response";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 
 export type ActionResult<T> = { ok: true; value: T } | { ok: false; error: string; gone?: true };
@@ -27,12 +29,15 @@ export async function loadMoreFriendListAction(
   try {
     const user = await getCurrentUserForRequest();
     if (!user) return { ok: false, error: "You're signed out. Sign in again." };
-    const result = await getFriendListRows(user.id, friend?.username, status, {
-      key: friend?.key ?? null,
-      cursor,
-      filters: toDeckFilters(normalizeFilterChoice(choice), new Date()),
-      sort,
-    });
+    // Titles with expired details show their cached copy, and are refreshed after the response (issues 359 and 361).
+    const result = await withDeferredRefresh(deferAfterResponse, () =>
+      getFriendListRows(user.id, friend?.username, status, {
+        key: friend?.key ?? null,
+        cursor,
+        filters: toDeckFilters(normalizeFilterChoice(choice), new Date()),
+        sort,
+      }),
+    );
     if (result.ok) return result;
     if (result.error.code === "person_not_found") {
       return { ok: false, error: "These lists can't be shown anymore.", gone: true };
