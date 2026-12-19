@@ -2,13 +2,23 @@
 // every save, since a throw can follow a commit and the screen must read the lists again. A core refusal, answered by
 // its code, never does.
 
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+
+import * as realLibrary from "@/core/library";
 
 let answer: () => Promise<unknown> = async () => ({ ok: true, value: { previous: null, current: null } });
 
 mock.module("@/lib/current-user", () => ({
   getCurrentUserForRequest: async () => ({ id: "user-1" }),
 }));
+
+// Bun keeps a module mock for the whole run, and a mock that loads a module first fixes its export names (Bun 1.3.5). So the
+// real module is loaded first (the import above) and the mock only patches it, and it is put back after this file,
+// so no other test file gets this one's fakes or misses an export they lack (issue 363).
+const library = { ...realLibrary };
+afterAll(() => {
+  mock.module("@/core/library", () => library);
+});
 
 // The core exports the saves module imports. The real ones would reach the database.
 mock.module("@/core/library", () => ({

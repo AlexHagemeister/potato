@@ -2,7 +2,9 @@
 // A core refusal, answered by its code, comes out the same on every try and never does. And the Discover sort's
 // write id (issue 338): passed to core, and a sort its Undo beat to the server answered as expected, not a failure.
 
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+
+import * as realLibrary from "@/core/library";
 
 import type { CoreError } from "@/core/library";
 
@@ -14,6 +16,14 @@ let signedIn = true;
 mock.module("@/lib/current-user", () => ({
   getCurrentUserForRequest: async () => (signedIn ? { id: "user-1" } : null),
 }));
+
+// Bun keeps a module mock for the whole run, and a mock that loads a module first fixes its export names (Bun 1.3.5). So the
+// real module is loaded first (the import above) and the mock only patches it, and it is put back after this file,
+// so no other test file gets this one's fakes or misses an export they lack (issue 363).
+const library = { ...realLibrary };
+afterAll(() => {
+  mock.module("@/core/library", () => library);
+});
 
 // The core exports the saves module imports. The real ones would reach the database.
 mock.module("@/core/library", () => ({
