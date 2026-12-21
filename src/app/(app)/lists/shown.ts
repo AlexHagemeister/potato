@@ -125,8 +125,9 @@ export function seedShown(renderId: string, from: Shown) {
  * (issue 212). If no answer came, or the server's own fault stopped it, the phone can't tell whether the server took
  * it, so the save it undoes is forgotten, fresh renders show the title as the server read it, and the screen reads the
  * lists again (settle.ts). Any other later
- * save on the title writes a new `updatedAt`, so it never makes a render look older than it is: the save keeps
- * replaying, and the later save's own screen update moves the title on from where the replay left it (waiting for it
+ * save on the title writes a new `updatedAt`, or leaves the row as it is when the edit changes nothing (issue 38), so
+ * it never makes a render look older than it is: the save keeps replaying, and the later save's own screen update
+ * moves the title on from where the replay left it (waiting for it
  * too could leave the title on two lists, PR 158 re-check).
  */
 type Save = {

@@ -266,6 +266,20 @@ try {
   }
   check("a rating edit logs nothing new, its Undo keeps the row, and the Undo of a sheet's two Saves deletes it");
 
+  // 8b. The same with an edit that changes nothing (issue 38): its Undo keeps the sort's row, and the Undo of a sheet
+  //     whose second Save changed nothing deletes it.
+  {
+    const ref = title();
+    const seen = must(await library.markSeen(U.id, ref, { rating: 6 }, { deck: FOR_YOU }));
+    const same = must(await library.updateRatingReview(U.id, ref, { rating: 6, review: "" }, { rating: 6 }));
+    must(await library.restoreTitleState(U.id, ref, same));
+    assert.equal((await eventsOf(U.id, ref)).length, 1);
+    must(await library.restoreTitleState(U.id, ref, { previous: seen.previous, current: same.current }));
+    assert.equal(await rowOf(U.id, ref), null);
+    assert.equal((await eventsOf(U.id, ref)).length, 0);
+  }
+  check("an edit that changes nothing, and its Undo, leave the sort's row for the sheet's Undo to delete");
+
   // 9. A Skip whose time ran out comes back, is sorted again, and is undone: only the second sort's row goes.
   {
     const ref = title();

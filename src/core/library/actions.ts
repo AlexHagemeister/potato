@@ -26,7 +26,8 @@
 // the write's own lock, so undoWrite can undo it by naming the id, before the
 // write has answered, with neither the stale `previous` above nor a wait for
 // the answer. Every other write clears the id, so an Undo by id is a
-// compare-and-set too.
+// compare-and-set too. (An edit that changes nothing writes nothing, so it
+// leaves the id: updateRatingReview.)
 //
 // A write made from a Discover card (options.deck) also logs the sort to
 // deck_sort_events, as one more CTE of the same statement (issue 284), and an
@@ -47,6 +48,7 @@ import { getTitleState } from "./queries";
 import { recordFromJson, writeMarkFromJson } from "./rows";
 import {
   cardGuardFor,
+  changesNothing,
   columnsFor,
   planMove,
   planRatingReviewPatch,
@@ -85,7 +87,8 @@ function pk(userId: string, ref: TitleId): SQL {
  * Runs one write as a single statement that also returns the row as it was.
  * `write` is an insert, update, or delete on this title's row, ending in
  * `returning *`. Returns the row before (`before`) and what the write
- * returned (`written`, null when it touched no row).
+ * returned (`written`, null when it touched no row). An edit that changes
+ * nothing passes a select of the row instead (updateRatingReview).
  *
  * `also` is one more data-modifying CTE, written to run only when `up` returned
  * a row (logDeckSort, unlogDeckSorts). It is part of the same statement, so it
@@ -582,6 +585,12 @@ async function shownRefused(userId: string, ref: TitleId, before: TitleRecord | 
  * edit never overwrites a rating or review the user did not see. The check is
  * the same one removeRatingReview makes.
  *
+ * An edit that would leave the rating and review as they are (changesNothing)
+ * writes nothing (issue 38): updated_at stays, so the title keeps its place on
+ * the lists, and so does the row's write mark, since the row is still the one
+ * its last write left. It is checked against `shown` and refused the same way,
+ * and when it is not refused `previous` and `current` are both the row as it is.
+ *
  * The review's visibility stays as it is, with one exception: a review
  * written on a row that had none is a new review, so it takes
  * NEW_REVIEW_VISIBILITY. Changing the words of a review, changing the rating,
@@ -591,7 +600,7 @@ async function shownRefused(userId: string, ref: TitleId, before: TitleRecord | 
  * edit of the row its first Save wrote: an edit sent with the write id the
  * row holds keeps that id and the row from before it, so undoWrite of that
  * id still puts back the title as it was before the sheet's first Save, as
- * the sheet's Undo does today. An edit with no write id, or another one,
+ * the sheet's Undo does today. A changing edit with no write id, or another one,
  * clears the row's write mark, so no older write id can undo it.
  */
 export async function updateRatingReview(
@@ -630,10 +639,13 @@ export async function updateRatingReview(
             write_id = case when write_id = ${keepMarkOf} then write_id else null end`,
   );
   const { userId: u, ref: r } = ids.value;
+  const asShown = sql`${pk(u, r)} and ${seenAsShown(was.value)}`;
   const { before, written } = await withPrevious(
     u,
     r,
-    sql`update title_status set ${sql.join(sets, sql`, `)} where ${pk(u, r)} and ${seenAsShown(was.value)} returning *`,
+    changesNothing(planned.value, was.value)
+      ? sql`select * from title_status where ${asShown}`
+      : sql`update title_status set ${sql.join(sets, sql`, `)} where ${asShown} returning *`,
   );
   return written ? ok({ previous: before, current: written }) : shownRefused(u, r, before);
 }
