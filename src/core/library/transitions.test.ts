@@ -3,6 +3,7 @@ import { SKIP_DAYS } from "../deck/constants";
 import {
   ALLOWED_MOVES,
   cardGuardFor,
+  changesNothing,
   columnsFor,
   isAllowedMove,
   isChangedElsewhere,
@@ -197,6 +198,24 @@ describe("planRatingReviewPatch", () => {
     expect(planRatingReviewPatch({ rating: 0 })).toMatchObject({ ok: false, error: { code: "invalid_rating" } });
     expect(planRatingReviewPatch({ rating: 10.5 })).toMatchObject({ ok: false, error: { code: "invalid_rating" } });
     expect(planRatingReviewPatch({ rating: 10 })).toEqual({ ok: true, value: { rating: 10 } });
+  });
+});
+
+describe("changesNothing: an edit that would leave the row as it is (issue 38)", () => {
+  const shown = { rating: 6, review: "Shown." };
+
+  test("the same values, or fields left out", () => {
+    for (const patch of [{ rating: 6, review: "Shown." }, { rating: 6 }, { review: "Shown." }]) {
+      expect(changesNothing(patch, shown)).toBe(true);
+    }
+    expect(changesNothing({ rating: 6, review: null }, { rating: 6, review: null })).toBe(true);
+  });
+
+  test("any other rating or review is a change, spaces and a cleared review included", () => {
+    for (const patch of [{ rating: 6.5 }, { rating: 6.5, review: "Shown." }, { rating: 6, review: "Shown. " }, { review: null }]) {
+      expect(changesNothing(patch, shown)).toBe(false);
+    }
+    expect(changesNothing({ review: "New." }, { rating: 6, review: null })).toBe(false);
   });
 });
 

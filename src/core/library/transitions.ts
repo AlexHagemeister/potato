@@ -209,3 +209,15 @@ export function planRatingReviewPatch(patch: unknown): Result<PatchColumns> {
   if (out.rating === undefined && !("review" in out)) return fail({ code: "empty_patch" });
   return ok(out);
 }
+
+/**
+ * Whether a planned edit would leave the rating and review as they are (issue 38). An absent field is unchanged, and
+ * a blank review was already planned as none. `shown` is what the caller showed (planShownRatingReview): the edit goes
+ * ahead only while the row holds exactly that, so comparing with it is comparing with the stored row.
+ */
+export function changesNothing(patch: PatchColumns, shown: { rating: number; review: string | null }): boolean {
+  return (
+    (patch.rating === undefined || patch.rating === shown.rating) &&
+    (patch.review === undefined || patch.review === shown.review)
+  );
+}

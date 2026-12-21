@@ -1551,6 +1551,61 @@ try {
     assert.equal(code(await lib.undoWrite(A, ref3, id3)), "wrong_state");
   });
 
+  await check("an edit that changes nothing leaves the row exactly as it was, updated_at and write mark included (issue 38)", async () => {
+    const rows: { seen: { rating: number; review?: string }; patches: { rating?: number; review?: string | null }[] }[] = [
+      // Lists sends both fields, and "" when there is no review.
+      { seen: { rating: 6 }, patches: [{ rating: 6, review: "" }, { rating: 6, review: null }, { review: "  " }, { rating: 6 }] },
+      { seen: { rating: 6, review: "Same." }, patches: [{ rating: 6, review: "Same." }, { review: "Same." }, { rating: 6 }] },
+    ];
+    for (const { seen, patches } of rows) {
+      const ref = fresh();
+      const id = wid();
+      unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
+      const start = await state(A, ref);
+      unwrap(await lib.markSeen(A, ref, seen, { now: tick(), writeId: id }));
+      const before = await state(A, ref);
+      const mark = await markOf(A, ref);
+      for (const patch of patches) {
+        const label = JSON.stringify(patch);
+        const r = unwrap(await lib.updateRatingReview(A, ref, patch, seen, { now: tick() }));
+        assert.deepEqual(await state(A, ref), before, `${label}: the row is as it was`);
+        assert.deepEqual(r, { previous: before, current: before }, `${label}: the answer says nothing changed`);
+        assert.deepEqual(await markOf(A, ref), mark, `${label}: the write mark is as it was`);
+      }
+      // Nothing was written after the sort, so its Undo by write id still works.
+      unwrap(await lib.undoWrite(A, ref, id));
+      assert.deepEqual(await state(A, ref), start);
+      // The Undo the screen offers after such an edit leaves the rating as it was.
+      const ref2 = fresh();
+      unwrap(await lib.markSeen(A, ref2, seen, { now: tick() }));
+      await actThenUndo(ref2, () => lib.updateRatingReview(A, ref2, patches[0], seen, { now: tick() }));
+    }
+  });
+
+  await check("an unchanged edit from a stale sheet is still refused, changing nothing (issues 38 and 103)", async () => {
+    const shown = { rating: 4, review: "Shown." };
+    const elsewhere: [string, (ref: TitleId) => Promise<unknown>, object][] = [
+      ["edited", (ref) => lib.updateRatingReview(A, ref, { rating: 5 }, shown, { now: tick() }), { code: "stale_value", status: "seen" }],
+      ["removed", (ref) => lib.removeRatingReview(A, ref, shown), { code: "not_found" }],
+      [
+        "moved",
+        async (ref) => {
+          unwrap(await lib.removeRatingReview(A, ref, shown));
+          unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
+        },
+        { code: "wrong_state", status: "watchlist", expected: ["seen"] },
+      ],
+    ];
+    for (const [name, change, error] of elsewhere) {
+      const ref = fresh();
+      unwrap(await lib.markSeen(A, ref, shown, { now: tick() }));
+      await change(ref);
+      const now = await state(A, ref);
+      assert.deepEqual(await lib.updateRatingReview(A, ref, shown, shown, { now: tick() }), { ok: false, error }, name);
+      assert.deepEqual(await state(A, ref), now, name);
+    }
+  });
+
   await check("the Seen it sheet's second Save, sent with the sort's write id, is undone with the sort", async () => {
     const ref = fresh();
     unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
