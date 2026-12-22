@@ -426,7 +426,10 @@ async function cardAction(
     );
     // The row the write replaced is the one its own lock read (the write mark), not the statement's snapshot.
     if (written) return ok({ previous: mark ? mark.previous : before, current: written });
-    if (!claimed) return writeIdTaken(u, r, writeId!, guard);
+    if (!claimed) {
+      const expected = guard === "on_no_list" ? [] : [...REPLACEABLE];
+      return writeIdTaken(u, r, writeId!, (row) => (row?.status === "seen" ? fail(seenRefused()) : conflict(row, expected)));
+    }
     // No row back means the guard refused the row it locked. Under REPLACEABLE that can only be a Seen row. A refused
     // write gives its id back, so the same tap sent again (a retry the refusal invites) writes when the title allows.
     if (writeId !== null) await releaseWriteId(u, writeId);
@@ -467,9 +470,14 @@ const WRITE_ID_OTHER_TITLE = "this write id was used for another title";
  *   still stand, so this finishes the restore first, and write_undone stays true;
  * - the same write sent again (a retry whose first send landed): the first send's answer, read back from the row,
  *   while the row is still the one that write left. If a later write has replaced it since, the refusal for the row
- *   now (wrong_state, or not_found on no list), and nothing is written: the tap already landed once.
+ *   now (`refuse`), and nothing is written: the tap already landed once.
  */
-async function writeIdTaken(userId: string, ref: TitleId, writeId: string, guard: CardGuard): Promise<Outcome> {
+async function writeIdTaken(
+  userId: string,
+  ref: TitleId,
+  writeId: string,
+  refuse: (row: TitleRecord | null) => Outcome,
+): Promise<Outcome> {
   const used = await readWriteId(userId, writeId);
   if (used && !sameTitle(used.ref, ref)) return fail({ code: "invalid_write_id", message: WRITE_ID_OTHER_TITLE });
   if (used?.undone) {
@@ -478,8 +486,7 @@ async function writeIdTaken(userId: string, ref: TitleId, writeId: string, guard
   }
   const now = await getTitleMarked(userId, ref);
   if (now.record && now.mark?.writeId === writeId) return ok({ previous: now.mark.previous, current: now.record });
-  if (now.record?.status === "seen") return fail(seenRefused());
-  return conflict(now.record, guard === "on_no_list" ? [] : [...REPLACEABLE]);
+  return refuse(now.record);
 }
 
 /** The title's row as it is now, with its write mark. */
@@ -544,14 +551,33 @@ export function markSeen(
  * Runs an UPDATE guarded on the row's status and turns "no row changed" into not_found or wrong_state, worded from
  * the row as it is now (rowNow). If the title left `expected` and came back to it between the statement and that
  * read, the result is wrong_state with `expected` as its status: true of the row now, and trying again would work.
+ *
+ * With a write id (issue 366) it claims the id as a card write does (claimWriteId), updates only when the claim
+ * did, and marks the row with the id and the row it replaced. The same write sent again answers as the first send
+ * did (writeIdTaken), and a refused one gives its id back. Without one it clears the mark. `set` sets neither.
  */
-async function guardedUpdate(userId: string, ref: TitleId, expected: TitleRecord["status"], set: SQL): Promise<Outcome> {
-  const { before, written } = await withPrevious(
+async function guardedUpdate(
+  userId: string,
+  ref: TitleId,
+  expected: TitleRecord["status"],
+  set: SQL,
+  writeId: string | null = null,
+): Promise<Outcome> {
+  const claim = writeId === null ? null : claimWriteId(userId, ref, writeId, new Date());
+  const { before, written, claimed, mark } = await withPrevious(
     userId,
     ref,
-    sql`update title_status set ${set} where ${pk(userId, ref)} and status = ${expected} returning *`,
+    sql`update title_status as t set ${set}, ${writeId === null ? CLEAR_WRITE_MARK : writeMarkSet(writeId)}
+        where ${pk(userId, ref)} and status = ${expected}${claim === null ? sql`` : sql` and exists (select 1 from claim)`}
+        returning *`,
+    null,
+    claim,
   );
-  return written ? ok({ previous: before, current: written }) : conflict(await rowNow(userId, ref, before), [expected]);
+  if (written) return ok({ previous: mark ? mark.previous : before, current: written });
+  const refuse = (row: TitleRecord | null) => conflict(row, [expected]);
+  if (!claimed) return writeIdTaken(userId, ref, writeId!, refuse);
+  if (writeId !== null) await releaseWriteId(userId, writeId);
+  return refuse(await rowNow(userId, ref, before));
 }
 
 /** A SQL condition: the row is Seen with exactly the rating and review the caller showed, compared as stored. */
@@ -654,23 +680,33 @@ export async function updateRatingReview(
  * A Lists-tab move: Watchlist to Seen (with a rating), or Passed to Watchlist.
  * The title must be on the `from` list now. Otherwise nothing changes and the
  * result says where it is (wrong_state) or that it is on no list (not_found).
+ *
+ * `writeId` (issue 366) is for the Watchlist to Seen sheet: a Save sent again
+ * with the id of one that landed with no answer gets that save's answer, so
+ * `previous` is still the Watchlist row and the sheet's Undo puts it back.
  */
 export async function moveTitle(
   userId: string,
   ref: TitleId,
   move: MoveRequest,
-  options: ActionOptions = {},
+  options: ActionOptions & WriteIdOptions = {},
 ): Promise<Outcome> {
   const ids = checkIds(userId, ref);
   if (!ids.ok) return ids;
   const planned = planMove(move);
   if (!planned.ok) return planned;
+  let writeId: string | null = null;
+  if (options.writeId !== undefined) {
+    const id = validateWriteId(options.writeId);
+    if (!id.ok) return id;
+    writeId = id.value;
+  }
   const now = options.now ?? new Date();
   const c = planned.value.columns;
   const set = sql`status = ${c.status}, rating = ${c.rating}, review = ${c.review},
     review_visibility = coalesce(${c.reviewVisibility}::text, review_visibility),
-    skip_until = ${iso(c.skipUntil)}, updated_at = ${now.toISOString()}, ${CLEAR_WRITE_MARK}`;
-  return guardedUpdate(ids.value.userId, ids.value.ref, planned.value.from, set);
+    skip_until = ${iso(c.skipUntil)}, updated_at = ${now.toISOString()}`;
+  return guardedUpdate(ids.value.userId, ids.value.ref, planned.value.from, set, writeId);
 }
 
 /**

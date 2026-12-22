@@ -103,7 +103,7 @@ export interface DeckOptions {
   deck?: DeckSortContext;
 }
 
-/** The option a card write that can be undone by its id takes (issue 337). */
+/** The option a card write that can be undone by its id takes (issue 337), and a Lists move to Seen (issue 366). */
 export interface WriteIdOptions {
   /**
    * The client's own id for this write, made when the button is tapped (a random UUID: 1 to 64 letters, digits,
@@ -113,6 +113,9 @@ export interface WriteIdOptions {
    * meanwhile (write_undone). A send its guard refused gives its id back, so the same tap may be sent again with
    * the same id. Send neither the write nor its Undo later than WRITE_ID_TTL_DAYS after the tap (library/actions.ts).
    * Left out, the write can be undone only by its outcome (restoreTitleState).
+   *
+   * A Seen it or Watchlist-to-Seen sheet sends one id with each of its Saves (issue 366): a Save sent after one that
+   * landed with no answer gets that one's answer, whatever rating it carries, and the sheet edits the row from there.
    */
   writeId?: string;
 }

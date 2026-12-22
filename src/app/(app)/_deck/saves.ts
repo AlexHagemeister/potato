@@ -244,16 +244,19 @@ export async function sortDeckCardAction(
 
 /**
  * Seen it, with the rating and the optional review. Core validates both. On a Discover card `deck` is the deck it was
- * dealt from, which core logs the sort with (issue 284). A title card sends none, and nothing is logged.
+ * dealt from, which core logs the sort with (issue 284). A title card sends none, and nothing is logged. `writeId` is
+ * the sheet's own id (issue 366): a Save sent again after one that landed with no answer gets that one's answer.
  */
 export async function markSeenAction(
   ref: TitleId,
   rating: number,
   review: string | null,
   deck?: DeckSortContext,
+  writeId?: string,
 ): Promise<DeckActionResult> {
   const typed = typeof review === "string" && review.trim() !== "";
-  return run((userId) => markSeen(userId, ref, { rating, review }, { deck }), {
+  const options = { deck, ...(writeId === undefined ? {} : { writeId }) };
+  return run((userId) => markSeen(userId, ref, { rating, review }, options), {
     ref,
     stale: () => (typed ? STALE_SEEN_TYPED : STALE_SEEN),
     readCurrent: true,

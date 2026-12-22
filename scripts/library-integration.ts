@@ -1786,6 +1786,41 @@ try {
     assert.deepEqual(await state(A, ref2), seen);
   });
 
+  await check("a Watchlist-to-Seen move sent again with its write id answers as the first did; its Undo goes back to the Watchlist (issue 366)", async () => {
+    const ref = fresh();
+    unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
+    const watchlist = await state(A, ref);
+    const id = wid();
+    const move = { from: "watchlist", to: "seen", rating: 7, review: "" } as const;
+    const first = unwrap(await lib.moveTitle(A, ref, move, { now: tick(), writeId: id }));
+    assert.deepEqual(first.previous, watchlist);
+    // Its answer was lost. The sheet's next Save, another rating, sent with the same id: the first send's answer, and
+    // nothing written.
+    const again = unwrap(await lib.moveTitle(A, ref, { ...move, rating: 9 }, { now: tick(), writeId: id }));
+    assert.deepEqual(again, first);
+    assert.deepEqual(await state(A, ref), first.current);
+    // The sheet edits that row. The Undo of previous (the Watchlist row) and the edit's row puts the Watchlist back.
+    const edit = unwrap(await lib.updateRatingReview(A, ref, { rating: 9, review: "" }, { rating: 7, review: null }, { now: tick() }));
+    unwrap(await lib.restoreTitleState(A, ref, { previous: again.previous, current: edit.current }));
+    assert.deepEqual(await state(A, ref), watchlist);
+    // A move its guard refused gives its id back, and a different id finds the title Seen and is refused.
+    const ref2 = fresh();
+    const id2 = wid();
+    assert.equal(code(await lib.moveTitle(A, ref2, move, { now: tick(), writeId: id2 })), "not_found");
+    assert.equal(await writeIdRows(A, id2), 0);
+    unwrap(await lib.watchlistTitle(A, ref2, { now: tick() }));
+    unwrap(await lib.moveTitle(A, ref2, move, { now: tick(), writeId: id2 }));
+    assert.deepEqual(await lib.moveTitle(A, ref2, move, { now: tick(), writeId: wid() }), {
+      ok: false,
+      error: { code: "wrong_state", status: "seen", expected: ["watchlist"] },
+    });
+    // A move with no write id clears the mark, as before.
+    const ref3 = fresh();
+    unwrap(await lib.watchlistTitle(A, ref3, { now: tick() }));
+    unwrap(await lib.moveTitle(A, ref3, move, { now: tick() }));
+    assert.deepEqual(await markOf(A, ref3), { write_id: null, write_previous: null });
+  });
+
   await check("a sort sent again after a half-done Undo finishes the Undo before it answers write_undone", async () => {
     const ref = fresh();
     unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));

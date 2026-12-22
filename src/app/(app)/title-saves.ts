@@ -33,6 +33,7 @@ import { boundedSaves } from "@/core/bounded-saves";
 import { orderedSaves, type SendAgain } from "@/core/ordered-saves";
 import { formatTitleKey } from "@/core/title-id";
 import type { TitleId } from "@/core/types";
+import { newWriteId } from "@/core/write-id";
 import { postSave, SAVE_LIMIT_MS } from "@/lib/post-save";
 import type { DeckActionResult, SortKind } from "./_deck/saves";
 import type { ActionResult } from "./lists/saves";
@@ -246,9 +247,13 @@ const askedHere = new Map<string, RatingReview[]>();
  * A first save that was refused changes nothing: the next is judged against the title as the sheet opened on it.
  *
  * Two cases the page cannot know ahead: an earlier save got no answer at all, or the page was hidden and this save
- * left ahead of it (ordered-saves' flush). Then this save is sent as `first`, and if it is refused because the title
- * is Seen with exactly what an earlier Save on this page asked for, that save landed: this one is sent once more, as
- * an edit of that row. A row with any other rating or review is a change made somewhere else, and the refusal stands.
+ * left ahead of it (ordered-saves' flush). Then this save is sent as `first`. Seen it sends it with the sheet's own
+ * write id (issue 366), the same on each of its Saves, so when the earlier one landed core answers with that save's
+ * own answer: `previous` is the row from before it, and `current` its row. If that row is what an earlier Save on
+ * this page asked for and not this one, this one is sent once more, as an edit of it. Without a write id (a sheet
+ * opened again), or when the row has since changed, the save is refused instead, and if the title is Seen with
+ * exactly what an earlier Save on this page asked for, this one is sent once more as an edit of that row. A row with
+ * any other rating or review is a change made somewhere else, and the refusal stands.
  *
  * The answer's `previous` is the row from before the sheet's first save that landed, so the Undo after a sheet's
  * second Save undoes what the sheet did, as it does after one Save.
@@ -256,10 +261,12 @@ const askedHere = new Map<string, RatingReview[]>();
 function ratingSheet<R>(
   title: TitleId,
   signature: string,
-  first: (rating: number, review: string) => SheetRequest,
+  first: (rating: number, review: string, writeId: string) => SheetRequest,
   give: (answer: SheetAnswer) => R,
 ): SheetSaves<R> {
   const key = formatTitleKey(title);
+  /** This sheet's write id, sent with each of its Saves as `first`. */
+  const writeId = newWriteId();
   /** The Seen row this sheet's latest save left, once one has landed. */
   let landed: RatingReview | null = null;
   /** The row from before this sheet's first save that landed. Undefined until one has. */
@@ -271,7 +278,16 @@ function ratingSheet<R>(
     const asked: RatingReview = { rating, review };
     const earlier = askedHere.get(key) ?? [];
     askedHere.set(key, [...earlier, asked]);
-    let answer = await post(landed ? editRequest(title, rating, review, landed) : first(rating, review));
+    let answer = await post(landed ? editRequest(title, rating, review, landed) : first(rating, review, writeId));
+    if (!landed && answer?.ok) {
+      // Core answered with an earlier Save's own answer (its write id): that Save landed, and this one wrote nothing.
+      const row = answer.outcome.current;
+      if (row && row.rating !== null && !isRowAsked(row, asked) && earlier.some((a) => isRowAsked(row, a))) {
+        if (before === undefined) before = answer.outcome.previous;
+        landed = { rating: row.rating, review: row.review };
+        answer = await post(editRequest(title, rating, review, landed));
+      }
+    }
     if (!landed && answer && !answer.ok && answer.stale) {
       const row = answer.current;
       if (row && row.rating !== null && earlier.some((a) => isRowAsked(row, a))) {
@@ -319,9 +335,9 @@ export const seenSheet = (title: TitleId, deck?: DeckSortContext): SheetSaves<De
   ratingSheet(
     title,
     `seen ${formatTitleKey(title)}`,
-    (rating, review) => ({
+    (rating, review, writeId) => ({
       path: "/api/deck/seen",
-      body: { title, rating, review: review === "" ? null : review, ...(deck ? { deck } : {}) },
+      body: { title, rating, review: review === "" ? null : review, ...(deck ? { deck } : {}), writeId },
       read: readDeckResult,
     }),
     (answer) => answer,
@@ -332,7 +348,7 @@ export const listsSeenSheet = (title: TitleId): SheetSaves<ActionResult<ActionOu
   ratingSheet(
     title,
     `lists seen ${formatTitleKey(title)}`,
-    (rating, review) => ({ path: "/api/lists/seen", body: { title, rating, review }, read: readListsAsSheet }),
+    (rating, review, writeId) => ({ path: "/api/lists/seen", body: { title, rating, review, writeId }, read: readListsAsSheet }),
     asLists,
   );
 
