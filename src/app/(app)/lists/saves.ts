@@ -151,10 +151,19 @@ export async function run<T>(
   }
 }
 
-/** Watchlist to Seen, with a rating and an optional review. A blank review saves none. */
-export async function markSeenAction(ref: TitleId, rating: number, review: string): Promise<ActionResult<ActionOutcome>> {
+/**
+ * Watchlist to Seen, with a rating and an optional review. A blank review saves none. `writeId` is the sheet's own
+ * id (issue 366): a Save sent again after one that landed with no answer gets that one's answer.
+ */
+export async function markSeenAction(
+  ref: TitleId,
+  rating: number,
+  review: string,
+  writeId?: string,
+): Promise<ActionResult<ActionOutcome>> {
   const typed = typedReview(review);
-  return run((userId) => moveTitle(userId, ref, { from: "watchlist", to: "seen", rating, review }), {
+  const options = writeId === undefined ? {} : { writeId };
+  return run((userId) => moveTitle(userId, ref, { from: "watchlist", to: "seen", rating, review }, options), {
     stale: { ref, message: (current) => markSeenRefused(current, typed) },
   });
 }

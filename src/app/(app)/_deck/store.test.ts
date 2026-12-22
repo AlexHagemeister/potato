@@ -235,7 +235,13 @@ describe("a sort is sent with the deck its card was dealt from (issue 284)", () 
     seenAnswer = async () => ({ ok: true, outcome: { previous: null, current: row(101, { status: "seen", rating: 9, review: null }) } });
     expect(await store.markCardSeen(onScreen(), 9, null)).toBeNull();
     expect(seenBodies).toEqual([
-      { title: { mediaType: "movie", tmdbId: 101 }, rating: 9, review: null, deck: { mode: DEFAULT_DECK_CHOICE.mode, source: "popular" } },
+      {
+        title: { mediaType: "movie", tmdbId: 101 },
+        rating: 9,
+        review: null,
+        deck: { mode: DEFAULT_DECK_CHOICE.mode, source: "popular" },
+        writeId: expect.any(String),
+      },
     ]);
   });
 
