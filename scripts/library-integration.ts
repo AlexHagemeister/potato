@@ -1814,6 +1814,9 @@ try {
       ok: false,
       error: { code: "wrong_state", status: "seen", expected: ["watchlist"] },
     });
+    const ref3Ghost = fresh();
+    // An unknown user is unknown_user, with a write id (its claim) as without one it is not_found.
+    assert.equal(code(await lib.moveTitle(GHOST, ref3Ghost, move, { now: tick(), writeId: wid() })), "unknown_user");
     // A move with no write id clears the mark, as before.
     const ref3 = fresh();
     unwrap(await lib.watchlistTitle(A, ref3, { now: tick() }));

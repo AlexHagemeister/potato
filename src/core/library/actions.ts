@@ -706,7 +706,7 @@ export async function moveTitle(
   const set = sql`status = ${c.status}, rating = ${c.rating}, review = ${c.review},
     review_visibility = coalesce(${c.reviewVisibility}::text, review_visibility),
     skip_until = ${iso(c.skipUntil)}, updated_at = ${now.toISOString()}`;
-  return guardedUpdate(ids.value.userId, ids.value.ref, planned.value.from, set, writeId);
+  return guardUser(() => guardedUpdate(ids.value.userId, ids.value.ref, planned.value.from, set, writeId));
 }
 
 /**

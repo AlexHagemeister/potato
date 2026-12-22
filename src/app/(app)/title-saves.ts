@@ -230,9 +230,10 @@ export function isRowAsked(row: TitleRecord | null | undefined, asked: RatingRev
 /**
  * What this page's rating sheets asked for each title, for every Save whose answer is not in yet, or never came. A
  * later Save refused because the title is Seen with exactly one of these was beaten by this page's own save, not by
- * a change made somewhere else. Each carries its sheet's write id, which a sheet opened later on the title sends too.
+ * a change made somewhere else. Each carries its sheet's write id while no Save sent with it has had an answer: a
+ * sheet opened later on the title sends that id too.
  */
-const askedHere = new Map<string, (RatingReview & { writeId: string })[]>();
+const askedHere = new Map<string, (RatingReview & { writeId?: string })[]>();
 
 /**
  * One open rating sheet's saves (issue 41: the sheet gives its Save button back when a save has no answer in time,
@@ -250,7 +251,9 @@ const askedHere = new Map<string, (RatingReview & { writeId: string })[]>();
  * left ahead of it (ordered-saves' flush). Then this save is sent as `first`. Seen it sends it with the sheet's own
  * write id (issue 366), the same on each of its Saves, so when the earlier one landed core answers with that save's
  * own answer: `previous` is the row from before it, and `current` its row. A sheet opened again after a Save with no
- * answer sends that Save's write id, for the same reason. If that row is what an earlier Save on this page asked for
+ * answer sends that Save's write id, for the same reason. Once a Save sent with an id has any answer, the id is spent:
+ * no later sheet takes it, and this sheet takes a new one for its next first Save. When an id a sheet took from an
+ * earlier one is refused, that Save is no longer the title's last write, so this one is sent again with a new id. If that row is what an earlier Save on this page asked for
  * and not this one, this one is sent once more, as an edit of it. When the row has changed since, the save is
  * refused instead, and if the title is Seen with exactly what an earlier Save on this page asked for, this one is
  * sent once more as an edit of that row. A row with any other rating or review is a change made somewhere else, and
@@ -266,8 +269,14 @@ function ratingSheet<R>(
   give: (answer: SheetAnswer) => R,
 ): SheetSaves<R> {
   const key = formatTitleKey(title);
-  /** This sheet's write id, sent with each of its Saves as `first`: an unanswered earlier Save's on this page, or a new one. */
+  /** This sheet's write id, sent with its Saves as `first`: an unanswered earlier Save's on this page, or a new one. */
   let writeId: string | undefined;
+
+  /** A Save sent with `id` had an answer: what became of it is known, so no sheet sends the id again. */
+  function spend(id: string) {
+    for (const a of askedHere.get(key) ?? []) if (a.writeId === id) delete a.writeId;
+    if (writeId === id) writeId = undefined;
+  }
   /** The Seen row this sheet's latest save left, once one has landed. */
   let landed: RatingReview | null = null;
   /** The row from before this sheet's first save that landed. Undefined until one has. */
@@ -277,10 +286,20 @@ function ratingSheet<R>(
 
   async function send(rating: number, review: string): Promise<SheetAnswer | null> {
     const earlier = askedHere.get(key) ?? [];
-    writeId ??= earlier.at(-1)?.writeId ?? newWriteId();
-    const asked = { rating, review, writeId };
+    const inherited = writeId === undefined ? earlier.findLast((a) => a.writeId !== undefined)?.writeId : undefined;
+    writeId ??= inherited ?? newWriteId();
+    const asked: RatingReview & { writeId?: string } = { rating, review, writeId };
     askedHere.set(key, [...earlier, asked]);
+    const sentId = landed ? undefined : writeId;
     let answer = await post(landed ? editRequest(title, rating, review, landed) : first(rating, review, writeId));
+    if (sentId !== undefined && answer !== null) {
+      spend(sentId);
+      if (!answer.ok && sentId === inherited) {
+        writeId = asked.writeId = newWriteId();
+        answer = await post(first(rating, review, writeId));
+        if (answer !== null) spend(writeId);
+      }
+    }
     if (!landed && answer?.ok) {
       // Core answered with an earlier Save's own answer (its write id): that Save landed, and this one wrote nothing.
       const row = answer.outcome.current;
