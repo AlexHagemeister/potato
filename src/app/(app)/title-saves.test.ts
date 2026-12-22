@@ -455,6 +455,38 @@ describe("sending", () => {
         expect(outcome?.previous).toEqual(opened);
         expect(outcome?.current).toMatchObject({ status: "seen", rating: 9, review: "Better on a second look." });
       });
+
+      test("a sheet opened again sends the unanswered Save's write id, so its Undo goes back to before the first sheet", async () => {
+        const sent = stubFetch();
+        const title = { mediaType: "movie", tmdbId: path === "/api/lists/seen" ? 9116 : 9117 } as const;
+        const core = fakeCore(sent);
+        const first = open(title).save(7, "").send();
+        await core(0, "drop");
+        await first;
+        const again = open(title).save(7, "").send();
+        expect((sent[1].body as { writeId: string }).writeId).toBe((sent[0].body as { writeId: string }).writeId);
+        await core(1);
+        expect(sent).toHaveLength(2);
+        expect(outcomeOf(await again)?.previous).toEqual(opened);
+      });
+
+      test("a first Save that reaches core after a later one the hidden page sent ahead of it never writes over it", async () => {
+        const sent = stubFetch();
+        const title = { mediaType: "movie", tmdbId: path === "/api/lists/seen" ? 9114 : 9115 } as const;
+        const core = fakeCore(sent);
+        const sheet = open(title);
+        const first = sheet.save(7, "").send();
+        const second = sheet.save(9, "").send();
+        sendWaitingSaves();
+        // The later Save lands first, and its answer is lost. The first gets the later one's answer, and stops there.
+        await core(1, "drop");
+        await core(0);
+        expect(sent).toHaveLength(2);
+        expect(await second).toBeNull();
+        const outcome = outcomeOf(await first);
+        expect(outcome?.previous).toEqual(opened);
+        expect(outcome?.current).toMatchObject({ rating: 9 });
+      });
     });
 
     test("isRowAsked: a Seen row with the rating asked and the review as core stores it", () => {
