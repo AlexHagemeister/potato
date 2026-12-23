@@ -177,16 +177,19 @@ export async function addToWatchlistAction(ref: TitleId): Promise<ActionResult<A
 /**
  * Edits a Seen title's rating and review. A blank review clears it. `shown` is the rating and review the sheet
  * opened with: core saves the edit only while the title still has exactly those (issue 103), so a sheet left open
- * never overwrites a rating or review written elsewhere since.
+ * never overwrites a rating or review written elsewhere since. `writeId` is the sheet's own id (issue 368): a Save
+ * sent again after one that landed with no answer gets that one's answer.
  */
 export async function editRatingAction(
   ref: TitleId,
   rating: number,
   review: string,
   shown: { rating: number; review: string | null },
+  writeId?: string,
 ): Promise<ActionResult<ActionOutcome>> {
   const typed = typedReview(review);
-  return run(async (userId) => tellFriendsOfSave(userId, ref, await updateRatingReview(userId, ref, { rating, review }, shown)), {
+  const options = writeId === undefined ? {} : { writeId };
+  return run(async (userId) => tellFriendsOfSave(userId, ref, await updateRatingReview(userId, ref, { rating, review }, shown, options)), {
     stale: { ref, message: (current) => editRefused(current, typed) },
   });
 }

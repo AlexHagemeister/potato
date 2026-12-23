@@ -1611,21 +1611,27 @@ try {
     unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
     const before = await state(A, ref);
     const id = wid();
-    unwrap(await lib.markSeen(A, ref, { rating: 6, review: "First." }, { now: tick(), writeId: id }));
+    const sort = unwrap(await lib.markSeen(A, ref, { rating: 6, review: "First." }, { now: tick(), writeId: id }));
     const edit = unwrap(
       await lib.updateRatingReview(A, ref, { rating: 8, review: "Second." }, { rating: 6, review: "First." }, { now: tick(), writeId: id }),
     );
+    // It is an edit, not the sort's answer sent again (issue 368): it wrote, and its previous is the row it replaced.
+    assert.deepEqual([edit.current?.rating, edit.current?.review], [8, "Second."]);
+    assert.deepEqual(edit.previous, sort.current);
     assert.equal((await markOf(A, ref))?.write_id, id, "the edit keeps the sort's write id");
     const undone = unwrap(await lib.undoWrite(A, ref, id));
     assert.deepEqual(undone.previous, edit.current);
     assert.deepEqual(await state(A, ref), before, "back to the Watchlist row from before the first Save");
-    // An edit naming a write id the row doesn't hold clears the mark instead.
+    // An edit naming a new write id marks the row with that id instead (issue 368), so the sort's id no longer
+    // undoes it.
     const ref2 = fresh();
     const id2 = wid();
-    unwrap(await lib.markSeen(A, ref2, { rating: 6 }, { now: tick(), writeId: id2 }));
-    unwrap(await lib.updateRatingReview(A, ref2, { rating: 8 }, { rating: 6 }, { now: tick(), writeId: wid() }));
-    assert.deepEqual(await markOf(A, ref2), { write_id: null, write_previous: null });
+    const seen2 = unwrap(await lib.markSeen(A, ref2, { rating: 6 }, { now: tick(), writeId: id2 }));
+    const id3 = wid();
+    unwrap(await lib.updateRatingReview(A, ref2, { rating: 8 }, { rating: 6 }, { now: tick(), writeId: id3 }));
+    assert.equal((await markOf(A, ref2))?.write_id, id3);
     assert.equal(code(await lib.undoWrite(A, ref2, id2)), "wrong_state");
+    assert.deepEqual(unwrap(await lib.undoWrite(A, ref2, id3)).current, seen2.current, "the edit's own id undoes the edit");
   });
 
   await check("two Undos of one write: one puts the title back, the other answers with no change", async () => {
@@ -1822,6 +1828,51 @@ try {
     unwrap(await lib.watchlistTitle(A, ref3, { now: tick() }));
     unwrap(await lib.moveTitle(A, ref3, move, { now: tick() }));
     assert.deepEqual(await markOf(A, ref3), { write_id: null, write_previous: null });
+  });
+
+  await check("an Edit rating sent again with its write id after it landed writes nothing and answers as the first did; its Undo goes back to the rating shown (issue 368)", async () => {
+    const ref = fresh();
+    unwrap(await lib.markSeen(A, ref, { rating: 5, review: "Fine." }, { now: tick() }));
+    const opened = await state(A, ref);
+    const shown = { rating: 5, review: "Fine." };
+    const id = wid();
+    const first = unwrap(await lib.updateRatingReview(A, ref, { rating: 7, review: "Fine." }, shown, { now: tick(), writeId: id }));
+    assert.deepEqual(first.previous, opened);
+    // Its answer was lost. The sheet's next Save, another rating, sent with the same id and the same shown: the first
+    // send's answer, and nothing written. The same rating again, and a Save back to the rating shown (an edit that
+    // changes nothing, which claims nothing), answer the same way.
+    for (const patch of [{ rating: 9, review: "Fine." }, { rating: 7, review: "Fine." }, shown]) {
+      assert.deepEqual(unwrap(await lib.updateRatingReview(A, ref, patch, shown, { now: tick(), writeId: id })), first, JSON.stringify(patch));
+      assert.deepEqual(await state(A, ref), first.current);
+    }
+    // The sheet edits that row with no id, which clears the mark. The Undo of previous and the edit's row puts 5 back.
+    const edit = unwrap(await lib.updateRatingReview(A, ref, { rating: 9, review: "Fine." }, { rating: 7, review: "Fine." }, { now: tick() }));
+    assert.deepEqual(await markOf(A, ref), { write_id: null, write_previous: null });
+    unwrap(await lib.restoreTitleState(A, ref, { previous: first.previous, current: edit.current }));
+    assert.deepEqual(await state(A, ref), opened);
+    // The id after that writes nothing: it is no longer the row's, so it is refused as the row now says.
+    assert.deepEqual(await lib.updateRatingReview(A, ref, { rating: 9, review: "Fine." }, shown, { now: tick(), writeId: id }), {
+      ok: false,
+      error: { code: "stale_value", status: "seen" },
+    });
+    assert.deepEqual(await state(A, ref), opened);
+    // An edit refused as stale gives its id back, so the same id saves once the title allows it.
+    const ref2 = fresh();
+    unwrap(await lib.markSeen(A, ref2, { rating: 3 }, { now: tick() }));
+    const id2 = wid();
+    assert.equal(code(await lib.updateRatingReview(A, ref2, { rating: 7 }, { rating: 5 }, { now: tick(), writeId: id2 })), "stale_value");
+    assert.equal(await writeIdRows(A, id2), 0);
+    unwrap(await lib.updateRatingReview(A, ref2, { rating: 5 }, { rating: 3 }, { now: tick() }));
+    unwrap(await lib.updateRatingReview(A, ref2, { rating: 7 }, { rating: 5 }, { now: tick(), writeId: id2 }));
+    assert.equal((await markOf(A, ref2))?.write_id, id2);
+    // An edit that changes nothing claims nothing and leaves the mark as it is.
+    const mark = await markOf(A, ref2);
+    const id3 = wid();
+    unwrap(await lib.updateRatingReview(A, ref2, { rating: 7 }, { rating: 7 }, { now: tick(), writeId: id3 }));
+    assert.equal(await writeIdRows(A, id3), 0);
+    assert.deepEqual(await markOf(A, ref2), mark);
+    // An unknown user is unknown_user with a write id (its claim), as moveTitle's is.
+    assert.equal(code(await lib.updateRatingReview(GHOST, fresh(), { rating: 7 }, { rating: 5 }, { now: tick(), writeId: wid() })), "unknown_user");
   });
 
   await check("a sort sent again after a half-done Undo finishes the Undo before it answers write_undone", async () => {
