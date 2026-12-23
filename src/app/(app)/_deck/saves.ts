@@ -34,6 +34,7 @@ import { noteSortedTitle } from "@/core/title-facts";
 import type { TitleId, TitleStatus } from "@/core/types";
 import { after } from "next/server";
 import { getCurrentUserForRequest } from "@/lib/current-user";
+import { tellFriendsOfSave } from "@/lib/tell-friends";
 import { ALREADY_SEEN, COPY_REVIEW, STALE_SEEN } from "./stale-copy";
 
 export type SortKind = "pass" | "skip" | "watchlist" | "seen";
@@ -155,7 +156,10 @@ async function run(
     const result = await fn(user.id);
     if (result.ok) {
       // After the response: a sorted title's facts for the For You ranker (issue 284).
-      if (card) after(() => noteSortedTitle(card.ref));
+      if (card) {
+        after(() => noteSortedTitle(card.ref));
+        tellFriendsOfSave(user.id, card.ref, result);
+      }
       return { ok: true, outcome: result.value };
     }
     if (card && result.error.code === "write_undone") return { ok: false, error: WRITE_UNDONE, undone: true };

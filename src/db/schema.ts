@@ -650,7 +650,7 @@ export const titleWrites = pgTable(
 
 /**
  * Whether an account gets notifications on its phone (issue 369): one row per account that has touched the switch.
- * No row means on. core/notifications owns this table and the two below.
+ * No row means on. core/notifications owns this table and the three below.
  */
 export const notificationSettings = pgTable("notification_settings", {
   userId: text("user_id")
@@ -699,5 +699,35 @@ export const notificationLog = pgTable(
   (t) => [
     primaryKey({ name: "notification_log_pkey", columns: [t.userId, t.actorId, t.kind] }),
     index("notification_log_actor_id_idx").on(t.actorId),
+  ],
+);
+
+/**
+ * What friends did with titles two people share (issue 369): one row per title, per event, per person to tell. It
+ * waits here until the friend has been quiet for a while, so a sitting's worth goes out as one notification
+ * (notifications/titles.ts). user_id is who is told, actor_id who did it. sent_at null: waiting. A sent row stays, so
+ * the same title is never told twice. Deleting either account deletes the row (cascade).
+ */
+export const notificationQueue = pgTable(
+  "notification_queue",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    actorId: text("actor_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    event: text("event", { enum: ["added", "rated"] }).notNull(),
+    mediaType: text("media_type", { enum: MEDIA_TYPES }).notNull(),
+    tmdbId: integer("tmdb_id").notNull(),
+    queuedAt: timestamp("queued_at", { withTimezone: true }).notNull().defaultNow(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ name: "notification_queue_pkey", columns: [t.userId, t.actorId, t.event, t.mediaType, t.tmdbId] }),
+    index("notification_queue_actor_waiting_idx").on(t.actorId).where(sql`${t.sentAt} is null`),
+    check("notification_queue_event_check", sql`${t.event} in ('added', 'rated')`),
+    check("notification_queue_media_type_check", sql`${t.mediaType} in ('movie', 'tv')`),
+    check("notification_queue_tmdb_id_check", sql`${t.tmdbId} > 0`),
   ],
 );

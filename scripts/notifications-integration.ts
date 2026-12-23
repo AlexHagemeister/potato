@@ -26,8 +26,11 @@ if (decodeURIComponent(new URL(url).pathname.replace(/^\//, "")) !== REQUIRED_DA
 process.env.DATABASE_URL = url;
 
 const { getDb } = await import("../src/db/client");
-const { friendProfiles, notificationLog, notificationSettings, pushDevices, usernames, users } = await import("../src/db/schema");
+const { friendProfiles, notificationLog, notificationQueue, notificationSettings, pushDevices, titleStatus, usernames, users } = await import("../src/db/schema");
 const { createNotifications, MAX_DEVICES, REPEAT_HOURS } = await import("../src/core/notifications/notifications");
+const { createTitleNews } = await import("../src/core/notifications/titles");
+const { postgresTitleEventStore } = await import("../src/core/notifications/titles-postgres");
+const library = await import("../src/core/library");
 const { postgresNotificationStore } = await import("../src/core/notifications/postgres");
 const { createFriends } = await import("../src/core/friends/friends");
 const { postgresFriendStore } = await import("../src/core/friends/postgres");
@@ -63,6 +66,22 @@ const notifications = createNotifications({
   origin: () => "https://potato.example",
 });
 const friends = createFriends({ store: postgresFriendStore, notify: notifications.notify });
+
+/** The wait is faked: the actor's waiting events are made old instead. */
+let duringWait: (() => Promise<unknown>) | null = null;
+const age = (actor: string, minutes: number) =>
+  db.execute(sql`update notification_queue set queued_at = now() - make_interval(mins => ${minutes}) where actor_id = ${actor} and sent_at is null`);
+const tell = (actor: { id: string }, minutes = 3) =>
+  createTitleNews({
+    store: postgresTitleEventStore,
+    lookup: async (refs) => new Map(refs.map((r) => [`${r.mediaType}:${r.tmdbId}`, `T${r.tmdbId % 1000}`])),
+    deliver: notifications.deliver,
+    sleep: async () => {
+      await duringWait?.();
+      await age(actor.id, minutes);
+    },
+  });
+const movie = (n: number) => ({ mediaType: "movie" as const, tmdbId: 1_960_000_000 + n });
 
 const endpoint = (n: number | string) => `https://web.push.apple.com/itest-${runId}-${n}`;
 const subscription = (n: number | string, auth = "a") => ({ endpoint: endpoint(n), keys: { p256dh: "B".repeat(87), auth: auth.repeat(22) } });
@@ -175,6 +194,78 @@ try {
   assert.equal((await devicesOf(B)).length, MAX_DEVICES);
   check(`an account keeps its newest ${MAX_DEVICES} devices, and saving one again is not a new one`);
 
+  // Titles two people share. B keeps one device, and A and B are friends.
+  await db.delete(pushDevices).where(inArray(pushDevices.userId, [A.id, B.id]));
+  await notifications.saveDevice(B.id, subscription("t"));
+  await friends.act(A.id, target(B), "send");
+  await friends.act(B.id, target(A), "accept");
+  taken();
+  await library.watchlistTitle(B.id, movie(1));
+  await library.watchlistTitle(B.id, movie(2));
+  await library.markSeen(B.id, movie(3), { rating: 7 });
+  await library.passTitle(B.id, movie(4));
+  await library.watchlistTitle(A.id, movie(1));
+  await tell(A)(A.id, movie(1));
+  assert.deepEqual(taken(), ["Ada added T1 to their Watchlist"]);
+  await tell(A)(A.id, movie(1));
+  assert.deepEqual(taken(), []);
+  check("a title on both Watchlists is told once, and never again");
+
+  await library.markSeen(A.id, movie(1), { rating: 8.5 });
+  await tell(A)(A.id, movie(1));
+  await library.markSeen(A.id, movie(3), { rating: 9 });
+  await tell(A)(A.id, movie(3));
+  assert.deepEqual(taken(), ["Ada rated T1 8.5/10", "Ada rated T3 9/10"]);
+  await library.markSeen(A.id, movie(4), { rating: 9 });
+  await library.markSeen(A.id, movie(5), { rating: 9 });
+  await library.passTitle(A.id, movie(2));
+  for (const n of [4, 5, 2]) await tell(A)(A.id, movie(n));
+  assert.deepEqual(taken(), []);
+  check("a rating is told when it is on their Watchlist or they rated it, and nothing about a Pass, theirs or the friend's");
+
+  const undoable = await library.watchlistTitle(A.id, movie(2));
+  assert.ok(undoable.ok);
+  duringWait = () => library.restoreTitleState(A.id, movie(2), undoable.value);
+  await tell(A)(A.id, movie(2));
+  duringWait = null;
+  assert.deepEqual(taken(), []);
+  assert.equal((await db.select().from(notificationQueue).where(eq(notificationQueue.tmdbId, movie(2).tmdbId))).length, 0);
+  await library.watchlistTitle(A.id, movie(2));
+  await tell(A, 1)(A.id, movie(2));
+  assert.deepEqual(taken(), []);
+  await tell(A, 25 * 60)(A.id, movie(2));
+  assert.deepEqual(taken(), []);
+  await tell(A)(A.id, movie(2));
+  assert.deepEqual(taken(), ["Ada added T2 to their Watchlist"]);
+  check("an undone save is dropped and can be told later, one still within the quiet time waits, and one a day old is dropped");
+
+  await db.delete(notificationQueue).where(eq(notificationQueue.actorId, A.id));
+  await postgresTitleEventStore.queue(A.id, movie(1));
+  await postgresTitleEventStore.queue(A.id, movie(2));
+  await postgresTitleEventStore.queue(A.id, movie(3));
+  await age(A.id, 3);
+  const both = (await Promise.all(Array.from({ length: 4 }, () => postgresTitleEventStore.take(A.id, 120, 24)))).flat();
+  assert.equal(both.flatMap((n) => n.events).length, 3);
+  assert.equal(both.length, 1);
+  assert.deepEqual(both[0].events.map((e) => [e.event, e.tmdbId % 1000, e.rating, e.yours]), [["rated", 1, 8.5, null], ["added", 2, null, null], ["rated", 3, 9, 7]]);
+  check("a sitting comes out as one message's worth, once, with four takers at the same moment");
+
+  await db.delete(notificationQueue).where(eq(notificationQueue.actorId, A.id));
+  await notifications.setNotificationsEnabled(B.id, false);
+  assert.equal(await postgresTitleEventStore.queue(A.id, movie(1)), 0);
+  await notifications.setNotificationsEnabled(B.id, true);
+  assert.equal(await postgresTitleEventStore.queue(A.id, movie(1)), 1);
+  await age(A.id, 3);
+  await friends.act(A.id, target(B), "unfriend");
+  assert.deepEqual(await postgresTitleEventStore.take(A.id, 120, 24), []);
+  assert.equal(await postgresTitleEventStore.queue(A.id, movie(1)), 0);
+  assert.equal(await postgresTitleEventStore.queue(C.id, movie(1)), 0);
+  check("nothing with the setting off, and nothing between people who are not friends, even when it was already waiting");
+  await friends.act(A.id, target(B), "send");
+  await friends.act(B.id, target(A), "accept");
+  await postgresTitleEventStore.queue(A.id, movie(1));
+  taken();
+
   await forgetLog();
   await notifications.notify({ kind: "friend_request", to: B.id, from: A.id });
   await notifications.notify({ kind: "friend_accepted", to: A.id, from: B.id });
@@ -183,7 +274,9 @@ try {
   assert.equal((await db.select().from(pushDevices).where(eq(pushDevices.userId, B.id))).length, 0);
   assert.equal((await db.select().from(notificationSettings).where(eq(notificationSettings.userId, B.id))).length, 0);
   assert.equal((await db.select().from(notificationLog).where(or(eq(notificationLog.userId, B.id), eq(notificationLog.actorId, B.id)))).length, 0);
-  check("deleting the account leaves no setting, device, or log row");
+  assert.equal((await db.select().from(notificationQueue).where(or(eq(notificationQueue.userId, B.id), eq(notificationQueue.actorId, B.id)))).length, 0);
+  assert.equal((await db.select().from(titleStatus).where(eq(titleStatus.userId, B.id))).length, 0);
+  check("deleting the account leaves no setting, queue, device, or log row");
 } finally {
   await db.delete(users).where(inArray(users.id, ALL.map((u) => u.id)));
   console.log("Cleaned up the test users and their rows.");

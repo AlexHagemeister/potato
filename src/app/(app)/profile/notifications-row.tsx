@@ -83,7 +83,7 @@ export function NotificationsRow({ userId, publicKey, initial }: { userId: strin
       >
         <span>
           <span id="notifications-label" className="block font-medium">Notifications</span>
-          <span id="notifications-note" className="block text-sm text-muted">Friend requests, sent and accepted.</span>
+          <span id="notifications-note" className="block text-sm text-muted">Friend requests, and when friends add or rate titles on your lists.</span>
         </span>
         <span aria-hidden="true" className={`relative h-8 w-13 shrink-0 rounded-full transition-colors ${on ? "bg-accent" : "bg-surface-raised"}`}>
           <span className={`absolute top-1 h-6 w-6 rounded-full bg-white transition-[left] ${on ? "left-6" : "left-1"}`} />

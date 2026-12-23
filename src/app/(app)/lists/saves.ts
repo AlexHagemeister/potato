@@ -24,6 +24,7 @@ import {
 } from "@/core/library";
 import type { TitleId } from "@/core/types";
 import { getCurrentUserForRequest } from "@/lib/current-user";
+import { tellFriendsOfSave } from "@/lib/tell-friends";
 import { COPY_REVIEW, STALE_SEEN } from "../_deck/stale-copy";
 
 export type ActionResult<T> =
@@ -163,14 +164,14 @@ export async function markSeenAction(
 ): Promise<ActionResult<ActionOutcome>> {
   const typed = typedReview(review);
   const options = writeId === undefined ? {} : { writeId };
-  return run((userId) => moveTitle(userId, ref, { from: "watchlist", to: "seen", rating, review }, options), {
+  return run(async (userId) => tellFriendsOfSave(userId, ref, await moveTitle(userId, ref, { from: "watchlist", to: "seen", rating, review }, options)), {
     stale: { ref, message: (current) => markSeenRefused(current, typed) },
   });
 }
 
 /** Passed to Watchlist. */
 export async function addToWatchlistAction(ref: TitleId): Promise<ActionResult<ActionOutcome>> {
-  return run((userId) => moveTitle(userId, ref, { from: "passed", to: "watchlist" }));
+  return run(async (userId) => tellFriendsOfSave(userId, ref, await moveTitle(userId, ref, { from: "passed", to: "watchlist" })));
 }
 
 /**

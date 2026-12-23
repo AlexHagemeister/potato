@@ -48,7 +48,7 @@ const blobToken = parseEnv(readFileSync(ENV_FILE, "utf8")).BLOB_READ_WRITE_TOKEN
 process.env.BLOB_READ_WRITE_TOKEN = blobToken;
 
 const { getDb } = await import("../src/db/client");
-const { deckSortEvents, feedback, feedbackAsks, feedbackQuota, friendProfiles, friendships, notificationLog, notificationSettings, profilePhotos, pushDevices, titleStatus, titleWrites, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
+const { deckSortEvents, feedback, feedbackAsks, feedbackQuota, friendProfiles, friendships, notificationLog, notificationQueue, notificationSettings, profilePhotos, pushDevices, titleStatus, titleWrites, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
 const { deleteAllPhotosOf } = await import("../src/core/photos");
 const { deleteAccount } = await import("../src/core/account/delete");
 const { skipUntilFrom } = await import("../src/core/deck/constants");
@@ -199,6 +199,7 @@ switch (target.command) {
     // device that is still subscribed is sent to the server again within a week, or at once after a sign-in.
     const devices = await db.delete(pushDevices).where(eq(pushDevices.userId, userId)).returning({ userId: pushDevices.userId });
     await db.delete(notificationSettings).where(eq(notificationSettings.userId, userId));
+    await db.delete(notificationQueue).where(or(eq(notificationQueue.userId, userId), eq(notificationQueue.actorId, userId)));
     await db.delete(notificationLog).where(or(eq(notificationLog.userId, userId), eq(notificationLog.actorId, userId)));
     console.log(
       `  deleted ${titles.length} title rows, ${settings.length} settings row, ${names.length} username, ${asks.length} username ask, ` +

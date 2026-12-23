@@ -16,6 +16,7 @@ self.addEventListener("push", (event) => {
   }
   event.waitUntil(
     self.registration.showNotification(message.title || "Something new on Potato", {
+      body: message.body,
       tag: message.tag,
       icon: "/icons/icon-192.png",
       data: { navigate: message.navigate },

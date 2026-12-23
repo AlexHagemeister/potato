@@ -104,7 +104,7 @@ function AskSheet({ userId, publicKey }: { userId: string; publicKey: string }) 
           Get notifications
         </h2>
         <p id="notifications-ask-note" className="mt-2 mb-5 text-center text-[0.9375rem] leading-snug text-muted">
-          Friend requests, sent and accepted.
+          Friend requests, and when friends add or rate titles on your lists.
         </p>
         {phase === "failed" && (
           <p role="alert" className="mb-3 text-center text-sm text-red-400">
