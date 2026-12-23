@@ -9,6 +9,7 @@ import { postgresNotificationStore } from "./postgres";
 
 export { createNotifications, MAX_DEVICES, REPEAT_HOURS, type NotificationSettings, type NotificationStore } from "./notifications";
 export type { NotificationEvent, NotificationKind } from "./rule";
+export { safeError } from "./safe-error";
 export { vapidPublicKey };
 
 const notifications = createNotifications({

@@ -28,6 +28,7 @@
 import type { PushSender, PushSubscriptionKeys } from "../push";
 import { fail, ok, validateUserId, type Result } from "../result";
 import { messageFor, payloadFor, readEndpoint, readSubscription, type NotificationActor, type NotificationEvent } from "./rule";
+import { safeError } from "./safe-error";
 
 /** The most devices one account keeps. A new one past it takes the oldest one's place. */
 export const MAX_DEVICES = 10;
@@ -130,7 +131,7 @@ export function createNotifications(deps: {
         }),
       );
     } catch (error) {
-      console.error(`notifications: could not tell about a ${event.kind}:`, error);
+      console.error(`notifications: could not tell about a ${event.kind}:`, safeError(error));
     }
   }
 

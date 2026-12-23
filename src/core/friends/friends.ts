@@ -212,8 +212,11 @@ export type DeferWork = (work: () => Promise<void>) => Promise<void> | void;
 /** What an action by `me` is worth telling the other person, or null. See the rules at the top. */
 export function friendEvent(me: string, { row, before, otherId }: ActOutcome): NotificationEvent | null {
   if (row === null) return null;
-  if (row.status === "friends" && before?.status !== "friends") return { kind: "friend_accepted", to: otherId, from: me };
-  if (row.status === "pending" && row.requestedByMe && before?.status !== "pending") {
+  // They had asked. `before` is a snapshot, so when their accept lands inside this user's repeated send, the row is
+  // friends on this user's own request: nothing this user did.
+  if (row.status === "friends" && !row.requestedByMe && before?.status !== "friends") return { kind: "friend_accepted", to: otherId, from: me };
+  // Not when it was waiting already. A waiting request of theirs in `before` was cancelled meanwhile, so this is new.
+  if (row.status === "pending" && row.requestedByMe && !(before?.status === "pending" && before.requestedByMe)) {
     return { kind: "friend_request", to: otherId, from: me };
   }
   return null;

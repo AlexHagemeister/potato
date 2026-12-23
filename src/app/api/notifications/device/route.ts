@@ -1,4 +1,4 @@
-import { saveDevice } from "@/core/notifications";
+import { safeError, saveDevice } from "@/core/notifications";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { handleJsonPost } from "@/lib/json-post";
 import { requestFlags } from "@/lib/request-flags";
@@ -24,7 +24,7 @@ export const { GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS } = requestFlags.rou
         if (!result.ok) console.error("notifications: a device was refused:", result.error.code);
         return { ok: result.ok };
       } catch (err) {
-        console.error("notifications: could not save a device:", err);
+        console.error("notifications: could not save a device:", safeError(err));
         return { ok: false };
       }
     }),

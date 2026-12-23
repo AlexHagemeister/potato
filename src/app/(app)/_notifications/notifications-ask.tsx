@@ -7,28 +7,49 @@ import { useOnboarding } from "../_onboarding/store";
 import { layerPending, useLayerGate } from "../_shell/layer-gate";
 import { useSheetKeys } from "../_shell/sheet-keys";
 import { useWhatsNew } from "../_whats-new/store";
-import { markAsked, readAsked, readPermission, syncDevice, turnOnDevice } from "./device";
+import { dropOthersDevice, markAsked, readAsked, readPermission, syncDevice, turnOnDevice } from "./device";
 import { setAsk, useNotificationsAsk } from "./store";
 
 /**
- * Notifications in the app shell (issue 369), for an account that gets them. On a device that already said yes it
- * keeps the server's copy of the subscription current. On a home-screen app that was never asked it asks, once, when
- * the app opens (core/notifications/ask-show.ts has the rules). The deck loads underneath (VISION invariant 8).
+ * Notifications in the app shell (issue 369). `publicKey` is null for an account that gets none.
+ *
+ * On a device that already said yes it keeps the server's copy of the subscription current, also when the yes comes
+ * later, in the phone's Settings. On a home-screen app that was never asked it asks, once, when the app opens
+ * (core/notifications/ask-show.ts has the rules). The deck loads underneath (VISION invariant 8).
  */
-export function NotificationsAsk({ userId, publicKey }: { userId: string; publicKey: string }) {
+export function NotificationsAsk({ userId, publicKey }: { userId: string; publicKey: string | null }) {
+  // Whether to ask goes by the first answer of this page load. A later one (the flag or the switch turned on while the
+  // app is in use) never brings the sheet up in the middle of something: that waits for the next start.
+  const [atStart] = useState(publicKey);
   const ask = useNotificationsAsk();
   const install = useInstallState();
   const whatsNew = useWhatsNew();
   const gate = useLayerGate();
   const onboarding = useOnboarding();
 
-  // Once per page load, in the browser: the permission and the mark are the device's.
   useEffect(() => {
-    const permission = readPermission();
-    if (permission === "granted") void syncDevice(userId, publicKey);
-    if (askDue({ standalone: isStandalone(), permission, asked: readAsked() })) setAsk("due");
-    return () => setAsk("idle");
+    if (publicKey === null) {
+      void dropOthersDevice(userId);
+      return;
+    }
+    let synced = false;
+    const sync = () => {
+      if (synced || document.visibilityState !== "visible" || readPermission() !== "granted") return;
+      synced = true;
+      void syncDevice(userId, publicKey).then((ok) => {
+        if (!ok) synced = false;
+      });
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
   }, [userId, publicKey]);
+
+  useEffect(() => {
+    if (atStart === null) return;
+    if (askDue({ standalone: isStandalone(), permission: readPermission(), asked: readAsked() })) setAsk("due");
+    return () => setAsk("idle");
+  }, [atStart]);
 
   const turn = askTurn({
     installChecked: install.checked,
@@ -45,8 +66,8 @@ export function NotificationsAsk({ userId, publicKey }: { userId: string; public
     setAsk("up");
   }, [ask, turn]);
 
-  if (ask !== "up") return null;
-  return <AskSheet userId={userId} publicKey={publicKey} />;
+  if (ask !== "up" || atStart === null) return null;
+  return <AskSheet userId={userId} publicKey={atStart} />;
 }
 
 function AskSheet({ userId, publicKey }: { userId: string; publicKey: string }) {

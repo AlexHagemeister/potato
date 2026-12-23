@@ -1,4 +1,4 @@
-import { removeDevice } from "@/core/notifications";
+import { removeDevice, safeError } from "@/core/notifications";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { handleJsonPost } from "@/lib/json-post";
 import { requestFlags } from "@/lib/request-flags";
@@ -21,7 +21,7 @@ export const { GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS } = requestFlags.rou
       try {
         return { ok: (await removeDevice(user.id, endpoint)).ok };
       } catch (err) {
-        console.error("notifications: could not remove a device:", err);
+        console.error("notifications: could not remove a device:", safeError(err));
         return { ok: false };
       }
     }),

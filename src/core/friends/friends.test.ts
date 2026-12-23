@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import type { NotificationEvent } from "../notifications/rule";
-import { createFriends, type FriendStore, type PairAction, type PairRow, type Person } from "./friends";
+import { createFriends, friendEvent, type FriendStore, type PairAction, type PairRow, type Person } from "./friends";
 import { RECENT_FRIENDS_MAX } from "./rule";
 
 
@@ -466,6 +466,16 @@ describe("what the other person is told (issue 369)", () => {
     await friends.act("a", to("potato_lord"), "cancel");
     await friends.act("a", to("potato_lord"), "send");
     expect(told).toEqual([]);
+  });
+  test("two actions at once, where the row before is a stale snapshot", () => {
+    const mine = (status: PairRow["status"]) => ({ status, requestedByMe: true });
+    const theirs = (status: PairRow["status"]) => ({ status, requestedByMe: false });
+    // My repeated send overlaps their accept: they are not told I accepted anything.
+    for (const before of [null, mine("pending")]) expect(friendEvent("a", { before, row: mine("friends"), otherId: "b" })).toBeNull();
+    // My send overlaps their cancel: it is a new request.
+    expect(friendEvent("a", { before: theirs("pending"), row: mine("pending"), otherId: "b" })).toEqual({ kind: "friend_request", to: "b", from: "a" });
+    // Our requests cross: the second one in is the accept.
+    expect(friendEvent("a", { before: null, row: theirs("friends"), otherId: "b" })).toEqual({ kind: "friend_accepted", to: "b", from: "a" });
   });
   test("a refused action tells nobody, and the caller can put the telling off", async () => {
     const { friends, told } = setup();

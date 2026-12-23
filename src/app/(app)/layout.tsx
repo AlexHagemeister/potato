@@ -77,7 +77,7 @@ async function shell(children: ReactNode) {
       <UsernameAskLayer userId={user.id} initial={ask} over={asking.settled} />
       <Onboarding key={user.id} userId={user.id} isNew={isNew} />
       {/* Asks this device for notifications once (issue 369), after the layers above. */}
-      {notifications && <NotificationsAsk key={`notifications:${user.id}`} userId={user.id} publicKey={notifications.publicKey} />}
+      <NotificationsAsk key={`notifications:${user.id}`} userId={user.id} publicKey={notifications?.publicKey ?? null} />
       {/* The weekly ask for feedback (issue 317) waits for all of the above, and comes up only on Discover between
           cards (core/feedback/ask-show.ts). Keyed per user: its answer is kept for the page load. */}
       <FeedbackAsk key={`feedback-ask:${user.id}`} userId={user.id} due={askFeedback} />

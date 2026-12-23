@@ -27,6 +27,8 @@ export function NotificationsRow({ userId, publicKey, initial }: { userId: strin
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The person said yes, but this device did not get set up: the button stays, to try again.
+  const [setupFailed, setSetupFailed] = useState(false);
   const device = useSyncExternalStore<Device>(subscribeReturn, readPermission, () => "unknown");
   const standalone = useStandalone();
   const router = useRouter();
@@ -41,6 +43,7 @@ export function NotificationsRow({ userId, publicKey, initial }: { userId: strin
       console.error("notifications: the browser refused to ask:", err);
       return null;
     });
+    setSetupFailed(!done?.ok);
     if (!done?.ok) setError("Couldn't turn them on for this device. Try again.");
     setAsking(false);
   }
@@ -86,7 +89,7 @@ export function NotificationsRow({ userId, publicKey, initial }: { userId: strin
           <span className={`absolute top-1 h-6 w-6 rounded-full bg-white transition-[left] ${on ? "left-6" : "left-1"}`} />
         </span>
       </button>
-      {on && publicKey !== null && device === "default" && (
+      {on && publicKey !== null && (device === "default" || (device === "granted" && setupFailed)) && (
         <button
           type="button"
           onClick={() => void turnOnHere()}
