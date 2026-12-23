@@ -74,6 +74,7 @@ export async function syncDevice(userId: string, publicKey: string): Promise<boo
     let subscription = await pushManager.getSubscription();
     if (subscription && !madeWith(subscription, key)) {
       // The app's key pair was replaced: messages signed with the new one never reach this subscription.
+      await postSave("/api/notifications/device/remove", { endpoint: subscription.endpoint });
       await subscription.unsubscribe();
       subscription = null;
     }
