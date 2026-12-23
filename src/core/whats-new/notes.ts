@@ -87,6 +87,15 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     text: "Potato has improved the For You discovery algorithm to better match your taste.",
     button: { label: "Try For You", path: "/?mode=for_you" },
   },
+  // Notifications (issue 369). Alex approved this text on 2026-12-22. The date is the release of the `notifications`
+  // flag. On a home-screen app that was never asked, the ask for notifications comes up once this note is closed
+  // (notifications/ask-show.ts).
+  {
+    id: "notifications",
+    date: "2026-12-23T06:35:48.555Z",
+    text: "Potato can now notify you about friend requests, and when a friend adds or rates a title you share. You can turn this off in Profile.",
+    flag: "notifications",
+  },
 ];
 
 /** What an id may look like: lowercase letters, digits, and inner dashes, 1 to 60 characters. */
