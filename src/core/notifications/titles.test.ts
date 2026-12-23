@@ -39,11 +39,12 @@ describe("the words", () => {
 });
 
 describe("telling friends", () => {
-  function setup({ queued = 1, lookupFails = false, news = [] as TitleNews[] } = {}) {
+  function setup({ waiting = true, lookupFails = false, news = [] as TitleNews[] } = {}) {
     const steps: string[] = [];
     const tell = createTitleNews({
       store: {
-        queue: async () => (steps.push("queue"), queued),
+        queue: async () => (steps.push("queue"), 1),
+        waiting: async () => waiting,
         take: async () => (steps.push("take"), news),
       },
       lookup: async () => {
@@ -60,9 +61,14 @@ describe("telling friends", () => {
   }
   const to = (id: string): TitleNews => ({ to: id, devices: [], actor: SAM, events: [added(1)] });
   test("does not wait when there is nobody to tell", async () => {
-    const { steps, tell } = setup({ queued: 0 });
+    const { steps, tell } = setup({ waiting: false });
     await tell("a", { mediaType: "movie", tmdbId: 1 });
     expect(steps).toEqual(["queue"]);
+  });
+  test("a change that is no news still waits and sends what an earlier one left", async () => {
+    const { steps, tell } = setup({ news: [to("b")] });
+    await tell("a", null);
+    expect(steps).toEqual(["sleep 125000", "take", "b: Sam added Dune to their Watchlist"]);
   });
   test("waits, then tells each person, whatever fails on the way", async () => {
     const [error, warn] = [console.error, console.warn];
@@ -70,7 +76,7 @@ describe("telling friends", () => {
     try {
       const { steps, tell } = setup({ lookupFails: true, news: [to("broken"), to("b")] });
       await tell("a", { mediaType: "movie", tmdbId: 1 });
-      expect(steps).toEqual(["queue", "sleep 122000", "take", "b: Sam added a title to their Watchlist"]);
+      expect(steps).toEqual(["queue", "sleep 125000", "take", "b: Sam added a title to their Watchlist"]);
     } finally {
       [console.error, console.warn] = [error, warn];
     }

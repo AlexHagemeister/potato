@@ -9,15 +9,16 @@
 //
 // People sort many titles in one sitting, and undo some. So nothing goes out
 // at once: each event waits in a queue until the friend has been quiet for
-// QUIET_SECONDS. Then everything that still holds goes to each person as one
+// QUIET_SECONDS: no change to any title of theirs, shared or not. Then everything that still holds goes to each person as one
 // notification. What no longer holds (undone, moved, unfriended) is dropped.
 // A title is told once per friend and event, ever.
 //
 // Vercel's free plan runs scheduled jobs once a day, so the wait happens in
-// the save's own request, after its response. Each save waits, and the last
-// one of the sitting finds the friend quiet and sends for all of them. If a
-// server dies meanwhile, the friend's next save picks the rest up, within
-// MAX_AGE_HOURS.
+// the save's own request, after its response. While anything is waiting, every
+// change the friend makes to a title waits too (a Pass, an edit, and an Undo
+// included), so the last one of the sitting finds them quiet and sends for all
+// of them. If a server dies meanwhile, their next change picks the rest up,
+// within MAX_AGE_HOURS.
 import type { PushSubscriptionKeys } from "../push";
 import { formatTitleKey } from "../title-id";
 import type { TitleId, TitleStatus } from "../types";
@@ -27,8 +28,8 @@ import { safeError } from "./safe-error";
 export const QUIET_SECONDS = 120;
 /** An event that waited longer than this is old news and is dropped. */
 export const MAX_AGE_HOURS = 24;
-/** Past the quiet time by a little, so the last save's own event counts as quiet. */
-const WAIT_MS = (QUIET_SECONDS + 2) * 1000;
+/** Past the quiet time by a little, so the last change itself counts as quiet even when two servers' clocks differ. */
+const WAIT_MS = (QUIET_SECONDS + 5) * 1000;
 /** The most titles a grouped message names. */
 const NAMES_MAX = 3;
 
@@ -54,8 +55,10 @@ export interface TitleEventStore {
    * people that is. A waiting event of the same title starts its wait again. One already sent is not queued.
    */
   queue(actorId: string, ref: TitleId): Promise<number>;
+  /** Whether anything from this actor waits to be sent. */
+  waiting(actorId: string): Promise<boolean>;
   /**
-   * Takes everything waiting from this actor, for the people whose newest event has waited `quietSeconds`: marks what
+   * Takes everything waiting from this actor, once no title of theirs has changed for `quietSeconds`: marks what
    * still holds as sent and returns it by person, and deletes the rest. Two calls at once never both return an event.
    */
   take(actorId: string, quietSeconds: number, maxAgeHours: number): Promise<TitleNews[]>;
@@ -103,12 +106,14 @@ export function createTitleNews(deps: {
 }) {
   const { store, lookup, deliver, sleep } = deps;
   /**
-   * Tells the actor's friends about a title they just saved. Resolves only after the quiet time when there is someone
-   * to tell, so run it where nobody waits for it. Never throws.
+   * Call it after every change an account makes to a title. `saved` is the title when the change is worth telling
+   * (worthTelling), else null. Resolves only after the quiet time when something is waiting, so run it where nobody
+   * waits for it. Never throws.
    */
-  return async function tellFriendsAboutTitle(actorId: string, ref: TitleId): Promise<void> {
+  return async function tellFriendsAboutTitle(actorId: string, saved: TitleId | null): Promise<void> {
     try {
-      if ((await store.queue(actorId, ref)) === 0) return;
+      if (saved !== null) await store.queue(actorId, saved);
+      if (!(await store.waiting(actorId))) return;
       await sleep(WAIT_MS);
       const news = await store.take(actorId, QUIET_SECONDS, MAX_AGE_HOURS);
       if (news.length === 0) return;

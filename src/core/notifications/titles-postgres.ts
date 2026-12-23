@@ -35,15 +35,23 @@ export const postgresTitleEventStore: TitleEventStore = {
     return result.rows.length;
   },
 
+  async waiting(actorId) {
+    const result = await getDb().execute(sql`
+      select 1 from notification_queue where actor_id = ${actorId} and sent_at is null limit 1`);
+    return result.rows.length > 0;
+  },
+
   async take(actorId, quietSeconds, maxAgeHours) {
+    const quietSince = sql`now() - make_interval(secs => ${quietSeconds})`;
     // The delete and the update touch different rows: what holds, and what does not. A second call at the same moment
     // waits for the first one's rows and then finds them sent.
     const result = await getDb().execute(sql`
       with ready as (
-        select user_id from notification_queue
+        select distinct user_id from notification_queue
         where actor_id = ${actorId} and sent_at is null
-        group by user_id
-        having max(queued_at) <= now() - make_interval(secs => ${quietSeconds})
+          and not exists (select 1 from title_status s where s.user_id = ${actorId} and s.updated_at > ${quietSince})
+          and not exists (
+            select 1 from notification_queue n where n.actor_id = ${actorId} and n.sent_at is null and n.queued_at > ${quietSince})
       ), holds as (
         select q.user_id, q.event, q.media_type, q.tmdb_id, mine.rating, theirs.rating as yours
         from notification_queue q
@@ -54,10 +62,13 @@ export const postgresTitleEventStore: TitleEventStore = {
         where q.actor_id = ${actorId} and q.sent_at is null
           and q.queued_at > now() - make_interval(hours => ${maxAgeHours})
           and q.event = ${EVENT} and (${SHARED})
+          and exists (select 1 from push_devices d where d.user_id = q.user_id)
           and ${settingOn(sql`q.user_id`)}
       ), dropped as (
         delete from notification_queue q using ready
         where q.user_id = ready.user_id and q.actor_id = ${actorId} and q.sent_at is null
+          -- Read from the locked row: one queued again since this statement began stays.
+          and q.queued_at <= ${quietSince}
           and not exists (
             select 1 from holds h
             where h.user_id = q.user_id and h.event = q.event and h.media_type = q.media_type and h.tmdb_id = q.tmdb_id)

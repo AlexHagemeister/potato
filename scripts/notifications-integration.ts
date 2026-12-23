@@ -69,8 +69,10 @@ const friends = createFriends({ store: postgresFriendStore, notify: notification
 
 /** The wait is faked: the actor's waiting events are made old instead. */
 let duringWait: (() => Promise<unknown>) | null = null;
-const age = (actor: string, minutes: number) =>
-  db.execute(sql`update notification_queue set queued_at = now() - make_interval(mins => ${minutes}) where actor_id = ${actor} and sent_at is null`);
+const age = async (actor: string, minutes: number) => {
+  await db.execute(sql`update title_status set updated_at = now() - make_interval(mins => ${minutes}) where user_id = ${actor}`);
+  await db.execute(sql`update notification_queue set queued_at = now() - make_interval(mins => ${minutes}) where actor_id = ${actor} and sent_at is null`);
+};
 const tell = (actor: { id: string }, minutes = 3) =>
   createTitleNews({
     store: postgresTitleEventStore,
@@ -249,6 +251,26 @@ try {
   assert.equal(both.length, 1);
   assert.deepEqual(both[0].events.map((e) => [e.event, e.tmdbId % 1000, e.rating, e.yours]), [["rated", 1, 8.5, null], ["added", 2, null, null], ["rated", 3, 9, 7]]);
   check("a sitting comes out as one message's worth, once, with four takers at the same moment");
+
+  await db.delete(notificationQueue).where(eq(notificationQueue.actorId, A.id));
+  await postgresTitleEventStore.queue(A.id, movie(1));
+  await age(A.id, 3);
+  await library.passTitle(A.id, movie(6));
+  assert.deepEqual(await postgresTitleEventStore.take(A.id, 120, 24), []);
+  assert.equal(await postgresTitleEventStore.waiting(A.id), true);
+  await tell(A)(A.id, null);
+  assert.deepEqual(taken(), ["Ada rated T1 8.5/10"]);
+  assert.equal(await postgresTitleEventStore.waiting(A.id), false);
+  check("a Pass in the same sitting extends the wait, and then sends what was waiting");
+
+  await db.delete(notificationQueue).where(eq(notificationQueue.actorId, A.id));
+  await postgresTitleEventStore.queue(A.id, movie(1));
+  await age(A.id, 3);
+  await notifications.removeDevice(B.id, endpoint("t"));
+  assert.deepEqual(await postgresTitleEventStore.take(A.id, 120, 24), []);
+  await notifications.saveDevice(B.id, subscription("t"));
+  assert.equal(await postgresTitleEventStore.queue(A.id, movie(1)), 1);
+  check("a title is not marked as told to someone with no device left");
 
   await db.delete(notificationQueue).where(eq(notificationQueue.actorId, A.id));
   await notifications.setNotificationsEnabled(B.id, false);

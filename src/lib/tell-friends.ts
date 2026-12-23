@@ -4,14 +4,16 @@ import { tellFriendsAboutTitle, worthTelling } from "@/core/notifications";
 import type { TitleId } from "@/core/types";
 
 /**
- * After a title's save: tells the user's friends, when it is worth telling (core/notifications/titles.ts), once the
- * response is sent. It then waits about two minutes there, so a route that calls this sets maxDuration to 180.
- * Returns the save's result as it came. Outside a request (a unit test) after() throws, and nobody is told.
+ * After any change to a title of the user's, an Undo included: tells their friends what is worth telling, once the
+ * user has been quiet for a while (core/notifications/titles.ts). It starts when the response is sent and can wait
+ * about two minutes, so every route that calls this sets maxDuration to 180. Returns the result as it came. Outside
+ * a request (a unit test) after() throws, and nobody is told. An Undo is never news itself: it puts back what was there.
  */
-export function tellFriendsOfSave(userId: string, ref: TitleId, result: Result<ActionOutcome>): Result<ActionOutcome> {
-  if (result.ok && worthTelling(result.value)) {
+export function tellFriendsOfSave(userId: string, ref: TitleId, result: Result<ActionOutcome>, { undo = false } = {}): Result<ActionOutcome> {
+  if (result.ok) {
+    const saved = !undo && worthTelling(result.value) ? { mediaType: ref.mediaType, tmdbId: ref.tmdbId } : null;
     try {
-      after(() => tellFriendsAboutTitle(userId, { mediaType: ref.mediaType, tmdbId: ref.tmdbId }));
+      after(() => tellFriendsAboutTitle(userId, saved));
     } catch (error) {
       console.warn("notifications: a save outside a request tells nobody:", error instanceof Error ? error.name : error);
     }

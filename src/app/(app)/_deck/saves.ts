@@ -156,10 +156,9 @@ async function run(
     const result = await fn(user.id);
     if (result.ok) {
       // After the response: a sorted title's facts for the For You ranker (issue 284).
-      if (card) {
-        after(() => noteSortedTitle(card.ref));
-        tellFriendsOfSave(user.id, card.ref, result);
-      }
+      if (card) after(() => noteSortedTitle(card.ref));
+      const ref = card?.ref ?? undoOf?.ref;
+      if (ref) tellFriendsOfSave(user.id, ref, result, { undo });
       return { ok: true, outcome: result.value };
     }
     if (card && result.error.code === "write_undone") return { ok: false, error: WRITE_UNDONE, undone: true };
