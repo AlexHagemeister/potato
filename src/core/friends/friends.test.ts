@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import type { NotificationEvent } from "../notifications/rule";
 import { createFriends, type FriendStore, type PairAction, type PairRow, type Person } from "./friends";
 import { RECENT_FRIENDS_MAX } from "./rule";
 
@@ -107,6 +108,7 @@ function memoryStore(users: User[]) {
       if (!other) return "not_found";
       const k = key(me, other.id);
       const row = pairs.get(k);
+      const before = seen(me, row);
       const now = new Date(++clock);
       switch (action) {
         case "send":
@@ -129,7 +131,7 @@ function memoryStore(users: User[]) {
           if (row && row.status === "friends") pairs.delete(k);
           break;
       }
-      return { row: seen(me, pairs.get(k)) };
+      return { row: seen(me, pairs.get(k)), before, otherId: other.id };
     },
   };
   return { store, pairs, byId, calls: () => calls };
@@ -155,8 +157,14 @@ function to(username: string) {
 
 function setup() {
   const db = memoryStore(USERS.map((u) => ({ ...u })));
-  const friends = createFriends({ store: db.store });
-  return { ...db, friends };
+  const told: NotificationEvent[] = [];
+  const friends = createFriends({
+    store: db.store,
+    notify: async (event) => {
+      told.push(event);
+    },
+  });
+  return { ...db, friends, told };
 }
 
 const names = (r: { ok: boolean; value?: unknown }) => (r.ok ? (r.value as { username: string }[]).map((p) => p.username) : r);
@@ -415,13 +423,70 @@ describe("waiting requests: the dot on the Friends tab", () => {
 
 });
 
+describe("what the other person is told (issue 369)", () => {
+  test("a request tells them once, and sending it again does not", async () => {
+    const { friends, told } = setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("a", to("potato_lord"), "send");
+    expect(told).toEqual([{ kind: "friend_request", to: "b", from: "a" }]);
+  });
+  test("an accept tells the one who asked, and accepting again does not", async () => {
+    const { friends, told } = setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "accept");
+    await friends.act("b", to("alex"), "accept");
+    expect(told.slice(1)).toEqual([{ kind: "friend_accepted", to: "a", from: "b" }]);
+  });
+  test("a send that meets their request, declined or not, is an accept", async () => {
+    for (const first of [null, "decline"] as const) {
+      const { friends, told } = setup();
+      await friends.act("a", to("potato_lord"), "send");
+      if (first) await friends.act("b", to("alex"), first);
+      await friends.act("b", to("alex"), "send");
+      expect(told.slice(1)).toEqual([{ kind: "friend_accepted", to: "a", from: "b" }]);
+    }
+  });
+  test("a decline, a cancel, and an unfriend are silent", async () => {
+    const { friends, told } = setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "decline");
+    await friends.act("a", to("potato_lord"), "cancel");
+    await friends.act("c", to("alex"), "send");
+    await friends.act("a", to("casey"), "accept");
+    told.length = 0;
+    await friends.act("a", to("casey"), "unfriend");
+    expect(told).toEqual([]);
+  });
+  test("asking again after a decline tells nobody, taken back or not", async () => {
+    const { friends, told } = setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "decline");
+    told.length = 0;
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("a", to("potato_lord"), "cancel");
+    await friends.act("a", to("potato_lord"), "send");
+    expect(told).toEqual([]);
+  });
+  test("a refused action tells nobody, and the caller can put the telling off", async () => {
+    const { friends, told } = setup();
+    await friends.act("e", to("alex"), "send");
+    await friends.act("a", { ...to("casey"), key: "0".repeat(32) }, "send");
+    expect(told).toEqual([]);
+    let later: (() => Promise<void>) | null = null;
+    await friends.act("a", to("casey"), "send", { defer: (work) => void (later = work) });
+    expect(told).toEqual([]);
+    await later!();
+    expect(told).toHaveLength(1);
+  });
+});
+
 describe("the strip of newest friends (issue 227)", () => {
   /** You ("me") and `n` others, named so that by name they sort the other way from how they were added. */
   function crowd(n: number) {
     const others: User[] = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, googleName: `Pal ${String.fromCharCode(122 - i)}`, username: `pal_${i}` }));
     const users: User[] = [{ id: "me", googleName: "Me Myself", username: "me_myself" }, ...others];
     const db = memoryStore(users);
-    const friends = createFriends({ store: db.store });
+    const friends = createFriends({ store: db.store, notify: async () => {} });
     /** Makes "me" and the i-th other friends, in the order called. */
     async function befriend(i: number) {
       const other = others[i];

@@ -45,12 +45,19 @@
 //     and does nothing unless both still belong to the same account. A
 //     username freed by a rename and claimed by someone else is never acted
 //     on from a screen that showed its old holder.
+//   - Two things are worth telling the other person (friendEvent, issue 369):
+//     a request reaching them, and their own request being accepted. They are
+//     read from what the action did to the row, not from its name: a send that
+//     meets their request is an accept, and a send after a decline tells
+//     nobody, since the person who declined never sees it. Decline, cancel,
+//     and unfriend are silent.
 //   - Every action is one statement on the friendships row for the pair, so
 //     two people acting at the same moment can't leave the pair in a state
 //     neither asked for.
 //
 // createFriends binds the rules to a store. The app binds the real one in
 // index.ts. Tests bind a store in memory.
+import type { NotificationEvent } from "../notifications/rule";
 import { fail, ok, validateUserId, type Result } from "../result";
 import { readPeopleQuery, RECENT_FRIENDS_MAX, SEARCH_MAX_RESULTS, validateDisplayName, type PeopleQuery } from "./rule";
 
@@ -186,7 +193,30 @@ export interface FriendStore {
     userId: string,
     target: FriendTarget,
     action: PairAction,
-  ): Promise<{ row: Omit<PairRow, "username" | "key" | "name" | "photo" | "updatedAt"> | null } | "not_found">;
+  ): Promise<ActOutcome | "not_found">;
+}
+
+/** A pair's row as an action needs it, seen from the user's side. */
+type PairState = Pick<PairRow, "status" | "requestedByMe">;
+
+/** What an action did: the row before and after it (null: no row), and the other person's account id, which stays in core. */
+export interface ActOutcome {
+  row: PairState | null;
+  before: PairState | null;
+  otherId: string;
+}
+
+/** Runs work that nobody waits for. The app runs it after the response (src/lib/after-response.ts). */
+export type DeferWork = (work: () => Promise<void>) => Promise<void> | void;
+
+/** What an action by `me` is worth telling the other person, or null. See the rules at the top. */
+export function friendEvent(me: string, { row, before, otherId }: ActOutcome): NotificationEvent | null {
+  if (row === null) return null;
+  if (row.status === "friends" && before?.status !== "friends") return { kind: "friend_accepted", to: otherId, from: me };
+  if (row.status === "pending" && row.requestedByMe && before?.status !== "pending") {
+    return { kind: "friend_request", to: otherId, from: me };
+  }
+  return null;
 }
 
 export interface Friends {
@@ -212,8 +242,11 @@ export interface Friends {
    * where they stand now. Errors: `person_not_found` (also when the username
    * now belongs to someone else), `invalid_friend_action`,
    * `username_required` (send only).
+   *
+   * Tells the other person when it is worth telling (friendEvent). `defer`
+   * runs that after the caller has answered. Without it, it is awaited here.
    */
-  act(userId: unknown, target: unknown, action: unknown): Promise<Result<Person["relation"]>>;
+  act(userId: unknown, target: unknown, action: unknown, options?: { defer?: DeferWork }): Promise<Result<Person["relation"]>>;
   /**
    * The friend who holds `username`, with their account id, for core code
    * that reads something of theirs on the user's behalf (friend-lists.ts).
@@ -263,8 +296,12 @@ function readTarget(input: unknown): FriendTarget | null {
   return { username, key };
 }
 
-export function createFriends(deps: { store: FriendStore }): Friends {
-  const { store } = deps;
+export function createFriends(deps: {
+  store: FriendStore;
+  /** Tells a person about an event. Never throws (core/notifications). */
+  notify: (event: NotificationEvent) => Promise<void>;
+}): Friends {
+  const { store, notify } = deps;
 
   async function settingsOf(userId: string): Promise<Result<FriendSettings>> {
     const read = await store.readSettings(userId);
@@ -356,7 +393,12 @@ export function createFriends(deps: { store: FriendStore }): Friends {
     );
   }
 
-  async function act(userId: unknown, target: unknown, action: unknown): Promise<Result<Relation>> {
+  async function act(
+    userId: unknown,
+    target: unknown,
+    action: unknown,
+    { defer = (work) => work() }: { defer?: DeferWork } = {},
+  ): Promise<Result<Relation>> {
     const u = validateUserId(userId);
     if (!u.ok) return u;
     if (typeof action !== "string" || !ACTIONS.has(action)) return fail({ code: "invalid_friend_action" });
@@ -368,6 +410,8 @@ export function createFriends(deps: { store: FriendStore }): Friends {
     }
     const outcome = await store.act(u.value, t, action as PairAction);
     if (outcome === "not_found") return fail({ code: "person_not_found" });
+    const event = friendEvent(u.value, outcome);
+    if (event !== null) await defer(() => notify(event));
     return ok(relationOf(outcome.row));
   }
 

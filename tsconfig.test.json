@@ -6,6 +6,6 @@
     "types": ["node", "bun"],
     "incremental": false
   },
-  "include": ["next-env.d.ts", ".next/types/**/*.ts", "**/*.test.ts", "**/*.test.tsx"],
+  "include": ["next-env.d.ts", ".next/types/**/*.ts", "**/*.test.ts", "**/*.test.tsx", "src/core/push/web-push.d.ts"],
   "exclude": ["node_modules", ".claude"]
 }

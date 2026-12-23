@@ -101,6 +101,10 @@ export type CoreError =
    * user's own, or its holder does not have the Friends feature.
    */
   | { code: "person_not_found" }
+  /** The notifications setting is not true or false (notifications, issue 369). */
+  | { code: "invalid_notifications" }
+  /** A device's push subscription is malformed, or its address is not a push service's (notifications/rule.ts). */
+  | { code: "invalid_device" }
   /** A Friends action that is not send, cancel, accept, decline, or unfriend. */
   | { code: "invalid_friend_action" }
   /** The What's-new notes to record as closed are not a list of strings, or the list is too long (whats-new). */

@@ -2,12 +2,14 @@ import type { ReactNode } from "react";
 import { askOnThisStart as feedbackAskOnThisStart, getFeedbackAskForShell } from "@/core/feedback";
 import { measure } from "@/core/timing";
 import { getIsNewAccount } from "@/core/onboarding/new-account";
+import { notificationsForShell } from "@/core/notifications";
 import { askOnThisStart, getUsernameAskForShell } from "@/core/usernames";
 import { deployedVersion } from "@/core/version/refresh";
 import { getUnseenNotesForShell } from "@/core/whats-new";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { FeedbackAsk } from "./_feedback-ask/feedback-ask";
 import { InstallPrompt } from "./_install/install-sheet";
+import { NotificationsAsk } from "./_notifications/notifications-ask";
 import { Onboarding } from "./_onboarding/onboarding";
 import { RefreshPrompt } from "./_refresh/refresh-prompt";
 import { PullSearchLoader } from "./_pull/pull-search-loader";
@@ -42,11 +44,13 @@ async function shell(children: ReactNode) {
   // when, is core's rule (core/usernames/ask.ts).
   // The weekly ask for feedback (issue 317): core says whether it is due (core/feedback/ask.ts), and never on a start
   // where a note shows or a username ask is due.
-  const [isNew, notes, asking, feedbackDue] = await Promise.all([
+  // Notifications (issue 369): null for an account that gets none.
+  const [isNew, notes, asking, feedbackDue, notifications] = await Promise.all([
     getIsNewAccount(user.id),
     getUnseenNotesForShell(user.id),
     getUsernameAskForShell(user.id),
     getFeedbackAskForShell(user.id),
+    notificationsForShell(user.id),
   ]);
   const ask = askOnThisStart(asking.ask, { noteShowing: notes.length > 0 });
   const askFeedback = feedbackAskOnThisStart(feedbackDue, { noteShowing: notes.length > 0, usernameAsking: ask !== null });
@@ -72,6 +76,8 @@ async function shell(children: ReactNode) {
       <WhatsNew userId={user.id} notes={notes} />
       <UsernameAskLayer userId={user.id} initial={ask} over={asking.settled} />
       <Onboarding key={user.id} userId={user.id} isNew={isNew} />
+      {/* Asks this device for notifications once (issue 369), after the layers above. */}
+      {notifications && <NotificationsAsk key={`notifications:${user.id}`} userId={user.id} publicKey={notifications.publicKey} />}
       {/* The weekly ask for feedback (issue 317) waits for all of the above, and comes up only on Discover between
           cards (core/feedback/ask-show.ts). Keyed per user: its answer is kept for the page load. */}
       <FeedbackAsk key={`feedback-ask:${user.id}`} userId={user.id} due={askFeedback} />

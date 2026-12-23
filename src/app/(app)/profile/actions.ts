@@ -7,6 +7,7 @@
 import { changeCountry, getProfileSettings, type ProfileSettings, type StreamingService } from "@/core/settings/profile";
 import { updateUserSettings, type CoreError, type Result } from "@/core/library";
 import { setDisplayName, setFindableByName, type FriendSettings } from "@/core/friends";
+import { setNotificationsEnabled, type NotificationSettings } from "@/core/notifications";
 import { pickFirstUsername, setUsername } from "@/core/usernames";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { displayNameErrorMessage } from "./display-name-copy";
@@ -121,4 +122,9 @@ export async function setDisplayNameAction(name: string | null): Promise<ActionR
 /** Turns "Let people find me by name" on or off (issue 224) and returns the Friends settings. */
 export async function setFindableByNameAction(findable: boolean): Promise<ActionResult<FriendSettings>> {
   return run((userId) => setFindableByName(userId, findable));
+}
+
+/** Turns notifications on or off for the account, on every device (issue 369). */
+export async function setNotificationsEnabledAction(enabled: boolean): Promise<ActionResult<NotificationSettings>> {
+  return run((userId) => setNotificationsEnabled(userId, enabled));
 }

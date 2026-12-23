@@ -253,15 +253,15 @@ export const postgresFriendStore: FriendStore = {
       ), pre as (
         select f.status, f.requested_by from friendships f, t where ${pairIs(userId, sql`t.id`)}
       ), ${writeFor(userId, action)}
-      select (select count(*) from t)::int as found,
+      select (select id from t) as other_id,
              (select count(*) from up)::int as changed,
              (select row_to_json(up) from up) as after,
              (select row_to_json(pre) from pre) as before`);
-    const row = result.rows[0] as unknown as { found: number; changed: number; after: RawRow | null; before: RawRow | null };
-    if (row.found === 0) return "not_found";
+    const row = result.rows[0] as unknown as { other_id: string | null; changed: number; after: RawRow | null; before: RawRow | null };
+    if (row.other_id === null) return "not_found";
     // A delete returns a row of nulls: no row after it.
     const after = row.changed > 0 ? (row.after?.status ? row.after : null) : row.before;
-    return { row: seenBy(userId, after) };
+    return { row: seenBy(userId, after), before: seenBy(userId, row.before), otherId: row.other_id };
   },
 };
 

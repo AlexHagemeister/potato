@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { feedbackAskShows } from "@/core/feedback/ask-show";
 import { viewOf, useDeck } from "../_deck/store";
 import { useInstallState } from "../_install/store";
+import { useNotificationsAsk } from "../_notifications/store";
 import { useOnboarding } from "../_onboarding/store";
 import { layerPending, useLayerGate } from "../_shell/layer-gate";
 import { useWhatsNew } from "../_whats-new/store";
@@ -40,6 +41,7 @@ export function FeedbackAsk({ due, userId }: { due: boolean; userId: string }) {
   const whatsNew = useWhatsNew();
   const gate = useLayerGate();
   const onboarding = useOnboarding();
+  const notificationsAsk = useNotificationsAsk();
   const deck = useDeck();
   const pathname = usePathname();
   const otherOpen = useOtherOpen(wanted && phase !== "up" && phase !== "done");
@@ -69,6 +71,8 @@ export function FeedbackAsk({ due, userId }: { due: boolean; userId: string }) {
         // The hints run only on a device mid-way through first-run onboarding, which the ask's rules keep clear of
         // almost always: an account is asked only once it is no longer new.
         onboarding.progress === null &&
+        // Not on a start that asks for notifications: one ask a start, and this one comes again.
+        notificationsAsk === "idle" &&
         // Any other sheet or menu (Filters, the deck's mode), the same test the pull to search makes.
         !otherOpen,
       onDiscover: pathname === "/",

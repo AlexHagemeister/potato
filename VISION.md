@@ -94,6 +94,8 @@ The four card buttons sit just above the tab bar. Both rows are within thumb rea
 
 You sign in with Google. Everything you do is saved to your profile and follows you across devices. Settings hold your country and the streaming services you use. These drive the streaming info on each card and the "on my services" filter.
 
+Your phone notifies you when friends do something that involves you. This is on unless you turn it off.
+
 ## Friends
 
 You pick a username, your public and unique handle, and can change it later. Your name starts as your Google name, and you can change it to whatever your friends know you by. People find each other by name or by username, and add each other as friends. Both have to agree. There is no following: you choose who sees your lists.

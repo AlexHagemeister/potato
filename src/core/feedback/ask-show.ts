@@ -5,8 +5,9 @@
 //
 //   - One layer at a time: nothing while the home-screen prompt has yet to
 //     have its chance or is up, while What's new is waiting or up, while the
-//     shell's other layer (the username ask) is to come or up, or while
-//     first-run onboarding's hints are running.
+//     shell's other layer (the username ask) is to come or up, while
+//     first-run onboarding's hints are running, or on a start that asks for
+//     notifications (issue 369).
 //   - Never mid-sort: only on Discover, with a card on screen, while Seen it's
 //     rating sheet is closed and no Undo is on its way. So it comes up between
 //     cards, never over a sort someone has started, and on a start that is
@@ -20,7 +21,7 @@
 
 /** What the screen is doing, as far as the ask needs to know it. */
 export interface FeedbackAskScreen {
-  /** Nothing else is waiting or up: the home-screen prompt, What's new, the other layer, onboarding's hints. */
+  /** Nothing else is waiting or up: the home-screen prompt, What's new, the other layer, onboarding's hints, the ask for notifications. */
   clear: boolean;
   /** Discover is open. */
   onDiscover: boolean;

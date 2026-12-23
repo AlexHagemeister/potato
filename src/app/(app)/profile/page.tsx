@@ -2,6 +2,7 @@ import Link from "next/link";
 import { isFlagOn } from "@/core/flags";
 import { getProfileSettings } from "@/core/settings/profile";
 import { getFriendSettings } from "@/core/friends";
+import { getNotificationSettings, vapidPublicKey } from "@/core/notifications";
 import { suggestUsername } from "@/core/friends/rule";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { Screen, ScreenTitle } from "../_shell/screen";
@@ -10,6 +11,7 @@ import { Attribution } from "./attribution";
 import { FeedbackRow } from "./feedback-row";
 import { FriendsRows } from "./friends-rows";
 import { InstallRow } from "./install-row";
+import { NotificationsRow } from "./notifications-row";
 import { SettingsForm } from "./settings-form";
 import { SignOutButton } from "./sign-out-button";
 
@@ -26,7 +28,8 @@ export default async function ProfilePage() {
   // be read) the rows are left out and the rest of the tab still opens.
   // The link to the feedback inbox (issue 255) shows only for an account with the `feedback-inbox` flag, and is
   // rendered here on the server, so no other account's page holds it. A failed read leaves it out.
-  const [result, friends, inbox] = await Promise.all([
+  // The notifications switch (issue 369) is left out for an account without the flag, and when its read fails.
+  const [result, friends, inbox, notifications] = await Promise.all([
     getProfileSettings(user.id),
     getFriendSettings(user.id).catch((error: unknown) => {
       console.error("profile: the friends settings could not be read:", error);
@@ -35,6 +38,10 @@ export default async function ProfilePage() {
     isFlagOn(user.id, "feedback-inbox").catch((error: unknown) => {
       console.error("profile: the feedback-inbox flag could not be read:", error);
       return false;
+    }),
+    getNotificationSettings(user.id).catch((error: unknown) => {
+      console.error("profile: the notification setting could not be read:", error);
+      return null;
     }),
   ]);
   // A signed-in user whose settings can't load is a broken state (a session
@@ -57,6 +64,10 @@ export default async function ProfilePage() {
       </section>
 
       {friends?.ok && <FriendsRows initial={{ ...friends.value, suggestion: suggestUsername(friends.value.displayName) }} />}
+
+      {notifications?.ok && (
+        <NotificationsRow userId={user.id} publicKey={vapidPublicKey()} initial={notifications.value.enabled} />
+      )}
 
       <SettingsForm
         initialCountry={profile.settings.country}
