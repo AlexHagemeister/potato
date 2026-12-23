@@ -185,6 +185,12 @@ async function releaseWriteId(userId: string, writeId: string): Promise<void> {
     where user_id = ${userId} and write_id = ${writeId} and sort_at is not null and undone_at is null`);
 }
 
+/** The row `t` as a write mark's `write_previous` (writeMarkSet). */
+const writeMarkPrevious = sql`jsonb_build_object(
+      'media_type', t.media_type, 'tmdb_id', t.tmdb_id, 'status', t.status, 'rating', t.rating,
+      'review', t.review, 'review_visibility', t.review_visibility, 'skip_until', t.skip_until,
+      'created_at', t.created_at, 'updated_at', t.updated_at)`;
+
 /**
  * The SQL that sets a row's write mark (issue 337) on a write that names `writeId`, or clears it on one that names
  * none. Every write to title_status sets or clears it, so an Undo by an older write id never touches a row a later
@@ -193,10 +199,7 @@ async function releaseWriteId(userId: string, writeId: string): Promise<void> {
  */
 function writeMarkSet(writeId: string | null): SQL {
   if (writeId === null) return sql`write_id = null, write_previous = null`;
-  return sql`write_id = ${writeId}, write_previous = jsonb_build_object(
-      'media_type', t.media_type, 'tmdb_id', t.tmdb_id, 'status', t.status, 'rating', t.rating,
-      'review', t.review, 'review_visibility', t.review_visibility, 'skip_until', t.skip_until,
-      'created_at', t.created_at, 'updated_at', t.updated_at)`;
+  return sql`write_id = ${writeId}, write_previous = ${writeMarkPrevious}`;
 }
 
 /** The SQL a plain UPDATE of title_status uses to clear the row's write mark: the write names no write id. */
@@ -593,7 +596,11 @@ function seenAsShown(shown: { rating: number; review: string | null }): SQL {
  * not_found or wrong_state.
  */
 async function shownRefused(userId: string, ref: TitleId, before: TitleRecord | null): Promise<Outcome> {
-  const row = await rowNow(userId, ref, before);
+  return shownRefusal(await rowNow(userId, ref, before));
+}
+
+/** shownRefused's answer for the row as it is now. */
+function shownRefusal(row: TitleRecord | null): Outcome {
   if (row?.status === "seen") return fail({ code: "stale_value", status: "seen" });
   return conflict(row, ["seen"]);
 }
@@ -622,12 +629,25 @@ async function shownRefused(userId: string, ref: TitleId, before: TitleRecord | 
  * NEW_REVIEW_VISIBILITY. Changing the words of a review, changing the rating,
  * or clearing the review never changes who may read it (issue 229).
  *
- * `writeId` (issue 337) is for the Seen it sheet, whose second Save is an
- * edit of the row its first Save wrote: an edit sent with the write id the
- * row holds keeps that id and the row from before it, so undoWrite of that
- * id still puts back the title as it was before the sheet's first Save, as
- * the sheet's Undo does today. A changing edit with no write id, or another one,
- * clears the row's write mark, so no older write id can undo it.
+ * `writeId` names the sheet's Save, the same on each of its Saves:
+ * - A new id (issue 368, the Edit rating sheet) is claimed as a card write
+ *   claims one (claimWriteId), and the edit marks the row with it and the row
+ *   it replaced. A refused edit gives its id back.
+ * - The id the row holds, on the row as shown, is an edit of the row that
+ *   id's write left (issue 337, the Seen it sheet's second Save): it keeps the
+ *   id and the row from before that write, so undoWrite of the id still puts
+ *   back the title as it was before the sheet's first Save. Its `previous` is
+ *   the row this edit replaced, as without an id.
+ * - The id the row holds, on a row not as shown, is that write sent again
+ *   after it landed with no answer: it writes nothing and answers as that
+ *   write did (writeIdTaken), so `previous` is the row from before it and the
+ *   sheet's Undo goes back to the rating the sheet opened with. An edit that
+ *   changes nothing claims nothing, and is answered the same way when it is
+ *   refused.
+ * - Any other id the user has used writes nothing and is refused as the row
+ *   now says (writeIdTaken).
+ * A changing edit with no write id clears the row's write mark, so no older
+ * write id can undo it.
  */
 export async function updateRatingReview(
   userId: string,
@@ -642,11 +662,11 @@ export async function updateRatingReview(
   if (!planned.ok) return planned;
   const was = planShownRatingReview(shown);
   if (!was.ok) return was;
-  let keepMarkOf: string | null = null;
+  let writeId: string | null = null;
   if (options.writeId !== undefined) {
     const id = validateWriteId(options.writeId);
     if (!id.ok) return id;
-    keepMarkOf = id.value;
+    writeId = id.value;
   }
   const now = options.now ?? new Date();
   const sets: SQL[] = [];
@@ -657,23 +677,44 @@ export async function updateRatingReview(
     sets.push(sql`review_visibility = case when review is null then ${NEW_REVIEW_VISIBILITY} else review_visibility end`);
   }
   sets.push(sql`updated_at = ${now.toISOString()}`);
-  // In SET, `write_id` on the right is the row's write id before this write, so both columns test the same value.
-  sets.push(
-    keepMarkOf === null
-      ? CLEAR_WRITE_MARK
-      : sql`write_previous = case when write_id = ${keepMarkOf} then write_previous else null end,
-            write_id = case when write_id = ${keepMarkOf} then write_id else null end`,
-  );
   const { userId: u, ref: r } = ids.value;
   const asShown = sql`${pk(u, r)} and ${seenAsShown(was.value)}`;
-  const { before, written } = await withPrevious(
-    u,
-    r,
-    changesNothing(planned.value, was.value)
-      ? sql`select * from title_status where ${asShown}`
-      : sql`update title_status set ${sql.join(sets, sql`, `)} where ${asShown} returning *`,
-  );
-  return written ? ok({ previous: before, current: written }) : shownRefused(u, r, before);
+  if (changesNothing(planned.value, was.value)) {
+    const { before, written } = await withPrevious(u, r, sql`select * from title_status where ${asShown}`);
+    if (written) return ok({ previous: before, current: written });
+    return writeId === null ? shownRefused(u, r, before) : writeIdTaken(u, r, writeId, shownRefusal);
+  }
+  if (writeId === null) {
+    sets.push(CLEAR_WRITE_MARK);
+    const { before, written } = await withPrevious(
+      u,
+      r,
+      sql`update title_status set ${sql.join(sets, sql`, `)} where ${asShown} returning *`,
+    );
+    return written ? ok({ previous: before, current: written }) : shownRefused(u, r, before);
+  }
+  // In SET, `t.write_previous` and `t.*` are the row before this write: a new id marks the row this edit replaced
+  // (writeMarkSet), and the id the row holds keeps the row from before its write.
+  const claimedNow = sql`exists (select 1 from claim)`;
+  sets.push(sql`write_id = ${writeId}, write_previous = case when ${claimedNow}
+      then ${writeMarkPrevious} else t.write_previous end`);
+  const id = writeId;
+  // The claim inserts a title_writes row, so an unknown user is unknown_user here, not not_found (guardUser).
+  return guardUser(async () => {
+    const { before, written, claimed, mark } = await withPrevious(
+      u,
+      r,
+      sql`update title_status as t set ${sql.join(sets, sql`, `)}
+          where ${asShown} and (${claimedNow} or t.write_id = ${id}) returning *`,
+      null,
+      claimWriteId(u, r, id, new Date()),
+    );
+    // A new id's edit answers with the row its own lock read (its mark), the answer a resend of it gets.
+    if (written) return ok({ previous: claimed && mark ? mark.previous : before, current: written });
+    if (!claimed) return writeIdTaken(u, r, id, shownRefusal);
+    await releaseWriteId(u, id);
+    return shownRefused(u, r, before);
+  });
 }
 
 /**

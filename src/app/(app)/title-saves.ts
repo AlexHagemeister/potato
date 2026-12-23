@@ -213,9 +213,9 @@ function readListsAsSheet(answer: unknown): SheetAnswer | undefined {
   return result && (result.ok ? { ok: true, outcome: result.value } : result);
 }
 
-const editRequest = (title: TitleId, rating: number, review: string, shown: RatingReview): SheetRequest => ({
+const editRequest = (title: TitleId, rating: number, review: string, shown: RatingReview, writeId?: string): SheetRequest => ({
   path: "/api/lists/rating",
-  body: { title, rating, review, shown },
+  body: { title, rating, review, shown, ...(writeId === undefined ? {} : { writeId }) },
   read: readListsAsSheet,
 });
 
@@ -248,10 +248,12 @@ const askedHere = new Map<string, (RatingReview & { writeId?: string })[]>();
  * A first save that was refused changes nothing: the next is judged against the title as the sheet opened on it.
  *
  * Two cases the page cannot know ahead: an earlier save got no answer at all, or the page was hidden and this save
- * left ahead of it (ordered-saves' flush). Then this save is sent as `first`. Seen it sends it with the sheet's own
- * write id (issue 366), the same on each of its Saves, so when the earlier one landed core answers with that save's
- * own answer: `previous` is the row from before it, and `current` its row. A sheet opened again after a Save with no
- * answer sends that Save's write id, for the same reason. Once a Save sent with an id has any answer, the id is spent:
+ * left ahead of it (ordered-saves' flush). Then this save is sent as `first`, with the sheet's own write id (issue 366
+ * for Seen it, 368 for Edit rating), the same on each of its Saves, so when the earlier one landed core answers with
+ * that save's own answer: `previous` is the row from before it, and `current` its row. A sheet opened again after a Save with no
+ * answer sends that Save's write id, for the same reason, unless it is an Edit rating sheet opened on the rating and
+ * review that Save asked for: it shows that Save's row, so it saves with an id of its own (issue 368). Once a Save sent
+ * with an id has any answer, the id is spent:
  * no later sheet takes it, and this sheet takes a new one for its next first Save. When an id a sheet took from an
  * earlier one is refused, that Save is no longer the title's last write, so this one is sent again with a new id. If that row is what an earlier Save on this page asked for
  * and not this one, this one is sent once more, as an edit of it. When the row has changed since, the save is
@@ -267,6 +269,7 @@ function ratingSheet<R>(
   signature: string,
   first: (rating: number, review: string, writeId: string) => SheetRequest,
   give: (answer: SheetAnswer) => R,
+  opened?: RatingReview,
 ): SheetSaves<R> {
   const key = formatTitleKey(title);
   /** This sheet's write id, sent with its Saves as `first`: an unanswered earlier Save's on this page, or a new one. */
@@ -286,7 +289,10 @@ function ratingSheet<R>(
 
   async function send(rating: number, review: string): Promise<SheetAnswer | null> {
     const earlier = askedHere.get(key) ?? [];
-    const inherited = writeId === undefined ? earlier.findLast((a) => a.writeId !== undefined)?.writeId : undefined;
+    const unanswered = writeId === undefined ? earlier.findLast((a) => a.writeId !== undefined)?.writeId : undefined;
+    // An Edit rating sheet that opened on what that Save asked for already shows its row: it saves on its own id.
+    const shows = (a: RatingReview) => opened !== undefined && a.rating === opened.rating && stored(a.review) === opened.review;
+    const inherited = earlier.some((a) => a.writeId === unanswered && shows(a)) ? undefined : unanswered;
     writeId ??= inherited ?? newWriteId();
     const asked: RatingReview & { writeId?: string } = { rating, review, writeId };
     askedHere.set(key, [...earlier, asked]);
@@ -307,6 +313,8 @@ function ratingSheet<R>(
         before = answer.outcome.previous;
         landed = { rating: row.rating, review: row.review };
         answer = await post(editRequest(title, rating, review, landed));
+        // With no answer the edit may have landed or not: the next Save goes as `first` again, and core's answer says.
+        if (answer === null) landed = null;
       }
     }
     if (!landed && answer && !answer.ok && answer.stale) {
@@ -378,6 +386,7 @@ export const editSheet = (title: TitleId, shown: RatingReview): SheetSaves<Actio
   ratingSheet(
     title,
     `edit ${formatTitleKey(title)} ${JSON.stringify(shown)}`,
-    (rating, review) => editRequest(title, rating, review, shown),
+    (rating, review, writeId) => editRequest(title, rating, review, shown, writeId),
     asLists,
+    shown,
   );

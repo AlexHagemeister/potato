@@ -393,7 +393,8 @@ try {
     const ref = title();
     const id = randomUUID();
     must(await library.markSeen(U.id, ref, { rating: 6 }, { deck: FOR_YOU, writeId: id }));
-    must(await library.updateRatingReview(U.id, ref, { rating: 9 }, { rating: 6 }, { writeId: id }));
+    const edit = must(await library.updateRatingReview(U.id, ref, { rating: 9 }, { rating: 6 }, { writeId: id }));
+    assert.equal(edit.current?.rating, 9, "the edit wrote (issue 368: not the sort's answer sent again)");
     assert.equal((await eventsOf(U.id, ref)).length, 1, "the edit logs nothing new");
     must(await library.undoWrite(U.id, ref, id));
     assert.equal((await eventsOf(U.id, ref)).length, 0);
