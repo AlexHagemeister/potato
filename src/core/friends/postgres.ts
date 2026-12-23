@@ -38,11 +38,12 @@ function keyOf(userIdColumn: SQL): SQL {
  * one statement of who may read something of whose. An account is in it only
  * while its friendships row with the user is `friends` and it has a username.
  * Every read on a friend's behalf selects from this (findFriend,
- * ratingsOnTitles, sharedWatchlistQuery), so they can't come to differ. The
+ * ratingsOnTitles, sharedWatchlistQuery, and the notifications about shared
+ * titles in notifications/titles-postgres.ts), so they can't come to differ. The
  * friendships_order_check constraint keeps a row's two accounts different, so
  * the user is never their own friend.
  */
-function friendsOf(userId: string): SQL {
+export function friendsOf(userId: string): SQL {
   return sql`
     select un.user_id as id, un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, ${PHOTO} as photo
     from friendships f

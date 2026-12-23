@@ -24,6 +24,7 @@ import {
 } from "@/core/library";
 import type { TitleId } from "@/core/types";
 import { getCurrentUserForRequest } from "@/lib/current-user";
+import { tellFriendsOfSave } from "@/lib/tell-friends";
 import { COPY_REVIEW, STALE_SEEN } from "../_deck/stale-copy";
 
 export type ActionResult<T> =
@@ -163,14 +164,14 @@ export async function markSeenAction(
 ): Promise<ActionResult<ActionOutcome>> {
   const typed = typedReview(review);
   const options = writeId === undefined ? {} : { writeId };
-  return run((userId) => moveTitle(userId, ref, { from: "watchlist", to: "seen", rating, review }, options), {
+  return run(async (userId) => tellFriendsOfSave(userId, ref, await moveTitle(userId, ref, { from: "watchlist", to: "seen", rating, review }, options)), {
     stale: { ref, message: (current) => markSeenRefused(current, typed) },
   });
 }
 
 /** Passed to Watchlist. */
 export async function addToWatchlistAction(ref: TitleId): Promise<ActionResult<ActionOutcome>> {
-  return run((userId) => moveTitle(userId, ref, { from: "passed", to: "watchlist" }));
+  return run(async (userId) => tellFriendsOfSave(userId, ref, await moveTitle(userId, ref, { from: "passed", to: "watchlist" })));
 }
 
 /**
@@ -185,7 +186,7 @@ export async function editRatingAction(
   shown: { rating: number; review: string | null },
 ): Promise<ActionResult<ActionOutcome>> {
   const typed = typedReview(review);
-  return run((userId) => updateRatingReview(userId, ref, { rating, review }, shown), {
+  return run(async (userId) => tellFriendsOfSave(userId, ref, await updateRatingReview(userId, ref, { rating, review }, shown)), {
     stale: { ref, message: (current) => editRefused(current, typed) },
   });
 }
@@ -198,7 +199,7 @@ export async function removeRatingAction(ref: TitleId, rating: number, review: s
   try {
     const user = await getCurrentUserForRequest();
     if (!user) return { ok: false, error: SIGNED_OUT };
-    const result = await removeRatingReview(user.id, ref, { rating, review });
+    const result = tellFriendsOfSave(user.id, ref, await removeRatingReview(user.id, ref, { rating, review }));
     if (result.ok) return result;
     // Refused because the title changed elsewhere (core decides): send where it is now, so the screen can show it.
     const changed = await readChangedElsewhere(user.id, ref, result.error);
@@ -224,5 +225,5 @@ export async function removeRatingAction(ref: TitleId, rating: number, review: s
  * `retry` (run), so the screen offers the Undo again and reads the lists, since the Undo may have landed (issue 212).
  */
 export async function undoAction(ref: TitleId, outcome: UndoInput): Promise<ActionResult<ActionOutcome>> {
-  return run((userId) => restoreTitleState(userId, ref, outcome), { outage: "Couldn't undo. Try again." });
+  return run(async (userId) => tellFriendsOfSave(userId, ref, await restoreTitleState(userId, ref, outcome), { undo: true }), { outage: "Couldn't undo. Try again." });
 }

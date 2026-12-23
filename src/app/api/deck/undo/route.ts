@@ -21,6 +21,8 @@ import { handleJsonPost, REVIEW_BODY_LIMIT } from "@/lib/json-post";
 // 200 DeckActionResult      undone, or refused with the message the screen shows
 // 400, 403, 413, 415        refused before undoing (src/lib/json-post): not JSON, cross-site, too big, not sent as JSON
 export const dynamic = "force-dynamic";
+// Telling friends waits about two minutes after the response (lib/tell-friends.ts).
+export const maxDuration = 180;
 
 const NOT_UNDONE: DeckActionResult = { ok: false, error: "Couldn't undo. Try again." };
 

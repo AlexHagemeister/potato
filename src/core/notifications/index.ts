@@ -6,9 +6,13 @@ import { requireFlag } from "../flags";
 import { vapidPublicKey, webPushSender } from "../push";
 import { createNotifications } from "./notifications";
 import { postgresNotificationStore } from "./postgres";
+import { getTmdb } from "../tmdb";
+import { createTitleNews } from "./titles";
+import { postgresTitleEventStore } from "./titles-postgres";
 
 export { createNotifications, MAX_DEVICES, REPEAT_HOURS, type NotificationSettings, type NotificationStore } from "./notifications";
 export type { NotificationEvent, NotificationKind } from "./rule";
+export { worthTelling } from "./titles";
 export { safeError } from "./safe-error";
 export { vapidPublicKey };
 
@@ -29,6 +33,14 @@ export const saveDevice = notifications.saveDevice;
 export const removeDevice = notifications.removeDevice;
 /** Tells someone about an event. Never throws. See Notifications.notify. */
 export const notify = notifications.notify;
+
+/** Tells friends about a title an account just saved, after a quiet while. Never throws. See titles.ts. */
+export const tellFriendsAboutTitle = createTitleNews({
+  store: postgresTitleEventStore,
+  lookup: async (refs) => new Map([...(await getTmdb().lookupTitles([...refs]))].map(([key, details]) => [key, details.title])),
+  deliver: notifications.deliver,
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+});
 
 /**
  * What the app shell needs to ask this device and to keep its subscription current: the key a browser subscribes

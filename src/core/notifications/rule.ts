@@ -27,6 +27,7 @@ export interface NotificationActor {
 /** A notification's words, and the screen a tap on it opens (a path inside the app). */
 export interface NotificationMessage {
   title: string;
+  body?: string;
   path: string;
 }
 
@@ -43,12 +44,12 @@ export function messageFor(kind: NotificationKind, actor: NotificationActor): No
  * The message as sent. The shape is Declarative Web Push's, which newer iPhones show by themselves
  * (https://webkit.org/blog/16535/meet-declarative-web-push/). Every other browser hands it to public/sw.js, which
  * reads the same fields. `navigate` has to be a whole URL. `tag` makes a repeat of one event take the first one's
- * place on the screen.
+ * place on the screen. Without one, each message stands on its own.
  */
-export function payloadFor(message: NotificationMessage, tag: string, origin: string): string {
+export function payloadFor(message: NotificationMessage, tag: string | undefined, origin: string): string {
   return JSON.stringify({
     web_push: 8030,
-    notification: { title: message.title, navigate: new URL(message.path, origin).href, tag },
+    notification: { title: message.title, body: message.body, navigate: new URL(message.path, origin).href, tag },
   });
 }
 

@@ -21,13 +21,14 @@
 //   - A device its push service says is gone is deleted.
 //
 // Which actions are worth a notification is the acting feature's rule (for
-// friend requests: friends/friends.ts, friendEvent).
+// friend requests: friends/friends.ts, friendEvent; for titles two people
+// share: titles.ts, which queues them and sends through `deliver`).
 //
 // createNotifications binds the rules to a store and a sender. The app binds
 // the real ones in index.ts. Tests bind their own.
 import type { PushSender, PushSubscriptionKeys } from "../push";
 import { fail, ok, validateUserId, type Result } from "../result";
-import { messageFor, payloadFor, readEndpoint, readSubscription, type NotificationActor, type NotificationEvent } from "./rule";
+import { messageFor, payloadFor, readEndpoint, readSubscription, type NotificationActor, type NotificationEvent, type NotificationMessage } from "./rule";
 import { safeError } from "./safe-error";
 
 /** The most devices one account keeps. A new one past it takes the oldest one's place. */
@@ -68,6 +69,8 @@ export interface Notifications {
   removeDevice(userId: unknown, endpoint: unknown): Promise<Result<null>>;
   /** Tells a person's devices about an event, if the rules allow. Never throws. */
   notify(event: NotificationEvent): Promise<void>;
+  /** Sends a message to a person's devices, if their flag is on, and drops the ones that are gone. The caller has checked the setting. */
+  deliver(to: string, devices: readonly PushSubscriptionKeys[], message: NotificationMessage, tag?: string): Promise<void>;
 }
 
 export function createNotifications(deps: {
@@ -117,6 +120,20 @@ export function createNotifications(deps: {
     return ok(null);
   }
 
+  async function send(devices: readonly PushSubscriptionKeys[], payload: string): Promise<void> {
+    await Promise.all(
+      devices.map(async (device) => {
+        if ((await sender.send(device, payload)) === "gone") await store.dropDevice(device);
+      }),
+    );
+  }
+
+  async function deliver(to: string, devices: readonly PushSubscriptionKeys[], message: NotificationMessage, tag?: string): Promise<void> {
+    const home = origin();
+    if (home === null || devices.length === 0 || !(await requireOn(to)).ok) return;
+    await send(devices, payloadFor(message, tag, home));
+  }
+
   async function notify(event: NotificationEvent): Promise<void> {
     try {
       const home = origin();
@@ -124,16 +141,11 @@ export function createNotifications(deps: {
       if (!(await requireOn(event.to)).ok) return;
       const claimed = await store.claim(event, REPEAT_HOURS);
       if (claimed === null) return;
-      const payload = payloadFor(messageFor(event.kind, claimed.actor), `${event.kind}:${claimed.actor.username}`, home);
-      await Promise.all(
-        claimed.devices.map(async (device) => {
-          if ((await sender.send(device, payload)) === "gone") await store.dropDevice(device);
-        }),
-      );
+      await send(claimed.devices, payloadFor(messageFor(event.kind, claimed.actor), `${event.kind}:${claimed.actor.username}`, home));
     } catch (error) {
       console.error(`notifications: could not tell about a ${event.kind}:`, safeError(error));
     }
   }
 
-  return { getNotificationSettings, setNotificationsEnabled, saveDevice, removeDevice, notify };
+  return { getNotificationSettings, setNotificationsEnabled, saveDevice, removeDevice, notify, deliver };
 }

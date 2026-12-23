@@ -14,6 +14,8 @@ import { handleJsonPost } from "@/lib/json-post";
 // 200 ActionResult<ActionOutcome>   saved, or refused with the message the screen shows
 // 400, 403, 413, 415                refused before saving (src/lib/json-post): not JSON, cross-site, too big, not sent as JSON
 export const dynamic = "force-dynamic";
+// Telling friends waits about two minutes after the response (lib/tell-friends.ts).
+export const maxDuration = 180;
 
 const NOT_SAVED: ActionResult<ActionOutcome> = { ok: false, error: "Couldn't save that. Try again." };
 

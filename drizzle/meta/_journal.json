@@ -127,6 +127,13 @@
       "when": 1798003657463,
       "tag": "0017_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798005911540,
+      "tag": "0018_notification_queue",
+      "breakpoints": true
     }
   ]
 }
