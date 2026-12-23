@@ -667,18 +667,43 @@ describe("sending", () => {
         expect(valueOf(await again)?.current).toMatchObject({ rating: 9 });
       });
 
-      test("a sheet opened again on the row the lost Save left: its Undo goes back to that row, the one it opened with", async () => {
+      test("a sheet opened again on the row the lost Save left saves on its own id: its Undo goes back to that row, even after a lost answer of its own", async () => {
         const sent = stubFetch();
         const title = { mediaType: "movie", tmdbId: 9134 } as const;
         const core = fakeCore(sent);
         const first = editSheet(title, { rating: 5, review: "Fine." }).save(7, "Fine.").send();
         await core(0, "drop");
         await first;
-        const again = editSheet(title, { rating: 7, review: "Fine." }).save(9, "Fine.").send();
-        await core(1);
-        expect(sent).toHaveLength(2);
+        const sheet = editSheet(title, { rating: 7, review: "Fine." });
+        const lost = sheet.save(9, "Fine.").send();
+        await ticks();
+        expect((sent[1].body as { writeId: string }).writeId).not.toBe((sent[0].body as { writeId: string }).writeId);
+        await core(1, "drop");
+        await lost;
+        const again = sheet.save(9, "Fine.").send();
+        await core(2);
+        expect(sent).toHaveLength(3);
         expect(valueOf(await again)?.previous).toMatchObject({ rating: 7, review: "Fine." });
         expect(valueOf(await again)?.current).toMatchObject({ rating: 9 });
+      });
+
+      test("the edit after the first one's own answer, lost too: the next Save still goes back to the rating the sheet opened with", async () => {
+        const sent = stubFetch();
+        const title = { mediaType: "movie", tmdbId: 9135 } as const;
+        const core = fakeCore(sent);
+        const sheet = editSheet(title, { rating: 5, review: "Fine." });
+        const first = sheet.save(7, "Fine.").send();
+        await core(0, "drop");
+        await first;
+        const second = sheet.save(8, "Fine.").send();
+        await core(1);
+        // The edit of the row at 7 lands, and its answer is lost.
+        await core(2, "drop");
+        expect(await second).toBeNull();
+        const third = sheet.save(9, "Fine.").send();
+        for (let i = 3; i < 5 && sent.length > i; i++) await core(i);
+        expect(valueOf(await third)?.previous).toEqual(OPENED);
+        expect(valueOf(await third)?.current).toMatchObject({ rating: 9 });
       });
     });
 
