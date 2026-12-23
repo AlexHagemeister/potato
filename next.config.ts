@@ -10,6 +10,19 @@ const nextConfig: NextConfig = {
   // Compile and runtime errors still show. Development only: a production
   // build never draws it.
   devIndicators: false,
+  // The service worker (public/sw.js, issue 369) is checked again on every
+  // registration, so a change to it reaches phones with the deploy.
+  async headers() {
+    return [
+      {
+        source: "/sw.js",
+        headers: [
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+        ],
+      },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {

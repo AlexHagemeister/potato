@@ -13,6 +13,7 @@ import {
   type Person,
 } from "@/core/friends";
 import type { CoreError, Result } from "@/core/result";
+import { deferAfterResponse } from "@/lib/after-response";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 
 export type ActionResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -66,7 +67,7 @@ export async function friendAction(
   action: PairAction,
 ): Promise<ActionResult<{ relation: Person["relation"]; overview: FriendsOverview }>> {
   return run(async (userId) => {
-    const done = await actOnFriend(userId, target, action);
+    const done = await actOnFriend(userId, target, action, { defer: deferAfterResponse });
     if (!done.ok) return done;
     const overview = await getFriends(userId);
     if (!overview.ok) return overview;

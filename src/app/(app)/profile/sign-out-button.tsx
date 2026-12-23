@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { forgetDevice } from "../_notifications/device";
 
 export function SignOutButton() {
   const router = useRouter();
@@ -18,6 +19,8 @@ export function SignOutButton() {
           setPending(true);
           setError(null);
           try {
+            // First, while the session can still say whose device it is.
+            await forgetDevice();
             const result = await authClient.signOut();
             if (!result.error) {
               // Back to the root, so the next sign-in opens on Discover.

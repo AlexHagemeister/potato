@@ -647,3 +647,57 @@ export const titleWrites = pgTable(
     check("title_writes_restored_after_undone_check", sql`${t.restoredAt} is null or ${t.undoneAt} is not null`),
   ],
 );
+
+/**
+ * Whether an account gets notifications on its phone (issue 369): one row per account that has touched the switch.
+ * No row means on. core/notifications owns this table and the two below.
+ */
+export const notificationSettings = pgTable("notification_settings", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull(),
+  updatedAt: updatedAt(),
+});
+
+/**
+ * The devices to tell (issue 369): one row per browser or home-screen app that said yes, keyed by its address at its
+ * push service, so a device is on one account at a time. endpoint, p256dh, and auth are the device's secrets: they
+ * never leave the server, and no log prints them. Deleting the user deletes its rows (cascade).
+ */
+export const pushDevices = pgTable(
+  "push_devices",
+  {
+    endpoint: text("endpoint").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("push_devices_user_id_idx").on(t.userId)],
+);
+
+/**
+ * When one person last caused another a notification of a kind (issue 369), so a repeat within REPEAT_HOURS sends
+ * nothing. user_id is who was told, actor_id who did it. Deleting either deletes the row (cascade).
+ */
+export const notificationLog = pgTable(
+  "notification_log",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    actorId: text("actor_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "notification_log_pkey", columns: [t.userId, t.actorId, t.kind] }),
+    index("notification_log_actor_id_idx").on(t.actorId),
+  ],
+);

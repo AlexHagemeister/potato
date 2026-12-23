@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { flushSync } from "react-dom";
 import { useInstallState } from "../_install/store";
 import { useOnboarding } from "../_onboarding/store";
+import { useNotificationsAsk } from "../_notifications/store";
 import { layerPending, useLayerGate } from "../_shell/layer-gate";
 import { useWhatsNew } from "../_whats-new/store";
 import { forgetKeptResults, SearchScreen } from "../search/search-screen";
@@ -553,6 +554,7 @@ export default function PullSearch() {
  */
 function useHint(pathname: string, searchOpen: boolean): { up: boolean; end: () => void } {
   const coarse = useCoarsePointer();
+  const notificationsAsk = useNotificationsAsk();
   const install = useInstallState();
   const whatsNew = useWhatsNew();
   const gate = useLayerGate();
@@ -578,6 +580,8 @@ function useHint(pathname: string, searchOpen: boolean): { up: boolean; end: () 
     !install.open &&
     whatsNew.notes.length === 0 &&
     !layerPending(gate) &&
+    notificationsAsk !== "due" &&
+    notificationsAsk !== "up" &&
     onboarding.progress === null &&
     isMainScreen(pathname) &&
     !searchOpen;

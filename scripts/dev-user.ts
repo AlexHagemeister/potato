@@ -1,7 +1,7 @@
 // The walk kit: manage a per-agent test user in potato_dev (issue 59).
 //
 //   bun run dev:user show  <slug>   count the user's rows
-//   bun run dev:user reset <slug>   delete its title rows, settings, username, username ask, Friends name and requests, photo, closed What's-new notes, feedback, feedback ask, and Discover sort log
+//   bun run dev:user reset <slug>   delete its title rows, settings, username, username ask, Friends name and requests, photo, closed What's-new notes, feedback, feedback ask, notifications, and Discover sort log
 //   bun run dev:user seed  <slug>   write two titles to each list (overwrites rows for those titles)
 //   bun run dev:user delete <slug>  delete the user and everything it owns, its photo's blobs included
 //
@@ -48,7 +48,7 @@ const blobToken = parseEnv(readFileSync(ENV_FILE, "utf8")).BLOB_READ_WRITE_TOKEN
 process.env.BLOB_READ_WRITE_TOKEN = blobToken;
 
 const { getDb } = await import("../src/db/client");
-const { deckSortEvents, feedback, feedbackAsks, feedbackQuota, friendProfiles, friendships, profilePhotos, titleStatus, titleWrites, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
+const { deckSortEvents, feedback, feedbackAsks, feedbackQuota, friendProfiles, friendships, notificationLog, notificationSettings, profilePhotos, pushDevices, titleStatus, titleWrites, userSettings, usernameAsks, usernames, users, whatsNewSeen } = await import("../src/db/schema");
 const { deleteAllPhotosOf } = await import("../src/core/photos");
 const { deleteAccount } = await import("../src/core/account/delete");
 const { skipUntilFrom } = await import("../src/core/deck/constants");
@@ -109,6 +109,8 @@ async function show(userId: string): Promise<void> {
     .select({ n: sql<number>`count(*)::int` })
     .from(titleWrites)
     .where(eq(titleWrites.userId, userId));
+  const notifications = await db.select({ enabled: notificationSettings.enabled }).from(notificationSettings).where(eq(notificationSettings.userId, userId));
+  const devices = await db.select({ createdAt: pushDevices.createdAt }).from(pushDevices).where(eq(pushDevices.userId, userId));
   const pairs = await db
     .select({ status: friendships.status, mine: sql<boolean>`${friendships.requestedBy} = ${userId}` })
     .from(friendships)
@@ -127,7 +129,8 @@ async function show(userId: string): Promise<void> {
       `friends ${friendCount}, requests in ${incoming}, requests out ${outgoing}; ` +
       `What's-new notes closed ${closedNotes.length}; ` +
       `feedback sent ${reports.length}, last asked for some ${feedbackAsked[0]?.askedAt.toISOString() ?? "never"}; ` +
-      `Discover sorts logged ${sortsLogged[0]?.n ?? 0}; write ids kept ${writeIds[0]?.n ?? 0}`,
+      `Discover sorts logged ${sortsLogged[0]?.n ?? 0}; write ids kept ${writeIds[0]?.n ?? 0}; ` +
+      `notifications ${notifications[0]?.enabled === false ? "off" : "on"}, devices ${devices.length}`,
   );
 }
 
@@ -192,13 +195,18 @@ switch (target.command) {
     const sortsLogged = await db.delete(deckSortEvents).where(eq(deckSortEvents.userId, userId)).returning({ id: deckSortEvents.id });
     // Its write ids too (issue 337), so no Undo left from an earlier walk can meet a sort of this one.
     const writeIds = await db.delete(titleWrites).where(eq(titleWrites.userId, userId)).returning({ id: titleWrites.writeId });
+    // Its notifications too (issue 369): the setting back to on, no devices, and nothing told or caused lately. A
+    // device that is still subscribed is sent to the server again within a week, or at once after a sign-in.
+    const devices = await db.delete(pushDevices).where(eq(pushDevices.userId, userId)).returning({ userId: pushDevices.userId });
+    await db.delete(notificationSettings).where(eq(notificationSettings.userId, userId));
+    await db.delete(notificationLog).where(or(eq(notificationLog.userId, userId), eq(notificationLog.actorId, userId)));
     console.log(
       `  deleted ${titles.length} title rows, ${settings.length} settings row, ${names.length} username, ${asks.length} username ask, ` +
         `${profiles.length} Friends profile, ${pairRows.length} requests and friendships, ` +
         `${photoRows.length} photo row and ${photoBlobs} photo blobs, ` +
         `${notes.length} closed What's-new notes, ${reports.length} feedback reports with the day's count, ` +
         `${feedbackAskRows.length} feedback ask, ` +
-        `${sortsLogged.length} logged Discover sorts, and ${writeIds.length} write ids`,
+        `${sortsLogged.length} logged Discover sorts, ${writeIds.length} write ids, and the notifications setting, log, and ${devices.length} devices`,
     );
     await show(userId);
     break;

@@ -15,11 +15,14 @@
 //   feature waiting for release but a standing permission for the reader.
 //   Never release it: a release would show every report, and who sent it,
 //   to every account. Grant it to the reader alone.
+// notifications: phone notifications for friend requests and friends'
+//   activity (issue 369). Who is told decides: an account without the flag
+//   is sent nothing, whoever acted.
 
 /** What a flag name may look like: lowercase letters, digits, and inner dashes, 1 to 40 characters. */
 export const FLAG_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
-export const FEATURE_FLAGS = ["feedback-inbox"] as const satisfies readonly string[];
+export const FEATURE_FLAGS = ["feedback-inbox", "notifications"] as const satisfies readonly string[];
 
 /** A flag named in FEATURE_FLAGS. */
 export type FlagName = (typeof FEATURE_FLAGS)[number];

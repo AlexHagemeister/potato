@@ -6,6 +6,6 @@
     "types": ["node", "bun"],
     "incremental": false
   },
-  "include": ["**/*.ts"],
+  "include": ["**/*.ts", "../src/core/push/web-push.d.ts"],
   "exclude": [".venv"]
 }

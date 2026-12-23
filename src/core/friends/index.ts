@@ -2,6 +2,7 @@
 //
 // This file reaches the database. Client code imports rule.ts instead.
 import { getListRows } from "../lists/lists";
+import { notify } from "../notifications";
 import { createFriendLists } from "./friend-lists";
 import { createFriends } from "./friends";
 import { createFriendsOnTitles } from "./on-title";
@@ -32,7 +33,7 @@ export {
 } from "./on-title";
 export { createWatchTogether, MAX_SHARED_TITLES, type SharedTitle, type SharedWith, type WatchTogetherApi } from "./together";
 
-const friends = createFriends({ store: postgresFriendStore });
+const friends = createFriends({ store: postgresFriendStore, notify });
 
 /** Your username, display name, and "find me by name" setting. See Friends.getFriendSettings. */
 export const getFriendSettings = friends.getFriendSettings;
