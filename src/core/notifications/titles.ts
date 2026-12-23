@@ -9,9 +9,14 @@
 //
 // People sort many titles in one sitting, and undo some. So nothing goes out
 // at once: each event waits in a queue until the friend has been quiet for
-// QUIET_SECONDS: no change to any title of theirs, shared or not. Then everything that still holds goes to each person as one
-// notification. What no longer holds (undone, moved, unfriended) is dropped.
-// A title is told once per friend and event, ever.
+// QUIET_SECONDS: no save to any title of theirs, shared or not. Then
+// everything that still holds goes to each person as one notification. What no
+// longer holds (undone, moved, unfriended) is dropped. A title is told once
+// per friend and event, ever.
+//
+// An Undo and a removed rating do not restart the quiet time: they put the old
+// date back or delete the row, so nothing dated is left to see. The most that
+// costs is a second notification in one sitting.
 //
 // Vercel's free plan runs scheduled jobs once a day, so the wait happens in
 // the save's own request, after its response. While anything is waiting, every
