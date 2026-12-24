@@ -216,7 +216,13 @@ switch (target.command) {
     const userId = await ensureUser();
     const skipUntil = skipUntilFrom(new Date());
     for (const row of SEED_ROWS) {
+      // Stamped from a JS Date, as the app writes them (issue 374): whole milliseconds, which Undo matches exactly.
+      // The column default now() keeps microseconds, so a seeded row's Undo was refused as changed elsewhere. A
+      // re-seed stamps both fresh. One Date per row keeps the rows in seed order on Lists.
+      const now = new Date();
       const values = {
+        createdAt: now,
+        updatedAt: now,
         status: row.status,
         rating: row.rating,
         review: row.review,
