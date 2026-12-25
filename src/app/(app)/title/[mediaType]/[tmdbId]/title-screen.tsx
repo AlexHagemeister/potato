@@ -49,7 +49,8 @@ import { Reviews } from "../../../_components/reviews";
 // roll back with an error if the save fails, and the Undo that was on offer
 // at the tap is offered again (issue 44). Seen it waits for the save, like
 // the deck. Undo restores the row exactly as it was (VISION invariant 2), and
-// an Undo whose request got no answer, or that the server's own fault stopped, is offered again (issues 176, 211).
+// an Undo whose request got no answer, or that the server's own fault stopped, is offered again (issues 176, 211), and
+// stays on offer until it is tapped or dismissed, or the card is left (issue 199).
 // The buttons and the sheet wait a limited time for an answer (issue 41). Past it they come back with a message that
 // the save has no answer yet. The save carries on, and when its answer comes the card shows what it says, unless a
 // newer save from this card is the one to say it.
@@ -102,6 +103,8 @@ interface Toast {
   message: string;
   /** The action the Undo reverses. */
   outcome: ActionOutcome;
+  /** An Undo offered again after its first try failed: up until it is tapped or dismissed, or the card is left. */
+  stays?: boolean;
 }
 
 interface Notice {
@@ -200,6 +203,11 @@ function showsAsOpened(state: CardUserState | null, shown: EditShown): boolean {
   return state?.status === "seen" && state.rating === shown.rating && state.review === shown.review;
 }
 
+/** Runs `then` once, when the connection next comes back. */
+function whenOnline(then: () => void) {
+  window.addEventListener("online", then, { once: true });
+}
+
 const onLists = () => window.location.pathname === "/lists";
 
 /**
@@ -256,20 +264,6 @@ export function TitleScreen({ card }: { card: Card }) {
   const [toast, setToast] = useState<Toast | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const seq = useRef(0);
-  /**
-   * A stale refusal couldn't read where the title is now: reload the card from the server, but only once nothing on
-   * screen would be lost. A reload starts the screen over (page.tsx keys it on the title's state), so it waits while
-   * the rating sheet is open (the user's text), a notice is up (why nothing was saved), an Undo is on offer, or a
-   * save is on its way, whose answer would land on the screen the reload replaced (issue 80). A later write or
-   * refusal that carries the title's true row cancels it.
-   */
-  const refreshWhenClear = useRef(false);
-  useEffect(() => {
-    if (busy || sheet !== null || notice !== null || toast !== null || !refreshWhenClear.current) return;
-    refreshWhenClear.current = false;
-    router.refresh();
-  }, [busy, sheet, notice, toast, router]);
-
   /** The card has left the screen (Back, or a tap forward). A save can still settle after that (issue 93). */
   const gone = useRef(false);
 
@@ -298,17 +292,26 @@ export function TitleScreen({ card }: { card: Card }) {
     readOnReturn.set(titleKey, record);
   }
 
+  /**
+   * The title may have changed, and nothing says to what. The write's finish notes the change (write), so Search reads
+   * the title again. Lists, which can't tell where the title is either, is marked to, and so is the next card for
+   * this title (readOnReturn).
+   */
+  function missed() {
+    listsMissed(titleKey);
+    readOnReturn.set(titleKey, undefined);
+  }
+
   useEffect(() => {
-    if (!toast) return;
+    // An Undo offered again stays: no connection is back within a toast's time, and after Remove rating it is the only
+    // way back to the rating and review (issue 199).
+    if (!toast || toast.stays) return;
     const timer = setTimeout(() => setToast((t) => (t?.id === toast.id ? null : t)), TOAST_MS);
     return () => clearTimeout(timer);
   }, [toast]);
 
   function done(kind: SortKind, outcome: ActionOutcome) {
     landed(outcome.current);
-    // The write carries the title's true row, so a reload queued by an earlier refusal is no longer needed. It would
-    // start the screen over and drop the Undo toast shown below.
-    refreshWhenClear.current = false;
     setState(cardUserState(ref, outcome.current, new Date()));
     setNotice(null);
     setToast({ id: ++seq.current, message: outcome.previous?.status === "seen" && kind === "seen" ? "Rating saved" : DONE_LABEL[kind], outcome });
@@ -338,8 +341,8 @@ export function TitleScreen({ card }: { card: Card }) {
   const unanswered = useRef(0);
   /**
    * What the card shows may not be what the server holds: a save ended with no answer after its wait ran out (it
-   * may have landed), or an older save's answer was passed over because a newer save had been made. Until a save
-   * lands or the title is read again.
+   * may have landed), an older save's answer was passed over because a newer save had been made, or a refusal
+   * couldn't read where the title is now (showTrueState). Until a save lands or the title is read again.
    */
   const unsure = useRef(false);
   /**
@@ -372,7 +375,6 @@ export function TitleScreen({ card }: { card: Card }) {
     if (!read) return orElse?.();
     const row = read.row;
     unsure.current = false;
-    refreshWhenClear.current = false;
     const now = cardUserState(ref, row, new Date());
     // Only a change is passed on: the rows Lists keeps for Back have nothing to take from a read that found none.
     if (JSON.stringify(now) !== JSON.stringify(shown.current)) {
@@ -410,9 +412,7 @@ export function TitleScreen({ card }: { card: Card }) {
   // nothing once it has left).
   useEffect(() => {
     if (!restored || !readOnReturn.has(titleKey)) return;
-    void readAgainRef.current(false, () => {
-      window.addEventListener("online", () => void readAgainRef.current(false), { once: true });
-    });
+    void readAgainRef.current(false, () => whenOnline(() => void readAgainRef.current(false)));
   }, [restored, titleKey]);
   /** Saves from the rating sheet whose answer it is still waiting for. */
   const sheetWaits = useRef(0);
@@ -448,9 +448,16 @@ export function TitleScreen({ card }: { card: Card }) {
           else if (landedOk(result)) unsure.current = false;
           const handled = handle(result, latest, wait.slow);
           // No answer at all, after the card said so: the save may have landed. Or this save failed after an older
-          // one's answer was passed over. Read the title again. If that read fails too, reload the card once
-          // nothing on screen would be lost (showTrueState).
-          if (latest && unsure.current) void readAgain(true, () => showTrueState({}));
+          // one's answer was passed over, or was refused with no row. Read the title again. If that read fails too,
+          // the screens kept for Back are told the title may have changed, and this card reads again once the
+          // connection is back. Never a router refresh: with no connection it becomes a full page load, which lands
+          // on the browser's own offline page (issue 265).
+          if (latest && unsure.current) {
+            void readAgain(true, () => {
+              missed();
+              whenOnline(() => void readAgainRef.current(true));
+            });
+          }
           return handled;
         }),
       onLate,
@@ -559,20 +566,15 @@ export function TitleScreen({ card }: { card: Card }) {
 
   /**
    * A write or Undo refused because the title changed elsewhere: show where it is now, from the row the refusal
-   * carries. If the row couldn't be read, reload the card from the server instead, once the sheet, the notice the
-   * caller shows, and any Undo on offer are gone and no save is on its way (refreshWhenClear), so the reload drops
-   * none of them (issue 80).
+   * carries. If the row couldn't be read, the card is unsure, and the send the refusal answered reads the title again
+   * (send). That read keeps the sheet and the notice the caller shows (issue 80).
    */
   function showTrueState(result: { current?: ActionOutcome["current"] }) {
     if (result.current === undefined) {
-      // The write's finish notes the change (write), so screens kept for Back read the title again. Lists, which
-      // can't tell where the title is either, is marked to, and so is the next card for this title (readOnReturn).
-      listsMissed(titleKey);
-      readOnReturn.set(titleKey, undefined);
-      if (!gone.current) refreshWhenClear.current = true;
+      missed();
+      unsure.current = true;
       return;
     }
-    refreshWhenClear.current = false;
     landed(result.current);
     setState(cardUserState(ref, result.current, new Date()));
   }
@@ -605,7 +607,6 @@ export function TitleScreen({ card }: { card: Card }) {
       if (result.ok) {
         if (!latest) return null;
         landed(result.value.current);
-        refreshWhenClear.current = false; // as in done(): the true row is here, and a reload would drop the Undo toast
         setState(cardUserState(ref, result.value.current, new Date()));
         setNotice(null);
         setToast({ id: ++seq.current, message: "Rating removed", outcome: result.value });
@@ -638,7 +639,6 @@ export function TitleScreen({ card }: { card: Card }) {
       setBusy(false);
       if (result.ok) {
         landed(result.outcome.current);
-        refreshWhenClear.current = false; // as in done(): the true row is here
         setState(cardUserState(ref, result.outcome.current, new Date()));
         setNotice(null);
         // The Undo offered again when this one's wait ran out is spent now.
@@ -649,7 +649,7 @@ export function TitleScreen({ card }: { card: Card }) {
         // (issue 49). Any other failure changed nothing that the card knows of, so `after` stays. An Undo that got
         // no answer, or that the server's own fault stopped (`retry`), is offered again (issues 176 and 211).
         if (result.stale) showTrueState(result);
-        setToast(undoAfterFailedUndo(spent, { unanswered, retry: result.retry }, () => ++seq.current));
+        setToast(undoAfterFailedUndo({ ...spent, stays: true }, { unanswered, retry: result.retry }, () => ++seq.current));
         fail(result.error);
       }
     });
@@ -659,7 +659,7 @@ export function TitleScreen({ card }: { card: Card }) {
       // lands after all, the card shows it then.
       setBusy(false);
       setState(after);
-      setToast(undoAfterFailedUndo(spent, { unanswered: true }, () => ++seq.current));
+      setToast(undoAfterFailedUndo({ ...spent, stays: true }, { unanswered: true }, () => ++seq.current));
       fail(NO_ANSWER_UNDO);
     }
   }
@@ -672,6 +672,7 @@ export function TitleScreen({ card }: { card: Card }) {
 
   return (
     <Screen
+      pinnedBar
       actions={
         // A Seen title's card offers only Edit rating (Alex's ruling on issue 43): no single tap here can erase a
         // rating or review. Removing them is a separate, confirmed step inside the Edit rating sheet.
@@ -694,11 +695,18 @@ export function TitleScreen({ card }: { card: Card }) {
             </svg>
             Back
           </button>
-          {!seenOpen && toast && <UndoPill message={toast.message} onUndo={() => void undo()} />}
+          {!seenOpen && toast && (
+            <UndoPill
+              key={toast.id}
+              message={toast.message}
+              onUndo={() => void undo()}
+              onDismiss={toast.stays ? () => setToast(null) : undefined}
+            />
+          )}
         </div>
         {!seenOpen && notice && (
           <div className="mt-3 flex justify-end">
-            <NoticePill message={notice.message} onDismiss={() => setNotice(null)} />
+            <NoticePill key={notice.id} message={notice.message} onDismiss={() => setNotice(null)} />
           </div>
         )}
       </div>
