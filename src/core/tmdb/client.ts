@@ -169,7 +169,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       const at = now().getTime();
       return new Map([...rows].map(([key, entry]) => [key, { data: entry.data, fresh: entry.expiresAt.getTime() > at }]));
     } catch (err) {
-      console.warn(`tmdb cache batch read failed, reading titles one by one: ${errorText(err)}`);
+      console.warn(`tmdb cache batch read failed: ${errorText(err)}`);
       return null;
     }
   }
@@ -698,7 +698,8 @@ export function createTmdbClient(options: TmdbClientOptions) {
 
   /**
    * Which of these titles TMDB answered 404 for lately, by title key. `keyOf` names the note: missingKey for facts
-   * (TMDB_TTL_MS.factsMissing), detailsMissingKey for the warm-up of details (TMDB_TTL_MS.detailsMissing).
+   * (TMDB_TTL_MS.factsMissing), detailsMissingKey for the warm-up of details (TMDB_TTL_MS.detailsMissing). When the
+   * batch read fails, none: asking TMDB again costs less than reading thousands of notes one at a time.
    */
   async function knownMissing(ids: readonly TitleId[], keyOf: (id: TitleId) => string): Promise<Set<string>> {
     const out = new Set<string>();
@@ -706,8 +707,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     const keys = ids.map(keyOf);
     const many = await readCacheEntries(keys);
     for (const [i, id] of ids.entries()) {
-      const entry = many ? many.get(keys[i]) : await readCacheEntry<boolean>(keys[i]);
-      if (entry?.fresh) out.add(formatTitleKey(id));
+      if (many?.get(keys[i])?.fresh) out.add(formatTitleKey(id));
     }
     return out;
   }
@@ -740,11 +740,12 @@ export function createTmdbClient(options: TmdbClientOptions) {
 
   /**
    * Fetches these titles' facts again and stores them, whatever the store holds (the daily cron's backfill and
-   * refresh). Returns how many were stored.
+   * refresh), leaving out those TMDB answered 404 for in the last TMDB_TTL_MS.factsMissing. Returns how many were stored.
    */
   async function refreshTitleFacts(ids: readonly TitleId[], budget: FetchBudget): Promise<number> {
     const into = new Map<string, StoredFacts>();
-    await fetchAndStoreFacts(ids, budget, into);
+    const unknown = await knownMissing(ids, missingKey);
+    await fetchAndStoreFacts(ids.filter((id) => !unknown.has(formatTitleKey(id))), budget, into);
     return into.size;
   }
 

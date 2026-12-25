@@ -4,6 +4,9 @@
 //   a flag is on for an account when the flag is named in code AND
 //   (it is released to everyone OR that account has a grant).
 //
+// A permission (NEVER_RELEASE in registry.ts) goes by the grant alone: a
+// release row for one, which only raw SQL could write, counts for nothing.
+//
 // Everything else is off: a name that is not in code (even if the database
 // still holds rows for it), an account with no grant, and a signed-out caller
 // before release.
@@ -16,10 +19,11 @@
 // throwaway database (src/db/test-database.ts).
 
 import { fail, ok, type Result } from "../result";
+import { NEVER_RELEASE } from "./registry";
 
 /** What the database holds for one flag and one account. */
 export interface FlagState {
-  /** The flag has a release row: on for every account. */
+  /** The flag has a release row: on for every account, unless it is in NEVER_RELEASE. */
   released: boolean;
   /** This account has a grant row for the flag. Always false with no account. */
   granted: boolean;
@@ -61,7 +65,7 @@ export function createFlags<const Name extends string>(
     if (typeof flag !== "string" || !known.has(flag)) return false;
     const account = typeof userId === "string" && userId.length > 0 ? userId : null;
     const state = await store.read(flag, account);
-    return state.released === true || (account !== null && state.granted === true);
+    return (state.released === true && !NEVER_RELEASE.has(flag)) || (account !== null && state.granted === true);
   }
 
   async function require(userId: unknown, flag: Name): Promise<Result<null>> {

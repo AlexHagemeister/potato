@@ -159,4 +159,11 @@ describe("the early-access report", () => {
       "  gone-flag: 1 grant, 1 release row",
     ]);
   });
+
+  test("never says a permission is released, even with a release row", () => {
+    const lines = formatReport([{ flag: "feedback-inbox", inCode: true, releasedAt: new Date("2026-12-01T00:00:00Z"), grantedTo: [] }]);
+    expect(lines[0]).toBe("feedback-inbox: early access, 0 accounts");
+    expect(lines[1]).toContain("WARNING: a release row exists");
+    expect(lines).toHaveLength(2);
+  });
 });
