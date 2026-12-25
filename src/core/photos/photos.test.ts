@@ -184,6 +184,8 @@ describe("photos", () => {
     expect(await store.dayIsFull("alice", 2)).toBe(false);
     expect(await store.countUpload("alice", 2)).toBe("counted");
     expect(await store.dayIsFull("alice", 2)).toBe(true);
+    // Late in the same day it still refuses.
+    await hoursPass(db, 23);
     expect(await store.countUpload("alice", 2)).toBe("too_many");
     expect((await rowsOf(db)).get("alice")?.count).toBe(2);
     // One account's day is its own.

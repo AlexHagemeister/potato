@@ -248,8 +248,9 @@ describe("listFeedback", () => {
         sender: { name: "Name u1", username: null, email: "u1@example.com" },
       },
     ]);
-    // With a username the email stays out, and the name is the one friends see.
+    // With a username the email stays out, whether or not they set a name for friends to see.
     await db.insert(usernames).values({ userId: "u1", username: "spud" });
+    expect((await inbox())[0].sender).toEqual({ name: "Name u1", username: "spud", email: null });
     await db.insert(friendProfiles).values({ userId: "u1", displayName: "Spud" });
     expect((await inbox())[0].sender).toEqual({ name: "Spud", username: "spud", email: null });
   });

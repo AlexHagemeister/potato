@@ -123,6 +123,14 @@ describe("the flag decision", () => {
     expect(await flags.require("user-b", "test-flag")).toEqual({ ok: false, error: { code: "feature_off" } });
   });
 
+  test("granting twice changes nothing: the first grant and its time stand", async () => {
+    const { db, grant } = await setup();
+    const first = new Date("2026-12-01T10:00:00Z");
+    await db.insert(featureFlagGrants).values({ flag: "test-flag", userId: "user-a", createdAt: first });
+    expect(await grant("test-flag", "user-a")).toEqual({ ok: true, value: "already_granted" });
+    expect(await db.select().from(featureFlagGrants)).toEqual([{ flag: "test-flag", userId: "user-a", createdAt: first }]);
+  });
+
   test("revoking one account's flag leaves its other flags and everyone else's grants", async () => {
     const { db, grant, revoke } = await setup();
     await grant("test-flag", "user-a");

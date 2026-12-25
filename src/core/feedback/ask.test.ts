@@ -56,13 +56,16 @@ interface Account {
   sorted: number;
 }
 
+const SORTS = [{ status: "watchlist" }, { status: "passed" }, { status: "seen", rating: 8 }, { status: "skipped", skipUntil: NOW }] as const;
+
 /** The store on an empty database with these accounts in it, each with this many title rows. `counted`: whose rows were counted. */
 async function storeWith(accounts: Record<string, Account>) {
   const db = await emptyDatabase();
   for (const [id, a] of Object.entries(accounts)) {
     await db.insert(users).values({ id, name: id, email: `${id}@example.com`, createdAt: a.createdAt });
     if (a.askedAt) await db.insert(feedbackAsks).values({ userId: id, askedAt: a.askedAt });
-    const titles = Array.from({ length: a.sorted }, (_, i) => ({ userId: id, mediaType: "movie", tmdbId: i + 1, status: "passed" }) as const);
+    // Every status in turn: a title counts whichever list it is on, Skipped too.
+    const titles = Array.from({ length: a.sorted }, (_, i) => ({ userId: id, mediaType: "movie", tmdbId: i + 1, ...SORTS[i % SORTS.length] }) as const);
     if (titles.length > 0) await db.insert(titleStatus).values(titles);
   }
   const counted: string[] = [];
