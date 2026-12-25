@@ -1,6 +1,7 @@
 // Daily IMDb ratings load, invoked by Vercel Cron (vercel.json). It also
 // purges long-expired tmdb_cache rows (issue 14) and deletes left-over photo
-// blobs (issue 223) and keeps title_facts filled and under TMDB's six-month cap (issue 284), riding on this job
+// blobs (issue 223) and keeps title_facts filled and under TMDB's six-month cap (issue 284)
+// and listed titles' cached details from running out (issue 206), riding on this job
 // because it already runs nightly. Thin: the auth check and the job (load, then
 // purge) live in src/core.
 
@@ -9,6 +10,7 @@ import { PostgresCacheStore } from "@/core/cache";
 import { isAuthorizedCronRequest } from "@/core/cron-auth";
 import { createPostgresRatingsLoadTarget, loadImdbRatings } from "@/core/imdb";
 import { runDailyJob } from "@/core/imdb/daily-job";
+import { warmAppListedDetails } from "@/core/lists/warm-details";
 import { sweepLeftoverPhotos } from "@/core/photos";
 import { maintainAppTitleFacts } from "@/core/title-facts";
 
@@ -31,6 +33,7 @@ export async function GET(request: Request) {
     cacheStore: new PostgresCacheStore(),
     sweepPhotos: sweepLeftoverPhotos,
     maintainFacts: async (stopStartingAfterMs) => ({ ...(await maintainAppTitleFacts(stopStartingAfterMs)) }),
+    warmDetails: async (stopStartingAfterMs) => ({ ...(await warmAppListedDetails(stopStartingAfterMs)) }),
     budgetMs: maxDuration * 1000,
   });
   return Response.json(body, { status });
