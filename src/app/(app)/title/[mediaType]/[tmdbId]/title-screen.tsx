@@ -264,6 +264,7 @@ export function TitleScreen({ card }: { card: Card }) {
   const [toast, setToast] = useState<Toast | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const seq = useRef(0);
+
   /** The card has left the screen (Back, or a tap forward). A save can still settle after that (issue 93). */
   const gone = useRef(false);
 
@@ -455,7 +456,8 @@ export function TitleScreen({ card }: { card: Card }) {
           if (latest && unsure.current) {
             void readAgain(true, () => {
               missed();
-              whenOnline(() => void readAgainRef.current(true));
+              // Unless a save or another read has settled it by then.
+              whenOnline(() => void (unsure.current && readAgainRef.current(true)));
             });
           }
           return handled;
