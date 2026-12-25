@@ -41,6 +41,8 @@ export interface DeckQueue {
   exhausted: boolean;
   /** Pages in a row that added no card. */
   emptyPages: number;
+  /** One of those pages was empty because of the minimum IMDb rating (DeckPage.emptiedByMinimum). Means nothing at 0 emptyPages. */
+  emptiedByMinimum: boolean;
   /**
    * After a refresh: the title that was on screen. If the next page deals it
    * again, it goes back on top, so the user keeps their card with fresh data.
@@ -56,12 +58,8 @@ export interface DeckQueue {
   shuffleSeed: string | null;
 }
 
-export function titleKey(ref: TitleId): string {
-  return formatTitleKey(ref);
-}
-
 export function emptyQueue(): DeckQueue {
-  return { cards: [], dealt: new Set(), cursor: null, exhausted: false, emptyPages: 0, keepOnTop: null, shuffleSeed: null };
+  return { cards: [], dealt: new Set(), cursor: null, exhausted: false, emptyPages: 0, emptiedByMinimum: false, keepOnTop: null, shuffleSeed: null };
 }
 
 /**
@@ -74,16 +72,16 @@ export function withShuffleSeed(queue: DeckQueue, make: () => string): DeckQueue
 }
 
 /** Appends a page's new cards and takes its cursor. */
-export function addPage(queue: DeckQueue, page: { cards: DeckPageCard[]; nextCursor: string | null }): DeckQueue {
+export function addPage(queue: DeckQueue, page: { cards: DeckPageCard[]; nextCursor: string | null; emptiedByMinimum?: boolean }): DeckQueue {
   const dealt = new Set(queue.dealt);
   const fresh: DeckPageCard[] = [];
   for (const card of page.cards) {
-    const key = titleKey(card);
+    const key = formatTitleKey(card);
     if (dealt.has(key)) continue;
     dealt.add(key);
     fresh.push(card);
   }
-  const top = queue.keepOnTop === null ? -1 : fresh.findIndex((c) => titleKey(c) === queue.keepOnTop);
+  const top = queue.keepOnTop === null ? -1 : fresh.findIndex((c) => formatTitleKey(c) === queue.keepOnTop);
   if (top > 0) fresh.unshift(...fresh.splice(top, 1));
   return {
     ...queue,
@@ -92,6 +90,8 @@ export function addPage(queue: DeckQueue, page: { cards: DeckPageCard[]; nextCur
     cursor: page.nextCursor,
     exhausted: page.nextCursor === null,
     emptyPages: fresh.length > 0 ? 0 : queue.emptyPages + 1,
+    // A streak that starts here (0 empty pages so far) forgets the last one's reason.
+    emptiedByMinimum: (queue.emptyPages > 0 && queue.emptiedByMinimum) || page.emptiedByMinimum === true,
     // Only the first page after a refresh may put the old card back on top.
     keepOnTop: null,
   };
@@ -109,15 +109,16 @@ export function stalled(queue: DeckQueue): boolean {
 
 /**
  * Why a queue stopped asking, or null when it has not. "reach_spent" is a
- * stall under a minimum IMDb rating. Each such page already reached several
- * take rounds deep (MIN_RATING_TAKE_ROUNDS in the deck service), so
- * MAX_EMPTY_PAGES empty pages in a row mean a long, bounded search found
- * nothing more rated that high. The screen says so plainly, as the end of
- * the deck for these filters, instead of "Still looking".
+ * stall under a minimum IMDb rating that emptied at least one of the streak's
+ * pages, so a lower minimum would have turned something up. The screen says
+ * so plainly, as the end of the deck for these filters, instead of "Still
+ * looking". When every page was empty for another reason (the user has already
+ * sorted all the titles it read, say), the minimum is not to blame, so it is
+ * a plain stall (issue 70).
  */
 export function queueStop(queue: DeckQueue, minimumRating: boolean): "stalled" | "reach_spent" | null {
   if (!stalled(queue)) return null;
-  return minimumRating ? "reach_spent" : "stalled";
+  return minimumRating && queue.emptiedByMinimum ? "reach_spent" : "stalled";
 }
 
 /** Lets a stalled queue ask again (the screen's retry). */
@@ -159,9 +160,9 @@ export function afterRefusal(queue: DeckQueue, error: string, alreadyRestarted: 
  */
 export function refreshQueue(queue: DeckQueue, newDeal: boolean): DeckQueue {
   const dealt = new Set(queue.dealt);
-  for (const card of queue.cards) dealt.delete(titleKey(card));
+  for (const card of queue.cards) dealt.delete(formatTitleKey(card));
   const top = queue.cards[0];
-  return { cards: [], dealt, cursor: null, exhausted: false, emptyPages: 0, keepOnTop: top ? titleKey(top) : null, shuffleSeed: newDeal ? null : queue.shuffleSeed };
+  return { cards: [], dealt, cursor: null, exhausted: false, emptyPages: 0, emptiedByMinimum: false, keepOnTop: top ? formatTitleKey(top) : null, shuffleSeed: newDeal ? null : queue.shuffleSeed };
 }
 
 /**
@@ -232,7 +233,7 @@ export function dropTitles(queue: DeckQueue, keys: Iterable<string>, keep: Itera
   const drop = new Set(keys);
   for (const key of keep) drop.delete(key);
   if (drop.size === 0) return queue;
-  const cards = queue.cards.filter((c) => !drop.has(titleKey(c)));
+  const cards = queue.cards.filter((c) => !drop.has(formatTitleKey(c)));
   const keepOnTop = queue.keepOnTop !== null && drop.has(queue.keepOnTop) ? null : queue.keepOnTop;
   if (cards.length === queue.cards.length && keepOnTop === queue.keepOnTop) return queue;
   const dealt = new Set(queue.dealt);
@@ -247,34 +248,36 @@ export function dropTitles(queue: DeckQueue, keys: Iterable<string>, keep: Itera
  */
 export function startAgain(queue: DeckQueue, keep: Iterable<string>): DeckQueue {
   const dealt = new Set(keep);
-  for (const card of queue.cards) dealt.add(titleKey(card));
+  for (const card of queue.cards) dealt.add(formatTitleKey(card));
   return { ...restartCursor(queue), dealt, shuffleSeed: null };
 }
 
 /**
- * Forgets one dealt title that is not queued, so a later page may deal it
- * again with fresh data (its sort failed after the queue was refreshed).
+ * Forgets one dealt title that is not queued, so it can be dealt again with
+ * fresh data (its sort failed after the queue was refreshed). The pages may be
+ * past it already, or at their end, so the same deal starts again without the
+ * cursor (restartCursor): dedupe and the service leave out the rest.
  */
 export function forgetTitle(queue: DeckQueue, ref: TitleId): DeckQueue {
-  const key = titleKey(ref);
-  if (!queue.dealt.has(key) || queue.cards.some((c) => titleKey(c) === key)) return queue;
+  const key = formatTitleKey(ref);
+  if (!queue.dealt.has(key) || queue.cards.some((c) => formatTitleKey(c) === key)) return queue;
   const dealt = new Set(queue.dealt);
   dealt.delete(key);
-  return { ...queue, dealt };
+  return { ...restartCursor(queue), dealt };
 }
 
 /** Takes a title out of the queue (it was sorted). Unknown titles leave it unchanged. */
 export function removeCard(queue: DeckQueue, ref: TitleId): DeckQueue {
-  const key = titleKey(ref);
-  const cards = queue.cards.filter((c) => titleKey(c) !== key);
+  const key = formatTitleKey(ref);
+  const cards = queue.cards.filter((c) => formatTitleKey(c) !== key);
   return cards.length === queue.cards.length ? queue : { ...queue, cards };
 }
 
 /** Puts a card back on top (undo, or a sort that failed to save). Never duplicates it. */
 export function returnToFront(queue: DeckQueue, card: DeckPageCard): DeckQueue {
-  const key = titleKey(card);
+  const key = formatTitleKey(card);
   const dealt = queue.dealt.has(key) ? queue.dealt : new Set([...queue.dealt, key]);
-  return { ...queue, dealt, cards: [card, ...queue.cards.filter((c) => titleKey(c) !== key)] };
+  return { ...queue, dealt, cards: [card, ...queue.cards.filter((c) => formatTitleKey(c) !== key)] };
 }
 
 /** A title's row as the deck's hiding rule reads it. skipUntil may be a string once it has crossed JSON. */
@@ -311,7 +314,7 @@ export function afterUndo(queue: DeckQueue, card: DeckPageCard, restored: Undone
  */
 export function keepOutAfterUndo(queue: DeckQueue, card: DeckPageCard, restored: UndoneRow | null, now: Date): DeckQueue {
   if (rowVisible(card, restored, now)) return queue;
-  const key = titleKey(card);
+  const key = formatTitleKey(card);
   const out = dropTitles(queue, [key]);
   return out.dealt.has(key) ? out : { ...out, dealt: new Set([...out.dealt, key]) };
 }

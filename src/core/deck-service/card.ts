@@ -4,7 +4,7 @@
 import { STREAMING_MONETIZATION, streamingProviderIds } from "../tmdb/client";
 import { logoUrl } from "../tmdb/images";
 import type { CountryProviders, TitleDetails, TitleSummary, WatchProvider } from "../tmdb/types";
-import type { Candidate, ImdbRating, UserTitleState } from "../types";
+import type { Candidate, ImdbRating } from "../types";
 import { JUSTWATCH_ATTRIBUTION } from "../attribution";
 import type { Card, CardImdb, CardProvider, CardStreaming, CardUserState, StreamingOffer, UnknownStreaming } from "./types";
 
@@ -141,11 +141,4 @@ export function toCandidate(
   if (d.providersByCountry !== null) c.providerIds = streamingProviderIds(d.providersByCountry[country]);
   if (imdb.kind === "rated") c.imdb = { rating: imdb.rating, votes: imdb.votes };
   return c;
-}
-
-/** The user state on a deck card. A dealt title is never on a list, so it is either unsorted or a skip that has come back. */
-export function deckUserState(s: UserTitleState | undefined): CardUserState | null {
-  if (!s) return null;
-  const skipUntil = s.skipUntil instanceof Date ? s.skipUntil : typeof s.skipUntil === "string" ? new Date(s.skipUntil) : null;
-  return { status: s.status, rating: null, review: null, skipUntil };
 }

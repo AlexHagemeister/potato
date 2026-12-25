@@ -348,6 +348,8 @@ describe("discover", () => {
     });
     const p = calls[0].params;
     expect(p.get("sort_by")).toBe("popularity.desc");
+    expect(p.get("vote_count.gte")).toBe("50");
+    expect(p.get("vote_average.gte")).toBe("5.5");
     expect(p.get("with_genres")).toBe("18|10765");
     expect(p.get("first_air_date.gte")).toBe("2015-01-01");
     expect(p.get("first_air_date.lte")).toBe("2025-12-31");
@@ -357,6 +359,12 @@ describe("discover", () => {
     expect(p.get("include_adult")).toBe("false");
     expect(result.totalPages).toBe(3);
     expect(result.results[0]).toMatchObject({ mediaType: "tv", tmdbId: 1396, year: 2008, tmdbVoteCount: 16000 });
+  });
+
+  test("popular movies have their own minimum average (issue 131)", async () => {
+    const { client, calls } = setup({ "/discover/movie": page([]) });
+    await client.discover("popular", { mediaType: "movie" });
+    expect([calls[0].params.get("vote_count.gte"), calls[0].params.get("vote_average.gte")]).toEqual(["50", "6"]);
   });
 
   test("movies filter on primary release date", async () => {

@@ -354,7 +354,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       language: TMDB_LANGUAGE,
       page: clampPage(page),
       include_adult: false,
-      ...poolParams(pool),
+      ...poolParams(pool, mediaType),
       ...filterParams(filters),
     };
     const result = await cached("discover", TMDB_TTL_MS.discover, `/discover/${mediaType}`, params, (raw) =>
@@ -807,10 +807,14 @@ export function createTmdbClientFromEnv(
   return createTmdbClient({ token, cache, fetch: fetchFn, facts, defer, deferRefresh });
 }
 
-function poolParams(pool: DiscoverPool): Params {
+function poolParams(pool: DiscoverPool, mediaType: MediaType): Params {
   switch (pool) {
     case "popular":
-      return { sort_by: "popularity.desc", "vote_count.gte": DISCOVER_VOTE_FLOORS.popularMin };
+      return {
+        sort_by: "popularity.desc",
+        "vote_count.gte": DISCOVER_VOTE_FLOORS.popularMin,
+        "vote_average.gte": DISCOVER_VOTE_FLOORS.popularMinAverage[mediaType],
+      };
     case "top_rated":
       return { sort_by: "vote_average.desc", "vote_count.gte": DISCOVER_VOTE_FLOORS.topRatedMin };
     case "deep_cuts":

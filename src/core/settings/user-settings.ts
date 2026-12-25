@@ -27,6 +27,8 @@ export interface UserSettings {
   country: string;
   /** TMDB watch provider IDs. */
   providerIds: number[];
+  /** Discover's saved mode and filters, or the default (Blend, no filters) when none is saved. */
+  deckChoice: DeckChoice;
   updatedAt: Date;
 }
 
@@ -80,7 +82,8 @@ export function validateSettingsPatch(patch: unknown): Result<UserSettingsPatch>
 }
 
 function toSettings(row: typeof userSettings.$inferSelect): UserSettings {
-  return { country: row.country, providerIds: row.providerIds, updatedAt: row.updatedAt };
+  // The choice is normalized on read: a value saved by an older build still reads as a choice the app can show.
+  return { country: row.country, providerIds: row.providerIds, deckChoice: normalizeDeckChoice(row.deckChoice), updatedAt: row.updatedAt };
 }
 
 /**
@@ -163,21 +166,10 @@ export function validateDeckChoice(input: unknown): Result<DeckChoice> {
   return ok(normalizeDeckChoice(raw));
 }
 
-/** The user's saved deck choice, or the default (Blend, no filters) when none is saved. Creates the settings row if missing. */
+/** The user's saved deck choice alone (getUserSettings' deckChoice). Creates the settings row if missing. */
 export async function getDeckChoice(userId: string): Promise<Result<DeckChoice>> {
-  const u = validateUserId(userId);
-  if (!u.ok) return u;
-  const read = () =>
-    getDb().select({ deckChoice: userSettings.deckChoice }).from(userSettings).where(eq(userSettings.userId, u.value)).limit(1);
-  let [row] = await read();
-  if (!row) {
-    // Same get-or-create as getUserSettings.
-    const created = await getUserSettings(u.value);
-    if (!created.ok) return created;
-    [row] = await read();
-  }
-  // Normalized on read: a value saved by an older build still reads as a choice the app can show.
-  return ok(normalizeDeckChoice(row?.deckChoice));
+  const settings = await getUserSettings(userId);
+  return settings.ok ? ok(settings.value.deckChoice) : settings;
 }
 
 /** Saves the user's deck choice and returns it as saved (normalized). */
