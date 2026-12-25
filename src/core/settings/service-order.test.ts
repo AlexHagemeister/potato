@@ -49,6 +49,28 @@ describe("popularServices", () => {
     expect(names(popularServices(US, [], 7))).toEqual(["Netflix", "Amazon Prime Video", "Disney Plus", "HBO Max", "Hulu", "Peacock Premium", "Kanopy"]);
   });
 
+  test("a channel finds its base service when TMDB spells the two differently", () => {
+    const list = [
+      { id: 1, name: "Netflix" },
+      { id: 2, name: "MGM+ Amazon Channel" },
+      { id: 3, name: "AcornTV Amazon Channel" },
+      { id: 4, name: "Hulu" },
+      { id: 5, name: "Acorn TV" },
+      { id: 6, name: "MGM Plus" },
+    ];
+    expect(names(popularServices(list, [], 3))).toEqual(["Netflix", "MGM Plus", "Acorn TV"]);
+  });
+
+  test("a service that only shares the start of the name is not the base service", () => {
+    const list = [
+      { id: 1, name: "AMC+ Amazon Channel" },
+      { id: 2, name: "Netflix" },
+      { id: 3, name: "AMC" },
+      { id: 4, name: "AMC Plus Premium" },
+    ];
+    expect(names(popularServices(list, [], 1))).toEqual(["Netflix"]);
+  });
+
   test("a base service already ranked above its channel keeps its own place", () => {
     const list = [
       { id: 1, name: "Starz" },
@@ -83,6 +105,26 @@ describe("popularServices", () => {
 describe("filterServices", () => {
   test("matches part of a name, ignoring case and surrounding space", () => {
     expect(names(filterServices(US, "  max "))).toEqual(["HBO Max Amazon Channel", "HBO Max"]);
+  });
+
+  test("finds a service however its name is spelled", () => {
+    expect(names(filterServices(US, "disney+"))).toEqual(["Disney Plus"]);
+    expect(names(filterServices(US, "paramount +"))).toEqual(["Paramount Plus Apple TV channel", "Paramount+ Roku Premium Channel"]);
+    expect(names(filterServices(US, "tubitv"))).toEqual(["Tubi TV"]);
+  });
+
+  test("a respelled match starts at a word, so short queries stay narrow", () => {
+    const list = [
+      { id: 1, name: "MGM+ Amazon Channel" },
+      { id: 2, name: "MGM Plus Amazon Channel" },
+      { id: 3, name: "USA Network" },
+    ];
+    expect(names(filterServices(list, "usa"))).toEqual(["USA Network"]);
+  });
+
+  test("a query of only punctuation matches only names that hold it", () => {
+    expect(filterServices(US, "&")).toEqual([]);
+    expect(names(filterServices([{ id: 1, name: "Arts & Culture" }, { id: 2, name: "Netflix" }], "&"))).toEqual(["Arts & Culture"]);
   });
 
   test("an empty query matches everything", () => {
