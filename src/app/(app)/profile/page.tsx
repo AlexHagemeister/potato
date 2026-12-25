@@ -3,26 +3,29 @@ import { isFlagOn } from "@/core/flags";
 import { getProfileSettings } from "@/core/settings/profile";
 import { getFriendSettings } from "@/core/friends";
 import { getNotificationSettings, vapidPublicKey } from "@/core/notifications";
-import { suggestUsername } from "@/core/friends/rule";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import { SignedOutScreen } from "../_shell/signed-out";
 import { Attribution } from "./attribution";
 import { FeedbackRow } from "./feedback-row";
-import { FriendsRows } from "./friends-rows";
+import { FriendsRows, ShownName } from "./friends-rows";
 import { InstallRow } from "./install-row";
 import { NotificationsRow } from "./notifications-row";
 import { SettingsForm } from "./settings-form";
 import { SignOutButton } from "./sign-out-button";
 
 // A tab tapped again within 30 seconds shows the copy the router kept, with no request (issue 294, see ../loading.tsx).
-// So every save on this tab refreshes it once it has landed, and the next visit shows what was saved.
+// So a save on this tab has to correct that copy. The name, find-by-name, and notifications rows show the last saved
+// answer over it (saved-answers.ts), which leaves the copies Back needs alone (issue 358). The other saves refresh the
+// router once they have landed.
 export const unstable_dynamicStaleTime = 30;
 
 export default async function ProfilePage() {
   const user = await getCurrentUserForRequest();
   // Checked here too, not only in the shell layout, which a tab tap does not re-run.
   if (!user) return <SignedOutScreen />;
+  // Before the reads, so a save's answer stamped later than this is newer than what they give (saved-answers.ts).
+  const at = new Date().getTime();
   // The Friends rows (issues 222 and 224) are optional, and every account's
   // Profile load makes this read. So when it fails (the Friends tables can't
   // be read) the rows are left out and the rest of the tab still opens.
@@ -51,6 +54,7 @@ export default async function ProfilePage() {
   if (friends && !friends.ok) {
     console.error("profile: the friends settings read was refused:", friends.error);
   }
+  const friendSettings = friends?.ok ? { userId: user.id, at, value: friends.value } : null;
 
   return (
     <Screen>
@@ -58,15 +62,15 @@ export default async function ProfilePage() {
 
       <section className="mb-8 rounded-2xl bg-surface p-4">
         {/* The name others see (issue 224). The Google name when the Friends settings can't be read. */}
-        <p className="text-lg font-semibold">{friends?.ok ? friends.value.displayName : user.name}</p>
+        <p className="text-lg font-semibold">{friendSettings ? <ShownName rendered={friendSettings} /> : user.name}</p>
         <p className="text-muted">{user.email}</p>
         <SignOutButton />
       </section>
 
-      {friends?.ok && <FriendsRows initial={{ ...friends.value, suggestion: suggestUsername(friends.value.displayName) }} />}
+      {friendSettings && <FriendsRows rendered={friendSettings} />}
 
       {notifications?.ok && (
-        <NotificationsRow userId={user.id} publicKey={vapidPublicKey()} initial={notifications.value.enabled} />
+        <NotificationsRow publicKey={vapidPublicKey()} rendered={{ userId: user.id, at, value: notifications.value }} />
       )}
 
       <SettingsForm

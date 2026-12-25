@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { FriendsOverview, PairAction, Person, Relation } from "@/core/friends/friends";
-import { SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH } from "@/core/friends/rule";
+import type { FriendSettings, FriendsOverview, PairAction, Person, Relation } from "@/core/friends/friends";
+import { SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH, suggestUsername } from "@/core/friends/rule";
 import { Avatar } from "../_components/avatar";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import { pickFirstUsernameAction } from "../profile/actions";
+import { useNewest, type Answer } from "../profile/saved-answers";
 import { UsernameForm } from "../profile/username-form";
 import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions";
 import ShareButton from "./share-button";
@@ -30,9 +31,12 @@ const SEARCH_PAUSE_MS = 250;
  * (issue 226), the requests you sent, and the titles on your Watchlist and a
  * friend's, to watch together (issue 285).
  */
-export function FriendsScreen({ initial, suggestion }: { initial: FriendsOverview; suggestion: string | null }) {
+export function FriendsScreen({ initial, me }: { initial: FriendsOverview; me: Answer<FriendSettings> }) {
   // The page keys this screen by the username, so setting one (a refresh from the server) starts it afresh.
   const [overview, setOverview] = useState(initial);
+  // The overview it mounts with may be a kept copy from before the name was changed on Profile. Later ones were just read.
+  const { displayName } = useNewest("friends", me);
+  const name = overview === initial ? displayName : overview.me.displayName;
 
   // The dot on the Friends tab: this screen's requests are the same count. The overview the screen mounts with may be
   // an old copy (Back restores this screen from the router's cache), so for that one ask the server instead; every
@@ -58,9 +62,9 @@ export function FriendsScreen({ initial, suggestion }: { initial: FriendsOvervie
     <Screen>
       <ScreenTitle>Friends</ScreenTitle>
       {overview.me.username === null ? (
-        <PickUsername name={overview.me.displayName} suggestion={suggestion} />
+        <PickUsername name={name} suggestion={suggestUsername(name)} />
       ) : (
-        <FriendsHome overview={overview} onOverview={setOverview} />
+        <FriendsHome overview={overview} name={name} onOverview={setOverview} />
       )}
     </Screen>
   );
@@ -103,7 +107,7 @@ type SearchView =
   | { kind: "results"; people: Person[] }
   | { kind: "error"; message: string };
 
-function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOverview: (o: FriendsOverview) => void }) {
+function FriendsHome({ overview, name, onOverview }: { overview: FriendsOverview; name: string; onOverview: (o: FriendsOverview) => void }) {
   const [query, setQuery] = useState("");
   // The last answer the server gave, and the text it answered.
   const [answer, setAnswer] = useState<{ text: string; view: SearchView } | null>(null);
@@ -236,7 +240,7 @@ function FriendsHome({ overview, onOverview }: { overview: FriendsOverview; onOv
         </div>
       </form>
       <p className="mb-4 px-1 text-sm text-muted">
-        You appear as <span className="text-foreground">{me.displayName}</span> (@{me.username}).{" "}
+        You appear as <span className="text-foreground">{name}</span> (@{me.username}).{" "}
         <Link href="/profile" className="font-medium text-accent">
           Change
         </Link>

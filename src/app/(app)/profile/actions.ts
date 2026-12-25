@@ -11,6 +11,7 @@ import { setNotificationsEnabled, type NotificationSettings } from "@/core/notif
 import { pickFirstUsername, setUsername } from "@/core/usernames";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { displayNameErrorMessage } from "./display-name-copy";
+import type { Answer } from "./saved-answers";
 import { usernameErrorMessage } from "./username-copy";
 
 export type ActionResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -49,6 +50,14 @@ async function run<T>(fn: (userId: string) => Promise<Result<T>>): Promise<Actio
     console.error("profile action failed:", err);
     return { ok: false, error: "Couldn't save. Try again." };
   }
+}
+
+/** run, with who the answer is for and when it was read, for the copy the browser keeps (saved-answers.ts). */
+async function runStamped<T>(fn: (userId: string) => Promise<Result<T>>): Promise<ActionResult<Answer<T>>> {
+  return run(async (userId) => {
+    const result = await fn(userId);
+    return result.ok ? { ok: true, value: { userId, at: Date.now(), value: result.value } } : result;
+  });
 }
 
 /** Saves the country and returns its streaming services. */
@@ -115,16 +124,16 @@ export async function pickFirstUsernameAction(username: string): Promise<ActionR
  * Changes the name friends see (issue 224) and returns the Friends settings.
  * Null goes back to the name on the Google account. Core checks the rule.
  */
-export async function setDisplayNameAction(name: string | null): Promise<ActionResult<FriendSettings>> {
-  return run((userId) => setDisplayName(userId, name));
+export async function setDisplayNameAction(name: string | null): Promise<ActionResult<Answer<FriendSettings>>> {
+  return runStamped((userId) => setDisplayName(userId, name));
 }
 
 /** Turns "Let people find me by name" on or off (issue 224) and returns the Friends settings. */
-export async function setFindableByNameAction(findable: boolean): Promise<ActionResult<FriendSettings>> {
-  return run((userId) => setFindableByName(userId, findable));
+export async function setFindableByNameAction(findable: boolean): Promise<ActionResult<Answer<FriendSettings>>> {
+  return runStamped((userId) => setFindableByName(userId, findable));
 }
 
 /** Turns notifications on or off for the account, on every device (issue 369). */
-export async function setNotificationsEnabledAction(enabled: boolean): Promise<ActionResult<NotificationSettings>> {
-  return run((userId) => setNotificationsEnabled(userId, enabled));
+export async function setNotificationsEnabledAction(enabled: boolean): Promise<ActionResult<Answer<NotificationSettings>>> {
+  return runStamped((userId) => setNotificationsEnabled(userId, enabled));
 }
