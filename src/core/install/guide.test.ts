@@ -6,6 +6,7 @@ import {
   installGuide,
   readSeenMark,
   shouldAutoShow,
+  signInBrowser,
   writeSeenMark,
   type InstallPlatform,
   type SeenStorage,
@@ -60,6 +61,25 @@ const UA = {
 function detect(userAgent: string, maxTouchPoints = 0): InstallPlatform {
   return detectInstallPlatform({ userAgent, maxTouchPoints });
 }
+
+describe("signInBrowser (issue 142)", () => {
+  const browserFor = (userAgent: string, standalone = false) => signInBrowser({ userAgent, maxTouchPoints: 5, standalone });
+
+  test("inside another app: Safari on iPhone, Chrome on Android", () => {
+    for (const ua of [UA.iphoneInstagram, UA.iphoneFacebook, UA.iphoneBareWebView]) expect(browserFor(ua)).toBe("Safari");
+    for (const ua of [UA.androidInstagram, UA.androidWebView]) expect(browserFor(ua)).toBe("Chrome");
+  });
+
+  test("nothing in a browser, on a computer, or with no user agent", () => {
+    for (const ua of [UA.iphoneSafari, UA.ipadSafariMobile, UA.macSafari, UA.iphoneChrome, UA.androidChrome, UA.androidFirefox, UA.androidSamsung, UA.windowsChrome, ""]) {
+      expect(browserFor(ua)).toBeNull();
+    }
+  });
+
+  test("nothing from the home screen, where an iPhone's user agent reads as a web view", () => {
+    expect(browserFor(UA.iphoneBareWebView, true)).toBeNull();
+  });
+});
 
 describe("detectInstallPlatform", () => {
   test("iPhone and iPad Safari", () => {

@@ -56,8 +56,8 @@ export type DeckActionResult =
   | { ok: false; error: string; stale?: boolean; retry?: boolean; undone?: boolean; current?: TitleRecord | null };
 
 /**
- * A card write refused because the title is Seen already, marked elsewhere (issues 65 and 74). One message per
- * button, each true for that tap. A Seen title always has a rating but may have no review.
+ * A card write refused because the title is Seen already, marked since the card was opened (issues 65 and 74). One
+ * message per button, each true for that tap. A Seen title always has a rating but may have no review.
  */
 const STALE_SORT: Record<Exclude<SortKind, "seen">, string> = {
   pass: `Not passed: ${ALREADY_SEEN}, so it stays on your Seen list.`,

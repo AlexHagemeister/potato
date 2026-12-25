@@ -1,4 +1,5 @@
 import { SignInButton } from "../../auth-buttons";
+import { OpenInBrowser } from "./open-in-browser";
 import { SignedOutCoverMark } from "./signed-out-cover";
 import { SignedOutLanding } from "./signed-out-landing";
 
@@ -17,14 +18,23 @@ import { SignedOutLanding } from "./signed-out-landing";
  * the top names the username in the address as the one who invited them
  * (signed-out-landing.tsx reads the address, since the layout is not told it).
  * The address stays as it was, and sign-in returns to it (issue 152): the
- * button reads it when tapped.
+ * button reads it when tapped. Inside another app's web view, where Google
+ * refuses sign-in, a line over the button says which browser to open the page
+ * in (issue 142).
  */
 export function SignedOutScreen() {
   return (
     <>
       {/* Takes the tab bar under the cover out of reach (issue 151). */}
       <SignedOutCoverMark />
-      <SignedOutLanding signIn={<SignInButton />} />
+      <SignedOutLanding
+        signIn={
+          <>
+            <OpenInBrowser />
+            <SignInButton />
+          </>
+        }
+      />
     </>
   );
 }
