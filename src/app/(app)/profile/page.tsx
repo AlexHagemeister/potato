@@ -5,6 +5,7 @@ import { getProfileSettings } from "@/core/settings/profile";
 import { getFriendSettings } from "@/core/friends";
 import { getNotificationSettings, vapidPublicKey } from "@/core/notifications";
 import { getCurrentUserForRequest } from "@/lib/current-user";
+import { BetaTag } from "../_components/beta-tag";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import { SignedOutScreen } from "../_shell/signed-out";
 import { Attribution } from "./attribution";
@@ -60,7 +61,13 @@ export default async function ProfilePage() {
 
   return (
     <Screen>
-      <ScreenTitle>Profile</ScreenTitle>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+        <ScreenTitle>Profile</ScreenTitle>
+        {/* The app's name, so the tag reads as being about Potato, not about this tab (issue 254). */}
+        <p className="mb-4 flex items-center gap-2 text-sm font-semibold text-muted">
+          Potato <BetaTag />
+        </p>
+      </div>
 
       <section className="mb-8 rounded-2xl bg-surface p-4">
         {/* The name others see (issue 224). The Google name when the Friends settings can't be read. */}

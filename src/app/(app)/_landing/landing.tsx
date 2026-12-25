@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { BetaTag } from "../_components/beta-tag";
 import { FRIENDS, FRIENDS_HEADING, inviteLine, NOTE, TAGLINE } from "./copy";
 import { DealtDeck } from "./dealt-deck";
 import { FriendsExample } from "./friends-example";
@@ -70,6 +71,7 @@ export function Landing({
               {/* eslint-disable-next-line @next/next/no-img-element -- a 192px local icon; next/image adds nothing */}
               <img src="/icons/icon-192.png" alt="" width={36} height={36} className="size-9 rounded-[0.6rem] ring-1 ring-hairline" />
               <h1 className="text-2xl leading-none font-bold tracking-tight">Potato</h1>
+              <BetaTag />
             </div>
             <p className="mt-6 text-[2rem] leading-[1.1] [@media(max-height:680px)_and_(max-width:47.99rem)]:mt-3 font-bold tracking-tight text-balance md:text-5xl md:leading-[1.05] md:[@media(max-height:600px)]:mt-3 md:[@media(max-height:600px)]:text-4xl">
               {TAGLINE}

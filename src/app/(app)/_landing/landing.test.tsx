@@ -18,6 +18,11 @@ describe("landing page (issue 145)", () => {
     expect(text).not.toMatch(/one tap per card/i);
   });
 
+  test("a Beta tag sits beside the name, as text and once (issue 254)", () => {
+    expect(html).toMatch(/>Potato<\/h1><span data-slot="beta-tag"[^>]*>Beta<\/span>/);
+    expect(html.match(/data-slot="beta-tag"/g)).toHaveLength(1);
+  });
+
   test("names the four choices in the deck's order, each with a few words", () => {
     expect(CHOICES.map((c) => c.label)).toEqual(["Pass", "Skip", "Watchlist", "Seen it"]);
     for (const c of CHOICES) {

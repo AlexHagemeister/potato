@@ -378,7 +378,7 @@ describe("sending", () => {
       expect(await first).toBeNull();
       const second = sheet.save(9, "Better on a second look.").send();
       expect(sent[1].url).toBe("/api/deck/seen");
-      await sent[1].answer({ ok: false, error: "Not saved: you already marked this Seen somewhere else.", stale: true, current: SEEN_7 });
+      await sent[1].answer({ ok: false, error: "Not saved: this title was marked Seen since you opened this, and its rating stays.", stale: true, current: SEEN_7 });
       expect(sent[2].url).toBe("/api/lists/rating");
       expect(sent[2].body).toEqual({ title, rating: 9, review: "Better on a second look.", shown: { rating: 7, review: null } });
       await sent[2].answer({ ok: true, value: { previous: SEEN_7, current: SEEN_9 } });
@@ -394,7 +394,7 @@ describe("sending", () => {
       await first;
       const second = sheet.save(9, "").send();
       const elsewhere = { ...SEEN_7, rating: 3 };
-      const refusal = { ok: false as const, error: "Not saved: you already marked this Seen somewhere else.", stale: true, current: elsewhere };
+      const refusal = { ok: false as const, error: "Not saved: this title was marked Seen since you opened this, and its rating stays.", stale: true, current: elsewhere };
       await sent[1].answer(refusal);
       expect(await second).toEqual(refusal);
       expect(sent).toHaveLength(2);

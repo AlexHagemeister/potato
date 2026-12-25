@@ -95,6 +95,30 @@ export function detectInstallPlatform({ userAgent, maxTouchPoints }: PlatformInp
   return { kind: "unknown" };
 }
 
+export interface SignInBrowserInput extends PlatformInput {
+  /** The app is running from the home screen already. */
+  standalone: boolean;
+}
+
+/**
+ * The browser to open the page in before signing in, or null when it can sign in where it is. Google refuses sign-in
+ * inside another app's web view (issue 142):
+ * https://developers.google.com/identity/protocols/oauth2/policies#browsers
+ * Never from the home screen: an iPhone's home-screen app sends no "Safari/" token, so its user agent alone reads as
+ * a web view.
+ */
+export function signInBrowser({ standalone, ...input }: SignInBrowserInput): "Safari" | "Chrome" | null {
+  if (standalone) return null;
+  switch (detectInstallPlatform(input).kind) {
+    case "ios-in-app":
+      return "Safari";
+    case "android-in-app":
+      return "Chrome";
+    default:
+      return null;
+  }
+}
+
 /** A small picture of the control a step names, drawn by the UI. */
 export type StepIcon = "share" | "add" | "dots-vertical" | "open-out" | "install";
 
