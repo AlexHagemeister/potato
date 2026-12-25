@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Card, CardUserState } from "@/core/deck-service/types";
-import { cardUserState } from "@/core/deck-service/user-state";
+import { cardUserState, showsOnNoList } from "@/core/deck-service/user-state";
 import type { ActionOutcome, TitleRecord } from "@/core/library/types";
 import { formatTitleKey, toTitleId } from "@/core/title-id";
 import type { TitleStatus } from "@/core/types";
@@ -18,7 +18,7 @@ import { getPendingTitles, startTitleChange } from "../../../library-changes";
 import { applyTitleChange, getLiveReload, markListsStale } from "../../../lists/shown";
 import {
   bounded,
-  cardSort,
+  cardSorts,
   cardUndo,
   editSheet,
   NO_ANSWER_REMOVE,
@@ -46,7 +46,8 @@ import { Reviews } from "../../../_components/reviews";
 // Each button sends its save to a JSON route the moment it is tapped, in the
 // title's own order (title-saves.ts, issue 113), and core decides
 // what it does to the title's row. Pass, Skip, and Watchlist show at once and
-// roll back with an error if the save fails, and the Undo that was on offer
+// roll back with an error if the save fails (on a card that showed the title on
+// no list, also when it is on one by now, issue 97), and the Undo that was on offer
 // at the tap is offered again (issue 44). Seen it waits for the save, like
 // the deck. Undo restores the row exactly as it was (VISION invariant 2), and
 // an Undo whose request got no answer, or that the server's own fault stopped, is offered again (issues 176, 211).
@@ -296,6 +297,7 @@ export function TitleScreen({ card }: { card: Card }) {
     // notes the change: the row drops this title if it is now on a list, and Search shows its new status.
     if (!applyTitleChange(ref, record)) listsMissed(titleKey);
     readOnReturn.set(titleKey, record);
+    if (!showsOnNoList(cardUserState(ref, record, new Date()))) sorts.forget();
   }
 
   useEffect(() => {
@@ -350,6 +352,8 @@ export function TitleScreen({ card }: { card: Card }) {
   const saved = useRef<{ state: CardUserState | null; toast: Toast | null }>({ state: opened, toast: null });
   /** This card's own number, in the name its saves are waited on by (send). */
   const [scope] = useState(() => ++cards);
+  /** This card's Pass, Skip, and Watchlist saves. */
+  const [sorts] = useState(() => cardSorts(ref));
 
   /**
    * Reads the title's row again and shows it. One read, not a watch. It changes nothing when a save was made since
@@ -497,14 +501,16 @@ export function TitleScreen({ card }: { card: Card }) {
     // answer yet or the card is unsure: then the last state that was known stays the one to roll back to. The Undo
     // comes down with the tap and comes back if the save fails (undoAfterFailedTap), however long the save took. The
     // deck differs: it moves on at once, so there the Undo comes back only within the failed sort's own toast.
-    if (unanswered.current === 0 && !unsure.current) saved.current = { state, toast };
+    const known = unanswered.current === 0 && !unsure.current;
+    if (known) saved.current = { state, toast };
     // Shows at once. The save runs behind it and rolls back if it fails.
     setState({ status: STATUS_OF[kind], rating: null, review: null, skipUntil: null });
     setToast(null);
     setBusy(true);
     // A Seen title's card shows no sort buttons, and core refuses to move a Seen title (issue 43). A refusal
-    // means the title was marked Seen elsewhere while this card was open.
-    const waited = await send(cardSort(kind, ref), (answer, latest, slow) => {
+    // means the title was marked Seen elsewhere while this card was open, or, when the card showed it on no list,
+    // put on any list (issue 97).
+    const waited = await send(sorts.sort(kind, known && showsOnNoList(state)), (answer, latest, slow) => {
       // An older save's answer: the card already shows a newer tap, and that save's answer settles it.
       if (!latest) return;
       setBusy(false);

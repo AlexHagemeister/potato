@@ -880,8 +880,8 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
       // a stale refusal: that Undo is for the card before (core's undoAfterFailedSort says why).
       offerAfterFailedSort(mine);
       if (result.stale) {
-        // The title was sorted elsewhere and core left it there (issues 74 and 83). It is on a list or skipped
-        // until later, so the card stays out of the deck (VISION invariant 3), even if an Undo tapped meanwhile
+        // The title was sorted elsewhere and core left it there (issues 74 and 83). It is on a list, so
+        // the card stays out of the deck (VISION invariant 3), even if an Undo tapped meanwhile
         // put it back on top.
         set({ queue: removeCard(state.queue, card) });
         showNotice(result.error);

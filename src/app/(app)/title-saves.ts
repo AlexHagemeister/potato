@@ -11,8 +11,9 @@
 //   leaves when the first has ended (core's ordered-saves). When the page is
 //   hidden or goes away, a save still waiting leaves at once instead, and
 //   core's own checks decide what stands. A title card's Pass, Skip, or
-//   Watchlist has no such check, so if the page lives on, one that left that
-//   way is sent once more after the older saves have ended (SORT_AGAIN).
+//   Watchlist that moves a listed title has no such check, so if the page
+//   lives on, one that left that way is sent once more after the older saves
+//   have ended (SORT_AGAIN, and CLAIMED_AGAIN for one that has the check).
 // - The one exception: Discover's Undo by write id leaves at once, past its
 //   sort, since core orders the two itself (issue 338). A later save for the
 //   title still waits for it.
@@ -123,6 +124,13 @@ const SORT_AGAIN: SendAgain<DeckActionResult | null> = {
       : second,
 };
 
+/**
+ * The same for a tap on a card that showed the title on no list (cardSorts). It carries a write id, so the second send
+ * writes only if the first did not: refused by a row the older save then took away, or never answered. If the first
+ * landed, core answers with it again, or with where a later write has put the title.
+ */
+const CLAIMED_AGAIN: SendAgain<DeckActionResult | null> = { landed: () => true, answer: (first, second) => second ?? first };
+
 /** The refusal's fields both result shapes share. */
 function readRefusal(a: Record<string, unknown>): { ok: false; error: string; stale?: boolean; current?: TitleRecord | null } | undefined {
   if (a.ok !== false || typeof a.error !== "string") return undefined;
@@ -172,9 +180,54 @@ export const deckUndoWrite = (title: TitleId, writeId: string): DeckSave =>
 /** Undo on Discover of Seen it, which sends the sort's answer. Seen it's Undo is offered only once that answer is in. */
 export const deckUndo = (title: TitleId, outcome: UndoInput): DeckSave =>
   save("/api/deck/undo", title, { title, outcome }, readDeckResult);
-/** Pass, Skip, or Watchlist on a title card. */
-export const cardSort = (kind: Exclude<SortKind, "seen">, title: TitleId): DeckSave =>
-  save("/api/title/sort", title, { kind, title }, readDeckResult, SORT_AGAIN);
+
+/** Pass, Skip, and Watchlist on one open title card. */
+export interface CardSorts {
+  /** `shownOnNoList`: the card shows the title on no list, and no earlier save makes that uncertain. */
+  sort(kind: Exclude<SortKind, "seen">, shownOnNoList: boolean): DeckSave;
+  /** The card knows the title was on a list since, so a tap from here on is a new one. */
+  forget(): void;
+}
+
+/**
+ * One title card's sorts. A tap on a card that showed the title on no list says so, and core then leaves a title that
+ * went on a list elsewhere where it is (issue 97). A tap on a card that showed its list moves it, as ever.
+ *
+ * The first kind carries a write id. When it gets no answer it may have landed, and the card goes back to showing the
+ * title on no list: the same button tapped again sends the same id, so core answers with the tap that landed instead
+ * of refusing it as already on the list. An answer, another button, or `forget` ends that.
+ */
+export function cardSorts(title: TitleId): CardSorts {
+  let open: { kind: SortKind; writeId: string } | null = null;
+  return {
+    sort(kind, shownOnNoList) {
+      if (!shownOnNoList) {
+        open = null;
+        return save("/api/title/sort", title, { kind, title }, readDeckResult, SORT_AGAIN);
+      }
+      const mine = open?.kind === kind ? open : { kind, writeId: newWriteId() };
+      open = mine;
+      const claimed = save(
+        "/api/title/sort",
+        title,
+        { kind, title, shownOnNoList: true, writeId: mine.writeId },
+        readDeckResult,
+        CLAIMED_AGAIN,
+      );
+      return {
+        ...claimed,
+        async send() {
+          const answer = await claimed.send();
+          if (answer !== null && open === mine) open = null;
+          return answer;
+        },
+      };
+    },
+    forget() {
+      open = null;
+    },
+  };
+}
 /** Undo on a title card. */
 export const cardUndo = (title: TitleId, outcome: UndoInput): DeckSave =>
   save("/api/title/undo", title, { title, outcome }, readDeckResult);

@@ -106,6 +106,35 @@ describe("an Undo's retry flag", () => {
   });
 });
 
+describe("a title card's sort (issue 97)", () => {
+  const onWatchlist = () => {
+    passAnswer = refuse({ code: "wrong_state", status: "watchlist", expected: [] });
+  };
+
+  test("from no list: tells core so with the tap's id, and a refusal says where the title is", async () => {
+    onWatchlist();
+    const result = await actions.sortCardAction("pass", ref, true, "w-1");
+    expect(passOptions).toEqual({ shownOnNoList: true, deck: undefined, writeId: "w-1" });
+    expect(result).toMatchObject({ ok: false, stale: true, error: "Already on your Watchlist." });
+  });
+
+  test("an older client's request, or a claim that isn't strictly true, asks core for the move it made before", async () => {
+    passAnswer = refuse({ code: "wrong_state", status: "seen", expected: [] });
+    for (const claim of [undefined, false, "true", 1]) {
+      await actions.sortCardAction("pass", ref, claim as never);
+      expect(passOptions).toEqual({ shownOnNoList: false, deck: undefined });
+    }
+  });
+
+  test("a title marked Seen elsewhere keeps the button's own words, whatever the card showed", async () => {
+    passAnswer = refuse({ code: "wrong_state", status: "seen", expected: [] });
+    for (const claim of [undefined, true]) {
+      const result = await actions.sortCardAction("pass", ref, claim);
+      expect(!result.ok && result.error).toStartWith("Not passed: you already marked this Seen");
+    }
+  });
+});
+
 describe("a Discover sort's write id (issue 338)", () => {
   test("is passed to core with the sort", async () => {
     passAnswer = async () => ({ ok: true, value: { previous: null, current: null } });

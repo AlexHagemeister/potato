@@ -40,7 +40,6 @@
 
 import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { rowVisible } from "../deck/build-deck";
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from "../pg-error";
 import { fail, ok, validateUserId, type Result } from "../result";
 import type { TitleId, TitleStatus } from "../types";
@@ -50,6 +49,7 @@ import {
   cardGuardFor,
   changesNothing,
   columnsFor,
+  GUARD_ALLOWS,
   planMove,
   planRatingReviewPatch,
   planShownRatingReview,
@@ -269,18 +269,6 @@ function statusIn(column: SQL, allowed: readonly TitleStatus[]): SQL {
 }
 
 /**
- * The SQL twin of a card guard: which existing row (`t`) the write may
- * replace. `on_no_list` is the deck's hiding rule (rowVisible) for a row that
- * exists: only a Skip whose return time is `now` or earlier. The integration
- * checks compare it with rowVisible row by row.
- */
-function guardSql(guard: CardGuard, now: Date): SQL {
-  return guard === "on_no_list"
-    ? sql`t.status = 'skipped' and t.skip_until <= ${now.toISOString()}`
-    : statusIn(sql`t.status`, REPLACEABLE);
-}
-
-/**
  * One upsert under the composite primary key. A title has one row per user,
  * so writing a status moves the title off whatever list it was on (VISION
  * invariant 3). created_at keeps the first time the user acted on the title.
@@ -304,7 +292,6 @@ function upsertWrite(
   cardGuard: CardGuard,
   writeId: string | null,
 ): SQL {
-  const guard = sql`where ${guardSql(cardGuard, now)}`;
   // A row that is new takes the column's default visibility unless the write sets one. The column is left out of
   // the insert rather than written as `default`, which a SELECT can't hold.
   const visibility = c.reviewVisibility;
@@ -327,24 +314,24 @@ function upsertWrite(
       skip_until = excluded.skip_until,
       updated_at = excluded.updated_at,
       ${writeMarkSet(writeId)}
-    ${guard}
+    where ${statusIn(sql`t.status`, GUARD_ALLOWS[cardGuard])}
     returning t.*`;
 }
 
 /**
  * The refusal when an `on_no_list` guard holds (issue 83): the title is on a
- * list, or skipped until later, so the error names where it is. The guard
+ * list, so the error names which. The guard
  * refused the row it locked, which is not always the row the statement's
  * snapshot saw: another write may have landed in between, moving the title to
  * another list or putting a row where there was none (issue 100). So one more
- * read finds where the title is now. If the row is gone or showable again by
- * then, the title changed again meanwhile: nothing was saved, and the result
- * is not_found, so the caller can try again.
+ * read finds where the title is now. If it is on no list by then, the title
+ * changed again meanwhile: nothing was saved, and the result is not_found, so
+ * the caller can try again.
  */
-async function onNoListRefused(userId: string, ref: TitleId, now: Date): Promise<Outcome> {
+async function onNoListRefused(userId: string, ref: TitleId): Promise<Outcome> {
   const row = await getTitleState(userId, ref);
   if (!row.ok) return row;
-  if (row.value && !rowVisible(ref, row.value, now)) {
+  if (row.value && !GUARD_ALLOWS.on_no_list.includes(row.value.status)) {
     return fail({ code: "wrong_state", status: row.value.status, expected: [] });
   }
   return fail({ code: "not_found" });
@@ -355,7 +342,8 @@ async function onNoListRefused(userId: string, ref: TitleId, now: Date): Promise
  * the card came with. Its status and rating are the ones written, and sorted_at is the row's updated_at, the write's
  * own `now`. `from up` makes it insert nothing when the write wrote nothing. A retry of a sort that landed logs no
  * second row because the deck's guards refuse the retry (a Discover card's on-no-list guard, Seen it's refusal of a
- * Seen title), so nothing is written to log. A sort sent with a write id logs the id (issue 337), so an Undo by
+ * Seen title), so nothing is written to log. The exception is a Skip, which goes over a Skip (issue 99): one retried
+ * with no write id, as only a page from before issue 338 could, is a second Skip and logs as one. A sort sent with a write id logs the id (issue 337), so an Undo by
  * that id deletes exactly its row. A retry of a sort with a write id writes nothing (its claim fails), so it logs
  * nothing either.
  */
@@ -436,7 +424,7 @@ async function cardAction(
     // No row back means the guard refused the row it locked. Under REPLACEABLE that can only be a Seen row. A refused
     // write gives its id back, so the same tap sent again (a retry the refusal invites) writes when the title allows.
     if (writeId !== null) await releaseWriteId(u, writeId);
-    return guard === "on_no_list" ? onNoListRefused(u, r, now) : fail(seenRefused());
+    return guard === "on_no_list" ? onNoListRefused(u, r) : fail(seenRefused());
   });
 }
 
@@ -510,9 +498,11 @@ async function getTitleMarked(
  * never erases a rating or review. Watchlist and Skip work the same way. To
  * take a Seen title off the Seen list, use removeRatingReview first.
  *
- * With `shownOnNoList: true` (a Discover card, issue 83), a title on any list,
- * or skipped until later, is left exactly as it is too, and the result is
- * wrong_state naming where it is.
+ * With `shownOnNoList: true` (a Discover card, issue 83, or a title card that
+ * showed no list, issue 97), a title on any list is left exactly as it is too,
+ * and the result is wrong_state naming where it is. A skipped title is on no
+ * list, so the write replaces the Skip, and its Undo puts the Skip back with
+ * its return date (issue 99).
  */
 export function passTitle(userId: string, ref: TitleId, options: SortOptions = {}): Promise<Outcome> {
   return cardAction(userId, ref, { status: "passed" }, options);

@@ -9,8 +9,8 @@
 // one's answer shows it is done. Core's checks refuse most saves that arrive
 // late (a move names the list it moves from, an edit names the rating it
 // replaces, an Undo names the row it undoes), but Pass, Skip, and Watchlist
-// on a title card replace whatever row is there, so for them the order of
-// arrival is the only order.
+// on a title card that shows the title's list replace whatever row is there,
+// so for them the order of arrival is the only order.
 //
 // flush() is for a page that may be going away (the same step as
 // latest-save's). Every waiting save leaves at once, in the order made,
@@ -41,7 +41,10 @@
 
 /** For a save that may be sent once more after a flush put it ahead of an older save (see the top of the file). */
 export interface SendAgain<T> {
-  /** Whether the first answer shows the save landed. One that did not (refused, or no answer) is not sent again. */
+  /**
+   * Whether the first answer calls for the second send: that the save landed, for one that replaces whatever row is
+   * there. One a second send can never write twice (it carries a write id) may say yes to any answer.
+   */
   landed(first: T): boolean;
   /** The answer the save resolves with, from its two sends' answers. */
   answer(first: T, second: T): T;

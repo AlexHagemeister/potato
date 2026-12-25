@@ -31,9 +31,9 @@ export type CoreError =
    * from the wrong list, a rating edit on a title that is not seen, or an undo
    * whose row has changed since the action it would undo. `status` is where
    * the title is now. `expected` lists the statuses that would have worked
-   * (empty when the action needed the title on no list: a Discover card's
-   * Pass, Skip, or Watchlist, issue 83, where a Skip whose return time has
-   * passed also counts as on no list). A refusal reads the row again and
+   * (empty when the action needed the title on no list: Pass, Skip, or
+   * Watchlist on a card that showed it on none, issues 83 and 97, where a
+   * skipped title also counts as on no list). A refusal reads the row again and
    * words this from the row as it is then (issue 172). If the title left the
    * expected state and came back before that read, `status` can be one of
    * `expected`: true of the row now, and trying again would work.

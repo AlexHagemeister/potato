@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { TitleRecord } from "@/core/library";
 import type { TitleId } from "@/core/types";
 import {
-  cardSort,
+  cardSorts,
   editSheet,
   isRowAsked,
   listsSeenSheet,
@@ -25,6 +25,8 @@ const ROW: TitleRecord = {
   updatedAt: new Date("2026-10-03T08:30:15.123Z"),
 };
 const OUTCOME = { previous: null, current: ROW };
+/** A sort on a title card that shows the title's list, as every title card's was before issue 97. */
+const cardSort = (kind: "pass" | "skip" | "watchlist", title: TitleId) => cardSorts(title).sort(kind, false);
 const overJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 describe("readDeckResult", () => {
@@ -244,6 +246,66 @@ describe("sending", () => {
       await sent[3].answer({ ok: true, outcome: { previous: WATCHLIST, current: PASSED } });
       await Promise.all([first, second]);
       expect(sent).toHaveLength(4);
+    });
+  });
+
+  // A card that showed the title on no list says so, with an id for the tap (issue 97).
+  describe("a card sort made from no list", () => {
+    const title = { mediaType: "movie", tmdbId: 9110 } as const;
+    const WATCHLIST = row("watchlist", "2026-10-03T00:00:01.000Z");
+    const LANDED = { ok: true, outcome: { previous: null, current: WATCHLIST } } as const;
+    type Body = { kind: string; shownOnNoList?: boolean; writeId?: string };
+    const bodies = (sent: { body: unknown }[]) => sent.map((s) => s.body as Body);
+
+    test("carries the claim and a write id; one made from a list carries neither, as an older client's", async () => {
+      const sent = stubFetch();
+      const sorts = cardSorts(title);
+      const first = sorts.sort("watchlist", true).send();
+      await sent[0].answer(LANDED);
+      await first;
+      const second = sorts.sort("pass", false).send();
+      await sent[1].answer(LANDED);
+      await second;
+      expect(bodies(sent)).toEqual([
+        { kind: "watchlist", title, shownOnNoList: true, writeId: expect.any(String) } as never,
+        { kind: "pass", title } as never,
+      ]);
+    });
+
+    test("the same button after no answer sends the same id; after an answer, another button, or forget, a new one", async () => {
+      const sent = stubFetch();
+      const sorts = cardSorts(title);
+      const tap = async (kind: "pass" | "watchlist", answer: unknown) => {
+        const n = sent.length;
+        const going = sorts.sort(kind, true).send();
+        await (answer === null ? sent[n].drop() : sent[n].answer(answer));
+        await going;
+        return bodies(sent)[n].writeId;
+      };
+      const lost = await tap("watchlist", null);
+      expect(await tap("watchlist", null)).toBe(lost);
+      expect(await tap("watchlist", LANDED)).toBe(lost);
+      const next = await tap("watchlist", null);
+      expect(next).not.toBe(lost);
+      const pass = await tap("pass", null);
+      expect(pass).not.toBe(next);
+      const back = await tap("watchlist", null);
+      expect(back).not.toBe(next);
+      sorts.forget();
+      expect(await tap("watchlist", null)).not.toBe(back);
+    });
+
+    test("sent ahead of an older save as the page was hidden, it is sent once more with its id, even when refused", async () => {
+      const sent = stubFetch();
+      const older = cardSort("pass", title).send();
+      const mine = cardSorts(title).sort("watchlist", true).send();
+      sendWaitingSaves();
+      await sent[1].answer({ ok: false, error: "Already on your Passed list.", stale: true, current: null });
+      await sent[0].answer({ ok: false, error: "Couldn't save. Try again." });
+      await older;
+      expect(bodies(sent)[2]).toEqual(bodies(sent)[1]);
+      await sent[2].answer(LANDED);
+      expect(await mine).toEqual(LANDED);
     });
   });
 

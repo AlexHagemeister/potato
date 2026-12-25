@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cardUserState, shownStatus } from "./user-state";
+import { showsOnNoList, cardUserState, shownStatus } from "./user-state";
 
 const REF = { mediaType: "movie", tmdbId: 603 } as const;
 const NOW = new Date("2026-11-07T12:00:00Z");
@@ -49,5 +49,15 @@ describe("cardUserState", () => {
       review: null,
       skipUntil: null,
     });
+  });
+});
+
+describe("showsOnNoList: a card whose tap must not move a title that is on a list by now (issue 97)", () => {
+  const shown = (status: "watchlist" | "passed" | "seen" | "skipped") => ({ status, rating: null, review: null, skipUntil: null });
+
+  test("an untouched or skipped title is on no list; one on any list is not", () => {
+    expect(showsOnNoList(null)).toBe(true);
+    expect(showsOnNoList(shown("skipped"))).toBe(true);
+    for (const status of ["watchlist", "passed", "seen"] as const) expect(showsOnNoList(shown(status))).toBe(false);
   });
 });

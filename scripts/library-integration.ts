@@ -33,7 +33,7 @@ const lib = await import("../src/core/library");
 const lists = await import("../src/core/lists");
 const { PostgresCacheStore } = await import("../src/core/cache");
 const { SKIP_DAYS } = await import("../src/core/deck/constants");
-const { createVisibilityCheck, rowVisible } = await import("../src/core/deck/build-deck");
+const { createVisibilityCheck } = await import("../src/core/deck/build-deck");
 type TitleRecord = import("../src/core/library").TitleRecord;
 type TitleId = import("../src/core/types").TitleId;
 type DeckFilters = import("../src/core/types").DeckFilters;
@@ -288,8 +288,9 @@ try {
   });
 
   // Issue 83, option A: a Discover card always showed its title on no list (shownOnNoList). If the title was put on
-  // a list, or skipped, on another device while the card was on screen, the card's tap changes nothing and says
-  // where the title is. The earlier choice wins.
+  // a list on another device while the card was on screen, the card's tap changes nothing and says where the title
+  // is: the earlier choice wins. A Skip puts it on no list, so over a Skip the later tap wins (issue 99, 2B). A title
+  // card that showed the title on no list sends the same option (issue 97).
   const DECK = { shownOnNoList: true };
   const STATUS_OF = { pass: "passed", skip: "skipped", watchlist: "watchlist" } as const;
   /** Puts a fresh title where another device would: on a list, skipped until later, or Seen with a review. */
@@ -301,7 +302,7 @@ try {
   }
 
   await check("a deck tap on a title sorted elsewhere changes nothing and names where it is (issue 83)", async () => {
-    for (const on of ["watchlist", "passed", "skipped", "seen"] as const) {
+    for (const on of ["watchlist", "passed", "seen"] as const) {
       for (const kind of Object.keys(sorts) as (keyof typeof sorts)[]) {
         const ref = await sortedElsewhere(on);
         const elsewhere = await state(A, ref);
@@ -342,28 +343,67 @@ try {
     }
   });
 
-  await check("the deck tap's SQL guard agrees with the deck's hiding rule (rowVisible) row by row", async () => {
-    // A Skip a moment before its return time is still hidden, so the tap refuses it.
-    const cases: { on: "none" | "watchlist" | "passed" | "skipped" | "seen"; offsetMs: number }[] = [
-      { on: "none", offsetMs: 0 },
-      { on: "watchlist", offsetMs: 0 },
-      { on: "passed", offsetMs: 0 },
-      { on: "seen", offsetMs: 0 },
-      { on: "skipped", offsetMs: -SKIP_DAYS * 86_400_000 },
-      { on: "skipped", offsetMs: -1 },
-      { on: "skipped", offsetMs: 0 },
-      { on: "skipped", offsetMs: 1 },
-    ];
-    for (const { on, offsetMs } of cases) {
-      const ref = on === "none" ? fresh() : await sortedElsewhere(on);
-      const row = await state(A, ref);
-      // For a Skip, the offset is from its return time.
-      const now = row?.skipUntil ? new Date(row.skipUntil.getTime() + offsetMs) : tick();
-      const visible = rowVisible(ref, row, now);
-      const r = await lib.passTitle(A, ref, { now, ...DECK });
-      const label = `${on}, ${offsetMs} ms`;
-      assert.equal(r.ok, visible, `${label}: the tap goes ahead exactly when the deck may show the title`);
-      if (!r.ok) assert.deepEqual(r.error, { code: "wrong_state", status: on, expected: [] }, label);
+  await check("a deck tap on a title skipped elsewhere and not due back goes through, and undo puts the Skip back exactly (issue 99)", async () => {
+    const DAY = 86_400_000;
+    for (const kind of Object.keys(sorts) as (keyof typeof sorts)[]) {
+      // From the moment of the Skip to a millisecond before its return.
+      for (const late of [0, 3 * DAY, SKIP_DAYS * DAY - 1]) {
+        for (const by of ["outcome", "write id"] as const) {
+          const label = `${kind}, ${late} ms after the Skip, undone by ${by}`;
+          const ref = await sortedElsewhere("skipped");
+          const skipped = (await state(A, ref))!;
+          const now = new Date(skipped.updatedAt.getTime() + late);
+          const id = `stale-${kind}-${late}-${ref.tmdbId}`;
+          const out = unwrap(await sorts[kind](ref, { ...DECK, now, ...(by === "write id" ? { writeId: id } : {}) }));
+          assert.deepEqual(out.previous, skipped, `${label}: previous is the Skip`);
+          assert.equal(out.current?.status, STATUS_OF[kind], label);
+          assert.equal(await rowCount(A, ref), 1, label);
+          // A Skip over a Skip is a Skip made now: it comes back SKIP_DAYS from this tap.
+          assert.equal(out.current?.skipUntil?.getTime() ?? null, kind === "skip" ? now.getTime() + SKIP_DAYS * DAY : null, label);
+          unwrap(by === "write id" ? await lib.undoWrite(A, ref, id) : await lib.restoreTitleState(A, ref, JSON.parse(JSON.stringify(out))));
+          assert.deepEqual(await state(A, ref), skipped, `${label}: the Skip is back, its return date and timestamps included`);
+        }
+      }
+    }
+  });
+
+  await check("two devices at the same instant: a deck tap beats a Skip whichever lands first, and undo goes back to the row it replaced", async () => {
+    let overSkip = 0;
+    for (let i = 0; i < 30; i++) {
+      const ref = fresh();
+      const id = `race-skip-${ref.tmdbId}`;
+      const [skip, pass] = await Promise.all([sorts.skip(ref, DECK), sorts.pass(ref, { ...DECK, writeId: id })]);
+      assert.equal((await state(A, ref))?.status, "passed", `round ${i}`);
+      const { previous } = unwrap(pass);
+      if (skip.ok) {
+        // The Skip landed first, so the Pass replaced it, and its Undo (from the row its own lock read) puts it back.
+        overSkip++;
+        assert.deepEqual(previous, skip.value.current, `round ${i}`);
+      } else {
+        assert.deepEqual(skip.error, { code: "wrong_state", status: "passed", expected: [] }, `round ${i}`);
+        assert.equal(previous, null, `round ${i}`);
+      }
+      unwrap(await lib.undoWrite(A, ref, id));
+      assert.deepEqual(await state(A, ref), previous, `round ${i}: undone`);
+    }
+    console.log(`        (${overSkip} of 30 Passes replaced the other device's Skip)`);
+  });
+
+  await check("a card tap sent again after it landed answers as the first did, never 'already on your list' (issue 97)", async () => {
+    // The first answer was lost, so the card still shows the title on no list and sends the same tap, same id.
+    for (const start of ["none", "skipped"] as const) {
+      for (const kind of Object.keys(sorts) as (keyof typeof sorts)[]) {
+        const ref = start === "none" ? fresh() : await sortedElsewhere("skipped");
+        const before = await state(A, ref);
+        const options = { ...DECK, writeId: `resend-${ref.tmdbId}` };
+        // Sent one after the other, and both at once.
+        const first = unwrap(await sorts[kind](ref, options));
+        const [again, third] = await Promise.all([sorts[kind](ref, options), sorts[kind](ref, options)]);
+        for (const r of [again, third]) assert.deepEqual(unwrap(r), first, `${start}, ${kind}`);
+        assert.deepEqual(await state(A, ref), first.current, `${start}, ${kind}: written once`);
+        unwrap(await lib.restoreTitleState(A, ref, unwrap(again)));
+        assert.deepEqual(await state(A, ref), before, `${start}, ${kind}: its Undo goes back to before the tap`);
+      }
     }
   });
 
