@@ -740,11 +740,12 @@ export function createTmdbClient(options: TmdbClientOptions) {
 
   /**
    * Fetches these titles' facts again and stores them, whatever the store holds (the daily cron's backfill and
-   * refresh). Returns how many were stored.
+   * refresh), leaving out those TMDB answered 404 for in the last TMDB_TTL_MS.factsMissing. Returns how many were stored.
    */
   async function refreshTitleFacts(ids: readonly TitleId[], budget: FetchBudget): Promise<number> {
     const into = new Map<string, StoredFacts>();
-    await fetchAndStoreFacts(ids, budget, into);
+    const unknown = await knownMissing(ids, missingKey);
+    await fetchAndStoreFacts(ids.filter((id) => !unknown.has(formatTitleKey(id))), budget, into);
     return into.size;
   }
 

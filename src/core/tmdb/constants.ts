@@ -39,9 +39,10 @@ export const TMDB_TTL_MS = {
   discoverBy: 3 * DAY_MS,
   /**
    * A title TMDB answered 404 for when its facts were asked (issue 284): remembered, so a deal or a row does not ask
-   * again on every call. A day, since a title TMDB has removed rarely comes back, and the nightly backfill retries it.
+   * again on every call, and it does not take a place in every night's upkeep. A week, as for detailsMissing: a title
+   * TMDB has removed rarely comes back.
    */
-  factsMissing: 1 * DAY_MS,
+  factsMissing: 7 * DAY_MS,
   /**
    * A title TMDB answered 404 for in the nightly warm-up of listed titles' details (issue 206): remembered, so it does
    * not take a place in every night's bound. Only the warm-up reads this. A card or a list still asks TMDB.

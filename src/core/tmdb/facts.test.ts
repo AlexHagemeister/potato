@@ -175,17 +175,20 @@ describe("titleFacts", () => {
     expect(read.found.size).toBe(0);
   });
 
-  test("a title TMDB answered 404 for is not asked again for a day; the nightly refresh still asks", async () => {
+  test("a title TMDB answered 404 for is not asked again for a week, by a deal or by the nightly upkeep", async () => {
     const { client, calls, advance } = setup({ "/movie/1": notFound });
     const id = [{ mediaType: "movie" as const, tmdbId: 1 }];
     await client.titleFacts(id, WIDE);
     const again = await client.titleFacts(id, WIDE);
     expect(again.fetched).toBe(0);
     expect(calls).toHaveLength(1);
-    advance(DAY + 1);
-    expect((await client.titleFacts(id, WIDE)).fetched).toBe(1);
+    advance(7 * DAY - 1);
     expect(await client.refreshTitleFacts(id, WIDE)).toBe(0);
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(1);
+    advance(1);
+    expect(await client.refreshTitleFacts(id, WIDE)).toBe(0);
+    expect((await client.titleFacts(id, WIDE)).fetched).toBe(0);
+    expect(calls).toHaveLength(2);
   });
 
   test("refreshTitleFacts fetches again whatever is stored", async () => {

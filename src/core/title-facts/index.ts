@@ -8,8 +8,9 @@
 //   deletes rows for titles nobody has sorted once older than
 //   FACTS_REFRESH_AGE_MS (a deal fetches them again when it shortlists them),
 //   fetches again the sorted titles' rows older than that, oldest first, and
-//   backfills sorted titles with no row, most recently sorted first. Bounded
-//   per night by FACTS_UPKEEP.
+//   backfills sorted titles with no row, most recently sorted first, except
+//   those TMDB answered 404 for in the last week. Bounded per night by
+//   FACTS_UPKEEP.
 // Nothing here is about a user: a row is a title's public TMDB data.
 
 import { getTmdb } from "../tmdb/app-client";
@@ -21,9 +22,10 @@ import type { TitleId } from "../types";
 /**
  * The nightly upkeep's bounds: titles fetched per night (refreshes first, then backfill) and requests in flight at
  * once (gentle on TMDB, which publishes no rate limit). How long it may run is the daily job's
- * FACTS_UPKEEP_TIMEOUT_MS.
+ * FACTS_UPKEEP_TIMEOUT_MS. The backfill reads up to `backfillRead` titles with no facts, far over `perNight`, since the
+ * client then leaves out the ones TMDB has removed: with no more read than fetched, those would hold their places.
  */
-export const FACTS_UPKEEP = { perNight: 400, concurrency: 4 } as const;
+export const FACTS_UPKEEP = { perNight: 400, concurrency: 4, backfillRead: 10_000 } as const;
 
 /** Fetches this title's facts when none are stored. Never throws. */
 export async function noteSortedTitle(ref: TitleId): Promise<void> {
@@ -78,8 +80,8 @@ export async function maintainTitleFacts({
   const stale = await store.fetchedBefore(refreshCutoff, FACTS_UPKEEP.perNight);
   const refreshed = stale.length > 0 ? await tmdb.refreshTitleFacts(stale, budget(stale.length)) : 0;
   const left = FACTS_UPKEEP.perNight - stale.length;
-  const missing = left > 0 ? await store.sortedWithoutFacts(left) : [];
-  const backfilled = missing.length > 0 ? await tmdb.refreshTitleFacts(missing, budget(missing.length)) : 0;
+  const missing = left > 0 ? await store.sortedWithoutFacts(FACTS_UPKEEP.backfillRead) : [];
+  const backfilled = missing.length > 0 ? await tmdb.refreshTitleFacts(missing, budget(left)) : 0;
   return { expired, unsorted, refreshed, backfilled };
 }
 
