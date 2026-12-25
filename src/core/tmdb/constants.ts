@@ -42,7 +42,19 @@ export const TMDB_TTL_MS = {
    * again on every call. A day, since a title TMDB has removed rarely comes back, and the nightly backfill retries it.
    */
   factsMissing: 1 * DAY_MS,
+  /**
+   * A title TMDB answered 404 for in the nightly warm-up of listed titles' details (issue 206): remembered, so it does
+   * not take a place in every night's bound. Only the warm-up reads this. A card or a list still asks TMDB.
+   */
+  detailsMissing: 30 * DAY_MS,
 } as const;
+
+/**
+ * The nightly warm-up (issue 206, refreshOldDetails in client.ts) fetches a listed title's details again once its
+ * cached copy expired this long ago, about 22 days after it was fetched. Lists shows an expired copy until the nightly
+ * purge deletes it, CACHE_PURGE_GRACE_MS (30 days) after it expired, so this leaves 15 nights to get to it.
+ */
+export const DETAILS_WARM_EXPIRED_MS = 15 * DAY_MS;
 
 /**
  * A title's facts (title_facts, src/core/tmdb/facts.ts) older than this are never read: TMDB's terms cap caching at

@@ -8,6 +8,7 @@ import type { DiscoverQuery } from "../for-you/types";
 import { formatTitleKey } from "../title-id";
 import type { Candidate, MediaType, TitleId } from "../types";
 import {
+  DETAILS_WARM_EXPIRED_MS,
   DISCOVER_VOTE_FLOORS,
   FACTS_MAX_AGE_MS,
   TMDB_CACHE_VERSION,
@@ -94,6 +95,18 @@ export interface FetchBudget {
   concurrency: number;
   deadlineAt?: number;
   clock?: () => number;
+}
+
+/** What one night's warm-up of titles' details did (refreshOldDetails). Counts of titles. */
+export interface DetailsWarmUp {
+  /** Had no cached copy, and has one now. */
+  filled: number;
+  /** Had a copy close to its purge, and has a fresh one now. */
+  refreshed: number;
+  /** TMDB answered that it has no such title. */
+  gone: number;
+  /** Still waiting for a later night: over the bound, past the deadline, or their fetch failed. */
+  left: number;
 }
 
 /** What a batch read found, and how many TMDB requests it sent (cache hits not counted). */
@@ -541,6 +554,42 @@ export function createTmdbClient(options: TmdbClientOptions) {
   }
 
   /**
+   * Keeps these titles' cached details from running out, for the daily cron (issue 206): fetches those with no copy
+   * first, in the order given, then those whose copy expired over DETAILS_WARM_EXPIRED_MS ago, oldest first, within
+   * `budget`. A failed fetch leaves the old copy as it was. A title TMDB answered 404 for is left out for
+   * TMDB_TTL_MS.detailsMissing. Throws when the cache can't be read, since every title would look like a missing one.
+   */
+  async function refreshOldDetails(ids: readonly TitleId[], budget: FetchBudget): Promise<DetailsWarmUp> {
+    const out: DetailsWarmUp = { filled: 0, refreshed: 0, gone: 0, left: 0 };
+    const unique = [...new Map(ids.map((id) => [formatTitleKey(id), id])).values()];
+    if (unique.length === 0) return out;
+    if (!cache.getMany) throw new Error("refreshOldDetails needs a cache with a batch read");
+    // Only the expiry is wanted, so the read brings back one small field of each copy.
+    const keys = unique.map(detailsKey);
+    const copies = await cache.getMany(keys, { keys, field: "imdbId" });
+    const expiredAt = (id: TitleId) => copies.get(detailsKey(id))?.expiresAt.getTime();
+    const cutoff = now().getTime() - DETAILS_WARM_EXPIRED_MS;
+    const missing = unique.filter((id) => expiredAt(id) === undefined);
+    const old = unique.filter((id) => expiredAt(id)! < cutoff).sort((a, b) => expiredAt(a)! - expiredAt(b)!);
+    const candidates = [...missing, ...old];
+    const unknown = await knownMissing(candidates, detailsMissingKey);
+    const due = candidates.filter((id) => !unknown.has(formatTitleKey(id)));
+    await withinBudget(due, budget, async (id) => {
+      try {
+        if (!(await fetchDetails(id))) {
+          await writeCache(detailsMissingKey(id), true, TMDB_TTL_MS.detailsMissing);
+          out.gone++;
+        } else if (expiredAt(id) === undefined) out.filled++;
+        else out.refreshed++;
+      } catch (err) {
+        console.warn(`tmdb details warm-up failed for ${formatTitleKey(id)}:`, err);
+      }
+    });
+    out.left = due.length - out.filled - out.refreshed - out.gone;
+    return out;
+  }
+
+  /**
    * Returns copies of the candidates with providerIds set to the services
    * that stream each title in `country` (subscription, free, or with ads;
    * not rent or buy), the field the deck's "on my services" filter reads.
@@ -619,7 +668,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       if (row && row.fetchedAt.getTime() > oldest) found.set(formatTitleKey(id), row.facts);
       else misses.push(id);
     }
-    const unknown = await knownMissing(misses);
+    const unknown = await knownMissing(misses, missingKey);
     const fetched = await fetchAndStoreFacts(
       misses.filter((id) => !unknown.has(formatTitleKey(id))),
       budget,
@@ -629,12 +678,16 @@ export function createTmdbClient(options: TmdbClientOptions) {
   }
 
   const missingKey = (id: TitleId) => cacheKey("facts-missing", factsPath(id));
+  const detailsMissingKey = (id: TitleId) => cacheKey("details-missing", titlePath(id));
 
-  /** Which of these titles TMDB answered 404 for lately (TMDB_TTL_MS.factsMissing), by title key. */
-  async function knownMissing(ids: readonly TitleId[]): Promise<Set<string>> {
+  /**
+   * Which of these titles TMDB answered 404 for lately, by title key. `keyOf` names the note: missingKey for facts
+   * (TMDB_TTL_MS.factsMissing), detailsMissingKey for the warm-up of details (TMDB_TTL_MS.detailsMissing).
+   */
+  async function knownMissing(ids: readonly TitleId[], keyOf: (id: TitleId) => string): Promise<Set<string>> {
     const out = new Set<string>();
     if (ids.length === 0) return out;
-    const keys = ids.map(missingKey);
+    const keys = ids.map(keyOf);
     const many = await readCacheEntries(keys);
     for (const [i, id] of ids.entries()) {
       const entry = many ? many.get(keys[i]) : await readCacheEntry<boolean>(keys[i]);
@@ -790,6 +843,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     getWatchRegions,
     resolveImdbIds,
     lookupTitles,
+    refreshOldDetails,
     attachProviderIds,
   };
 }

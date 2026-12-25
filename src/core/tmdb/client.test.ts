@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { AsyncResource } from "node:async_hooks";
 import { MemoryCacheStore, type CacheStore } from "../cache/cache-store";
+import { CACHE_PURGE_GRACE_MS } from "../cache/purge";
 import type { Candidate } from "../types";
 import { currentRefreshDeferrer, withDeferredRefresh } from "./app-client";
 import { createTmdbClient, type DeferWrite } from "./client";
-import { TMDB_FANOUT_CONCURRENCY, TMDB_MAX_BACKOFF_MS, TMDB_TTL_MS } from "./constants";
+import { DETAILS_WARM_EXPIRED_MS, TMDB_FANOUT_CONCURRENCY, TMDB_MAX_BACKOFF_MS, TMDB_TTL_MS } from "./constants";
 import { isPermanentTmdbFailure, retryDelayMs, TmdbError } from "./http";
 import { posterUrl, logoUrl } from "./images";
 import { breakingBadDetails, json, matrixDetails, notFound, scriptedFetch, status } from "./test-fixtures";
@@ -899,6 +900,112 @@ describe("lookupTitles with a refresh deferrer (issue 359, the Lists reads)", ()
     calls.length = 0;
     expect(titleOf(await client.lookupTitles(movies(1, 2)), 1)).toBe("T1 v2");
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("refreshOldDetails (issue 206, the nightly warm-up of listed titles)", () => {
+  const DAY = 24 * HOUR;
+  const movie = (tmdbId: number) => ({ mediaType: "movie" as const, tmdbId });
+  const BUDGET = { limit: 100, concurrency: 1 };
+  /** Movies 1 to 9, each answering with its own title. */
+  const routes = () =>
+    Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`/movie/${i + 1}`, json({ ...matrixDetails, id: i + 1, title: `T${i + 1}` })]));
+  const fetched = (calls: { path: string }[]) => calls.map((c) => Number(c.path.split("/")[2]));
+
+  test("fetches titles with no copy first, in the order given, then the longest-expired copies, and no others", async () => {
+    const { client, calls, advance } = setup(routes());
+    await client.lookupTitles([movie(1)]);
+    advance(2 * DAY);
+    await client.lookupTitles([movie(2)]);
+    advance(3 * DAY);
+    await client.lookupTitles([movie(3)]); // at the cutoff below: not yet
+    advance(TMDB_TTL_MS.details + DETAILS_WARM_EXPIRED_MS);
+    await client.lookupTitles([movie(4)]); // fresh
+    calls.length = 0;
+
+    const out = await client.refreshOldDetails([4, 3, 2, 6, 1, 5, 6].map(movie), BUDGET);
+    expect(fetched(calls)).toEqual([6, 5, 1, 2]);
+    expect(out).toEqual({ filled: 2, refreshed: 2, gone: 0, left: 0 });
+
+    // Nothing is left to do, and a list of them all is answered with no request.
+    calls.length = 0;
+    expect(await client.refreshOldDetails([1, 2, 3, 4, 5, 6].map(movie), BUDGET)).toEqual({ filled: 0, refreshed: 0, gone: 0, left: 0 });
+    expect(calls).toEqual([]);
+    expect((await client.refreshOldDetails([], BUDGET)).left).toBe(0);
+  });
+
+  test("the same number under the other media type is another title", async () => {
+    const { client, calls } = setup({ ...routes(), "/tv/1": json({ ...breakingBadDetails, id: 1 }) });
+    await client.lookupTitles([movie(1)]);
+    calls.length = 0;
+    expect((await client.refreshOldDetails([movie(1), { mediaType: "tv", tmdbId: 1 }], BUDGET)).filled).toBe(1);
+    expect(calls.map((c) => c.path)).toEqual(["/tv/1"]);
+  });
+
+  test("a copy is due well before the purge would take it", () => {
+    // Ten nights at least: a backlog of 3,000 titles takes eight at 400 a night.
+    expect(CACHE_PURGE_GRACE_MS - DETAILS_WARM_EXPIRED_MS).toBeGreaterThanOrEqual(10 * DAY);
+  });
+
+  test("stops at its limit and at its deadline, and says how many are left", async () => {
+    const { client, calls } = setup(routes());
+    const all = [1, 2, 3, 4, 5].map(movie);
+    expect(await client.refreshOldDetails(all, { limit: 2, concurrency: 1 })).toEqual({ filled: 2, refreshed: 0, gone: 0, left: 3 });
+    expect(fetched(calls)).toEqual([1, 2]);
+
+    let t = 0;
+    // The clock is read before each fetch: one starts at 0 ms, and the next would start at the deadline.
+    const out = await client.refreshOldDetails(all, { limit: 100, concurrency: 1, deadlineAt: 10, clock: () => (t += 10) - 10 });
+    expect(out).toEqual({ filled: 1, refreshed: 0, gone: 0, left: 2 });
+    expect(fetched(calls)).toEqual([1, 2, 3]);
+  });
+
+  for (const [name, answer] of [
+    ["an outage", status(503)],
+    ["a rate limit", status(429)],
+    ["no answer", timeout],
+  ] as const) {
+    test(`${name} leaves the old copies in place and does not throw`, async () => {
+      const { client, cache, advance } = setup({ "/movie/1": [json({ ...matrixDetails, id: 1 }), answer], "/movie/2": answer });
+      await client.lookupTitles([movie(1)]);
+      const key = "tmdb:v1:details:/movie/1?language=en-US";
+      const before = await cache.get(key);
+      expect(before).not.toBeNull();
+      advance(TMDB_TTL_MS.details + DETAILS_WARM_EXPIRED_MS + 1);
+      const out = await quietly(() => client.refreshOldDetails([movie(1), movie(2)], BUDGET));
+      expect(out).toEqual({ filled: 0, refreshed: 0, gone: 0, left: 2 });
+      expect(await cache.get(key)).toEqual(before);
+    });
+  }
+
+  test("a title TMDB no longer has is asked once, not every night, with an old copy or with none", async () => {
+    const { client, calls, advance } = setup({ ...routes(), "/movie/1": [json({ ...matrixDetails, id: 1, title: "Kept" }), notFound], "/movie/404": notFound });
+    await client.lookupTitles([movie(1)]);
+    advance(TMDB_TTL_MS.details + DETAILS_WARM_EXPIRED_MS + 1);
+    calls.length = 0;
+    const listed = [movie(404), movie(1), movie(2)];
+    expect(await client.refreshOldDetails(listed, { limit: 2, concurrency: 1 })).toEqual({ filled: 1, refreshed: 0, gone: 1, left: 1 });
+    advance(DAY);
+    expect(await client.refreshOldDetails(listed, { limit: 2, concurrency: 1 })).toEqual({ filled: 0, refreshed: 0, gone: 1, left: 0 });
+    calls.length = 0;
+    for (let night = 0; night < 10; night++) {
+      advance(DAY);
+      await client.refreshOldDetails(listed, BUDGET);
+    }
+    expect(calls).toEqual([]);
+    // Asked again once the note runs out, in case TMDB has it back.
+    advance(TMDB_TTL_MS.detailsMissing);
+    expect((await client.refreshOldDetails([movie(404)], BUDGET)).gone).toBe(1);
+  });
+
+  test("a cache that can't be read stops it before any request, rather than every title looking missing", async () => {
+    const cache = new MemoryCacheStore();
+    cache.getMany = async () => {
+      throw new Error("db down");
+    };
+    const { client, calls } = setup(routes(), cache);
+    await expect(client.refreshOldDetails([movie(1)], BUDGET)).rejects.toThrow("db down");
+    expect(calls).toEqual([]);
   });
 });
 
