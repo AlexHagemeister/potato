@@ -406,6 +406,25 @@ try {
     }
   });
 
+  await check("a title card tap sent again with its write id writes once from any list, and once replaced it is refused and writes nothing", async () => {
+    for (const start of ["none", "watchlist", "passed", "skipped"] as const) {
+      for (const kind of Object.keys(sorts) as (keyof typeof sorts)[]) {
+        const ref = start === "none" ? fresh() : await sortedElsewhere(start);
+        const before = await state(A, ref);
+        const options = { writeId: `card-${ref.tmdbId}` };
+        const first = unwrap(await sorts[kind](ref, options));
+        const [again, third] = await Promise.all([sorts[kind](ref, options), sorts[kind](ref, options)]);
+        for (const r of [again, third]) assert.deepEqual(unwrap(r), first, `${start}, ${kind}`);
+        assert.deepEqual(await state(A, ref), first.current, `${start}, ${kind}: written once`);
+        unwrap(await lib.restoreTitleState(A, ref, unwrap(again)));
+        assert.deepEqual(await state(A, ref), before, `${start}, ${kind}: its Undo goes back to before the tap`);
+        // Undone, so the id no longer names the title's last write: refused, and the title stays as it is.
+        assert.equal((await sorts[kind](ref, options)).ok, false, `${start}, ${kind}: refused once undone`);
+        assert.deepEqual(await state(A, ref), before, `${start}, ${kind}: the refusal wrote nothing`);
+      }
+    }
+  });
+
   await check("two devices at the same instant: a refused deck tap names the list, never not_found, and the list wins", async () => {
     // The phone's Discover card shows a title on no list. Another device adds it to the Watchlist while the phone's
     // Pass is in flight. Whichever lands first, the title ends on the Watchlist.

@@ -48,7 +48,8 @@ export type DeckActionResult =
    * `retry` marks an Undo that the server's own fault (a thrown error, never an answered core error) stopped with
    * nothing written: it can be offered again (core's undoAfterFailedUndo, issue 211). Core's refusals are decided by their code
    * (invalid_snapshot, invalid_title, invalid_move, ...), come out the same on every try, and never carry it.
-   * On a save it marks the same fault, after which the save may have landed or not: the deck reads it as no answer.
+   * On a save it marks the same fault, after which the save may have landed or not: the screens read it as no answer
+   * (core's mayHaveLanded).
    * `undone` marks a Discover sort that reached the server after its own Undo (core's write_undone, issue 338): it
    * wrote nothing, as the user asked. Expected, not a failure: the screen shows nothing for it.
    */
@@ -212,9 +213,12 @@ function sortTitle(
  * moves it from there. Core refuses to move a Seen title, so a card never erases a rating and review (issues 43
  * and 74). A Seen title's card shows no sort buttons, so a refusal here means the card is stale: the title was
  * marked Seen elsewhere.
+ *
+ * `writeId` is the tap's own id: the same button tapped again after a lost answer sends it again, and core answers with
+ * the write that landed. A client from before it sends none, and each tap is a write of its own.
  */
-export async function sortCardAction(kind: Exclude<SortKind, "seen">, ref: TitleId): Promise<DeckActionResult> {
-  return run((userId) => sortTitle(kind, userId, ref, false), {
+export async function sortCardAction(kind: Exclude<SortKind, "seen">, ref: TitleId, writeId?: string): Promise<DeckActionResult> {
+  return run((userId) => sortTitle(kind, userId, ref, false, undefined, writeId), {
     ref,
     // An unknown kind never gets here: sortTitle refuses it with invalid_move, not wrong_state.
     stale: () => STALE_SORT[kind],

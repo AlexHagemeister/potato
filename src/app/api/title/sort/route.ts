@@ -11,7 +11,10 @@ import { handleJsonPost } from "@/lib/json-post";
 // A route rather than a server action because of issue 113, for the reason
 // /api/deck/sort gives.
 //
-//   POST /api/title/sort   { kind: "pass" | "skip" | "watchlist", title: { mediaType, tmdbId } }
+//   POST /api/title/sort   { kind: "pass" | "skip" | "watchlist", title: { mediaType, tmdbId }, writeId?: string }
+//
+// `writeId` is the tap's own id: sent again after a lost answer, it is answered as the first send was, and writes
+// nothing. A client from before it sends none.
 //
 // 200 DeckActionResult      saved, or refused with the message the screen shows
 // 400, 403, 413, 415        refused before saving (src/lib/json-post): not JSON, cross-site, too big, not sent as JSON
@@ -25,5 +28,7 @@ type Args = Parameters<typeof sortCardAction>;
 
 export function POST(request: Request): Promise<Response> {
   // Core refuses an unknown kind or a malformed title, and the function words it.
-  return handleJsonPost(request, NOT_SAVED, ({ kind, title }) => sortCardAction(kind as Args[0], title as Args[1]));
+  return handleJsonPost(request, NOT_SAVED, ({ kind, title, writeId }) =>
+    sortCardAction(kind as Args[0], title as Args[1], writeId as Args[2]),
+  );
 }
