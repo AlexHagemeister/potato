@@ -20,6 +20,7 @@ import { ModePicker } from "./mode-picker";
 import { NoticePill, UndoPill } from "../_components/toast-pills";
 import type { DeckPageCard } from "@/core/deck-service/types";
 import { DEFAULT_FILTER_CHOICE, describeFilterChoice, isDefaultFilterChoice, type DeckChoice } from "@/core/filters";
+import { formatTitleKey } from "@/core/title-id";
 import {
   chooseDeck,
   chooseMode,
@@ -31,7 +32,6 @@ import {
   resumeDeck,
   startDeck,
   startOver,
-  titleKey,
   undoLastSort,
   useDeck,
   viewOf,
@@ -233,16 +233,16 @@ export function Deck({
   }, [sheetOpen]);
 
   // Each new card starts at its top, even if the last one was scrolled to the trailer.
-  const key = card ? titleKey(card) : view.kind;
+  const key = card ? formatTitleKey(card) : view.kind;
   const stage = useRef<HTMLDivElement>(null);
-  const handoff = useDeckHandoff(stage, view.kind === "loading", card ? titleKey(card) : null);
+  const handoff = useDeckHandoff(stage, view.kind === "loading", card ? formatTitleKey(card) : null);
   useLayoutEffect(() => {
     top.current?.closest("main")?.scrollTo({ top: 0 });
   }, [key]);
 
   // A sort's motion (sort-motion.ts): settled while rendering, so the frame where the next card first shows already
   // holds its motion, after the handoff above has settled for this render.
-  const topKey = card ? titleKey(card) : null;
+  const topKey = card ? formatTitleKey(card) : null;
   const [motionState, setMotion] = useState(() => initialMotion(topKey));
   const motion = settle(motionState, topKey, handoff.step !== null);
   if (motion !== motionState) setMotion(motion);
@@ -250,7 +250,7 @@ export function Deck({
   const ghostDone = useCallback((id: number) => setMotion((m) => finish(m, id)), []);
   /** The card leaves as a ghost with the mark of `kind`. Called beside the sort itself, never in its way. */
   function leave(left: DeckPageCard, kind: SortKind, rating: number | null = null) {
-    const ghost = { key: titleKey(left), kind, posterUrl: left.posterUrl, title: left.title, rating };
+    const ghost = { key: formatTitleKey(left), kind, posterUrl: left.posterUrl, title: left.title, rating };
     setMotion((m) => depart(m, ghost));
   }
 
@@ -324,7 +324,7 @@ export function Deck({
               arrives after a sort (sort-motion.ts, globals.css).
             */}
             <div data-slot="card-frame" data-arrive={arrival} className="relative">
-              <CardView key={titleKey(card)} card={card} />
+              <CardView key={formatTitleKey(card)} card={card} />
             </div>
             {/*
               Below everything else on the card, like a title screen's Reviews (Alex's ruling on PR 233). It loads after
@@ -345,7 +345,7 @@ export function Deck({
       {seenCard && (
         <RatingSheet
           // Prefixed: the card beside it is keyed by the bare title key.
-          key={`seen-${titleKey(seenCard)}`}
+          key={`seen-${formatTitleKey(seenCard)}`}
           heading="Mark as seen"
           title={seenCard.title}
           subtitle={[seenCard.year, seenCard.mediaType === "movie" ? "Movie" : "Series"].filter(Boolean).join(" · ")}

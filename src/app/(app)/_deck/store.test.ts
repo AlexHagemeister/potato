@@ -848,8 +848,8 @@ describe("a failed sort brings back the Undo its toast replaced (issue 44 item 1
 
     expect(top()).toBe(102);
     expect(snapshot().notice?.message).toBe("Couldn't save. Try again.");
-    // The earlier sort's words, as a new toast with a full window of its own.
-    expect(snapshot().toast?.message).toBe("Passed");
+    // The earlier sort's words with its title (issue 179), as a new toast with a full window of its own.
+    expect(snapshot().toast?.message).toBe("Passed Title 101");
     expect(snapshot().toast?.id).not.toBe(first.id);
 
     await store.undoLastSort();
@@ -868,7 +868,7 @@ describe("a failed sort brings back the Undo its toast replaced (issue 44 item 1
     await settle();
     expect(top()).toBe(102);
     expect(snapshot().notice?.message).toBe("Couldn't save. Check your connection.");
-    expect(snapshot().toast?.message).toBe("Passed");
+    expect(snapshot().toast?.message).toBe("Passed Title 101");
     await store.undoLastSort();
     expect(undosSent()).toEqual([undoOf(0)]);
   });
@@ -880,7 +880,7 @@ describe("a failed sort brings back the Undo its toast replaced (issue 44 item 1
     await settle();
     expect(queued(102)).toBe(false);
     expect(snapshot().notice?.message).toBe("Already on your Watchlist.");
-    expect(snapshot().toast?.message).toBe("Passed");
+    expect(snapshot().toast?.message).toBe("Passed Title 101");
     await store.undoLastSort();
     expect(undosSent()).toEqual([undoOf(0)]);
   });
@@ -893,7 +893,7 @@ describe("a failed sort brings back the Undo its toast replaced (issue 44 item 1
     store.sortCard("pass", CARDS[1]);
     answerSort(1, FAILED);
     await settle();
-    expect(snapshot().toast?.message).toBe("Added to Watchlist");
+    expect(snapshot().toast?.message).toBe("Added Title 101 to Watchlist");
     await store.undoLastSort();
     expect(undosSent()).toEqual([undoOf(0)]);
     // Back on the Seen list, so the card stays out of the deck (VISION invariant 3).
@@ -909,7 +909,7 @@ describe("a failed sort brings back the Undo its toast replaced (issue 44 item 1
     expect(snapshot().toast?.message).toBe("Added to Watchlist");
     answerSort(2, FAILED);
     await settle();
-    expect(snapshot().toast?.message).toBe("Passed");
+    expect(snapshot().toast?.message).toBe("Passed Title 101");
     await store.undoLastSort();
     expect(undosSent()).toEqual([undoOf(0)]);
   });
@@ -930,7 +930,7 @@ describe("a failed sort brings back the Undo its toast replaced (issue 44 item 1
           answerSort(1, FAILED);
           await settle();
           // Brought back while its own save was still on its way.
-          expect(snapshot().toast?.message).toBe("Passed");
+          expect(snapshot().toast?.message).toBe("Passed Title 101");
           answerSort(0, FAILED);
         },
       },
@@ -969,7 +969,7 @@ describe("a failed sort brings back the Undo its toast replaced (issue 44 item 1
     store.sortCard("watchlist", CARDS[1]);
     answerSort(1, FAILED);
     await settle();
-    expect(snapshot().toast?.message).toBe("Passed");
+    expect(snapshot().toast?.message).toBe("Passed Title 101");
     const undoing = store.undoLastSort();
     expect(undosSent()).toEqual([undoOf(0)]);
     answerSort(0, { ok: true, outcome: OUTCOME_A });
@@ -1051,7 +1051,7 @@ describe("a failed sort brings back the Undo its toast replaced (issue 44 item 1
     answerSort(1, { ok: true, outcome: outcomeB });
     answerSort(2, FAILED);
     await settle();
-    expect(snapshot().toast?.message).toBe("Added to Watchlist");
+    expect(snapshot().toast?.message).toBe("Added Title 102 to Watchlist");
     await store.undoLastSort();
     expect(undosSent()).toEqual([undoOf(1)]);
     await store.undoLastSort();
@@ -1077,7 +1077,7 @@ describe("a failed sort brings back the Undo its toast replaced (issue 44 item 1
     store.sortCard("skip", CARDS[2]);
     answerSort(2, FAILED);
     await settle();
-    expect(snapshot().toast?.message).toBe("Added to Watchlist");
+    expect(snapshot().toast?.message).toBe("Added Title 102 to Watchlist");
     answerSort(1, FAILED);
     await settle();
     expect(snapshot().toast).toBeNull();
@@ -1121,7 +1121,7 @@ describe("a failed sort brings back the Undo its toast replaced (issue 44 item 1
       await settle();
       expect(top()).toBe(102);
       expect(snapshot().notice?.message).toBe("Couldn't save. Try again.");
-      expect(snapshot().toast?.message).toBe("Passed");
+      expect(snapshot().toast?.message).toBe("Passed Title 101");
       await store.undoLastSort();
       expect(undosSent()).toEqual([undoOf(0)]);
       expect(top()).toBe(101);
@@ -1386,7 +1386,7 @@ describe("the sort count onboarding reads counts sorts only, not new toasts", ()
     answerSort(1, { ok: false, error: "Couldn't save. Try again." });
     await settle();
     // The Pass's Undo is back as a new toast, but no new sort was made.
-    expect(snapshot().toast?.message).toBe("Passed");
+    expect(snapshot().toast?.message).toBe("Passed Title 101");
     expect(snapshot().toast?.id).not.toBe(passToast.id);
     expect(snapshot().sorts).toBe(2);
   });
@@ -1577,5 +1577,163 @@ describe("the races the review of #351 found", () => {
     await settle();
     expect(top()).toBe(101);
     expect(snapshot().notice).toBeNull();
+  });
+});
+
+// Issue 41: the sheet covers the notice, so a notice that came up under it was never seen.
+describe("a notice and the Seen it sheet", () => {
+  const SEEN: DeckActionResult = { ok: true, outcome: { previous: null, current: row(102, { status: "seen", rating: 8 }) } } as never;
+  const FAILED: DeckActionResult = { ok: false, error: "Couldn't save. Try again." };
+
+  test("an earlier card's failure that arrives under the open sheet is still there after Save", async () => {
+    store.sortCard("pass", CARDS[0]);
+    store.holdReload(true);
+    try {
+      answerSort(0, FAILED);
+      await settle();
+      seenAnswer = async () => SEEN;
+      expect(await store.markCardSeen(CARDS[1], 8, null)).toBeNull();
+    } finally {
+      store.holdReload(false);
+    }
+    expect(snapshot().notice?.message).toBe("Couldn't save. Try again.");
+    expect(snapshot().toast?.message).toBe("Marked as seen");
+    // The next sort clears it, as it does any old notice.
+    store.sortCard("pass", CARDS[2]);
+    expect(snapshot().notice).toBeNull();
+    answerSort(1, { ok: true, outcome: { previous: null, current: row(103, {}) } });
+    await settle();
+  });
+
+  test("a notice that was up before the sheet opened is old news after Save", async () => {
+    store.sortCard("pass", CARDS[0]);
+    answerSort(0, FAILED);
+    await settle();
+    expect(snapshot().notice).not.toBeNull();
+    store.holdReload(true);
+    try {
+      seenAnswer = async () => SEEN;
+      expect(await store.markCardSeen(CARDS[1], 8, null)).toBeNull();
+    } finally {
+      store.holdReload(false);
+    }
+    expect(snapshot().notice).toBeNull();
+  });
+});
+
+describe("a Seen it save of the sheet's own that failed late", () => {
+  test("its notice goes once Save is tapped again and lands", async () => {
+    // Run the 15 second wait for an answer out at once.
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 15_000 ? 0 : ms)) as typeof setTimeout;
+    const opened = {};
+    store.holdReload(true);
+    try {
+      const slow = deferred<DeckActionResult>();
+      seenAnswer = () => slow.promise;
+      expect(await store.markCardSeen(CARDS[0], 8, null, undefined, opened)).toBe("No answer yet. Your save may still go through.");
+      slow.resolve({ ok: false, error: "Couldn't save. Try again." });
+      await settle();
+      expect(snapshot().notice?.message).toBe("Couldn't save. Try again.");
+      globalThis.setTimeout = real;
+      seenAnswer = async () => ({ ok: true, outcome: { previous: null, current: row(101, { status: "seen", rating: 8 }) } });
+      expect(await store.markCardSeen(CARDS[0], 8, null, undefined, opened)).toBeNull();
+    } finally {
+      globalThis.setTimeout = real;
+      store.holdReload(false);
+    }
+    expect(snapshot().notice).toBeNull();
+  });
+});
+
+describe("the title in a brought-back Undo (issue 179)", () => {
+  const cases = [
+    ["pass", "Passed Title 101"],
+    ["skip", "Skipped Title 101 for now"],
+    ["watchlist", "Added Title 101 to Watchlist"],
+  ] as const;
+  for (const [kind, words] of cases) {
+    test(`${kind}: "${words}"`, async () => {
+      store.sortCard(kind, CARDS[0]);
+      expect(snapshot().toast?.message).not.toContain("Title 101");
+      answerSort(0, { ok: true, outcome: { previous: null, current: row(101, {}) } });
+      await settle();
+      store.sortCard("pass", CARDS[1]);
+      answerSort(1, { ok: false, error: "Couldn't save. Try again." });
+      await settle();
+      expect(snapshot().toast?.message).toBe(words);
+    });
+  }
+});
+
+describe("a sort that fails after a settings change (issue 41)", () => {
+  test("its title is dealt again, even when the new deck's pages had ended", async () => {
+    store.sortCard("pass", CARDS[0]);
+    store.startDeck(`user-${userSeq}`, "US:8", DEFAULT_DECK_CHOICE);
+    await settle();
+    // The new deck's one page came and went while the sort was still saving, so it left the title out.
+    expect(snapshot().queue.exhausted).toBe(true);
+    expect(queued(101)).toBe(false);
+    answerSort(0, { ok: false, error: "Couldn't save. Try again." });
+    await settle();
+    expect(snapshot().notice?.message).toBe("Couldn't save. Try again: Title 101.");
+    // Sort on until the queue runs low and asks for more.
+    for (const c of CARDS.slice(1, 5)) {
+      store.sortCard("pass", c);
+      answerSort(sortRequests.length - 1, { ok: true, outcome: { previous: null, current: row(c.tmdbId, {}) } });
+    }
+    await settle();
+    expect(queued(101)).toBe(true);
+  });
+});
+
+describe("a page on its way when the sorted-elsewhere check is sent (issue 55)", () => {
+  test("its cards are checked once it lands", async () => {
+    const page = deferred<Response>();
+    deckAnswer = () => page.promise;
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    await settle();
+    // 101 is sorted elsewhere after the server read the page, and then the app comes back.
+    hiddenAnswer = async () => Response.json({ ok: true, hidden: [{ mediaType: "movie", tmdbId: 101 }] });
+    store.resumeDeck();
+    await settle();
+    page.resolve(Response.json({ ok: true, page: { kind: "cards", cards: CARDS, nextCursor: null } } satisfies DeckResponse));
+    await settle();
+    expect(queued(101)).toBe(false);
+    expect(top()).toBe(102);
+    expect(hiddenChecks).toHaveLength(1);
+  });
+
+  test("the same when a check of the queued cards is still on its way as the page lands", async () => {
+    // One card queued, and the next page on its way.
+    deckAnswer = async () => Response.json({ ok: true, page: { kind: "cards", cards: [CARDS[7]], nextCursor: "c" } } satisfies DeckResponse);
+    const page = deferred<Response>();
+    let asked = 0;
+    const first = deckAnswer;
+    deckAnswer = () => (asked++ === 0 ? first() : page.promise);
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    await settle();
+    expect(top()).toBe(108);
+    const slow = deferred<Response>();
+    hiddenAnswer = () => (hiddenChecks.length === 1 ? slow.promise : Promise.resolve(Response.json({ ok: true, hidden: [{ mediaType: "movie", tmdbId: 101 }] })));
+    store.resumeDeck();
+    page.resolve(Response.json({ ok: true, page: { kind: "cards", cards: CARDS, nextCursor: null } } satisfies DeckResponse));
+    await settle();
+    slow.resolve(Response.json({ ok: true, hidden: [] }));
+    await settle();
+    expect(queued(101)).toBe(false);
+  });
+
+  test("a page asked for after the return needs no check of its own", async () => {
+    deckAnswer = async () => {
+      throw new TypeError("offline");
+    };
+    store.startDeck(`user-${++userSeq}`, "US:", DEFAULT_DECK_CHOICE);
+    await settle();
+    deckAnswer = null;
+    store.resumeDeck();
+    await settle();
+    expect(top()).toBe(101);
+    expect(hiddenChecks).toHaveLength(0);
   });
 });

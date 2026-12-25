@@ -342,6 +342,14 @@ describe("forgetTitle", () => {
     q = addPage(q, { cards: [card(1)], nextCursor: null });
     expect(ids(q)).toEqual(["movie:2", "movie:1"]);
   });
+
+  test("starts the same deal again, since the pages may be past the title or at their end", () => {
+    let q = withShuffleSeed(emptyQueue(), () => "seed");
+    q = removeCard(addPage(q, { cards: [card(1), card(2)], nextCursor: null }), card(1));
+    q = forgetTitle(q, card(1));
+    expect(q).toMatchObject({ cursor: null, exhausted: false, shuffleSeed: "seed" });
+    expect(needsMore(q)).toBe(true);
+  });
 });
 
 describe("dropTitles (a queued title sorted elsewhere)", () => {
