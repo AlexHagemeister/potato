@@ -1,6 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { usernameAsks, usernames, users } from "@/db/schema";
+import { emptyDatabase } from "@/db/test-database";
 import { RELEASE_NOTES } from "../whats-new/notes";
 import { askDue, askOnThisStart, createUsernameAsk, FRIENDS_RELEASED_AT, REMINDER_DAYS, type AskAccount, type AskFacts, type UsernameAskStore } from "./ask";
+import { createPostgresUsernameAskStore } from "./ask-postgres";
+
+// The ask runs on the real store (ask-postgres.ts) and a real Postgres in this process (src/db/test-database.ts). The
+// two reads from other parts of core are fakes. Two devices recording at the same moment are checked by
+// scripts/usernames-integration.ts.
+
+beforeAll(emptyDatabase, 60_000);
 
 const DAY = 24 * 60 * 60 * 1000;
 const at = (iso: string) => new Date(iso);
@@ -100,25 +110,29 @@ describe("askOnThisStart", () => {
   });
 });
 
-/** A store in memory that counts its calls, with the other reads the rule takes. */
-function setup(options: { account?: Partial<AskAccount> | null; noteClosedAt?: Date | null; name?: string | null | Error; now?: Date }) {
-  const accounts = new Map<string, AskAccount>();
-  if (options.account !== null) {
-    accounts.set("user-a", { createdAt: at("2026-11-01T00:00:00Z"), hasUsername: false, askedAt: null, ...options.account });
-  }
+/** The real store, with its calls counted, on a database that holds user-a (unless `account` is null) and user-b, and the other reads the rule takes. */
+async function setup(options: { account?: Partial<AskAccount> | null; noteClosedAt?: Date | null; name?: string | null | Error; now?: Date }) {
+  const db = await emptyDatabase();
+  const add = async (id: string, account: AskAccount) => {
+    await db.insert(users).values({ id, name: id, email: `${id}@example.com`, createdAt: account.createdAt });
+    if (account.hasUsername) await db.insert(usernames).values({ userId: id, username: id.replace("-", "_") });
+    if (account.askedAt) await db.insert(usernameAsks).values({ userId: id, askedAt: account.askedAt });
+  };
+  const before: AskAccount = { createdAt: at("2026-11-01T00:00:00Z"), hasUsername: false, askedAt: null };
+  if (options.account !== null) await add("user-a", { ...before, ...options.account });
+  // Someone else, with a username and an ask of their own, which must never count for user-a.
+  await add("user-b", { ...before, hasUsername: true, askedAt: at("2026-12-19T12:00:00Z") });
   const calls = { read: 0, markAsked: 0, noteClosedAt: 0, displayName: 0 };
   let now = options.now ?? at("2026-12-20T00:00:00Z");
+  const real = createPostgresUsernameAskStore(() => db);
   const store: UsernameAskStore = {
-    async read(userId) {
+    read(userId) {
       calls.read += 1;
-      return accounts.get(userId) ?? null;
+      return real.read(userId);
     },
-    async markAsked(userId, time) {
+    markAsked(userId, time) {
       calls.markAsked += 1;
-      const account = accounts.get(userId);
-      if (!account) return "unknown_user";
-      accounts.set(userId, { ...account, askedAt: time });
-      return "saved";
+      return real.markAsked(userId, time);
     },
   };
   const asks = createUsernameAsk({
@@ -135,12 +149,14 @@ function setup(options: { account?: Partial<AskAccount> | null; noteClosedAt?: D
     },
     now: () => now,
   });
-  return { asks, accounts, calls, setNow: (next: Date) => void (now = next) };
+  /** When the database says each account was last asked. */
+  const asked = async () => Object.fromEntries((await db.select().from(usernameAsks)).map((row) => [row.userId, row.askedAt]));
+  return { db, asks, asked, calls, setNow: (next: Date) => void (now = next) };
 }
 
 describe("the ask", () => {
   test("a caller that is no user is refused, and nothing is read or written", async () => {
-    const { asks, calls } = setup({});
+    const { asks, calls } = await setup({});
     for (const bad of [null, undefined, "", 7, {}]) {
       expect(await asks.getUsernameAsk(bad)).toMatchObject({ ok: false, error: { code: "invalid_user" } });
       expect(await asks.markUsernameAsked(bad)).toMatchObject({ ok: false, error: { code: "invalid_user" } });
@@ -149,35 +165,35 @@ describe("the ask", () => {
   });
 
   test("an account with a username gets none, after one read and nothing more", async () => {
-    const { asks, calls } = setup({ account: { hasUsername: true } });
+    const { asks, calls } = await setup({ account: { hasUsername: true } });
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: true, ask: null } });
     expect(calls).toEqual({ read: 1, markAsked: 0, noteClosedAt: 0, displayName: 0 });
   });
 
   test("an account that had the app before gets a reminder, with a username made from its name", async () => {
-    const { asks } = setup({});
+    const { asks } = await setup({});
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: { kind: "reminder", suggestion: "bramble_potts" } } });
   });
 
   test("a new account gets the setup step", async () => {
-    const { asks } = setup({ account: { createdAt: at("2026-12-19T23:59:00Z") } });
+    const { asks } = await setup({ account: { createdAt: at("2026-12-19T23:59:00Z") } });
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: { kind: "setup", suggestion: "bramble_potts" } } });
   });
 
   test("a name that gives no username gives no suggestion, and the ask still stands", async () => {
     for (const name of ["李", null]) {
-      const { asks } = setup({ name });
+      const { asks } = await setup({ name });
       expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: { kind: "reminder", suggestion: null } } });
     }
   });
 
   test("with nothing due, nothing is asked", async () => {
-    const { asks } = setup({ now: at("2026-12-03T00:00:00Z") });
+    const { asks } = await setup({ now: at("2026-12-03T00:00:00Z") });
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: null } });
   });
 
   test("a name that can't be read gives an empty field, never a lost ask", async () => {
-    const { asks } = setup({ name: new Error("the database is down") });
+    const { asks } = await setup({ name: new Error("the database is down") });
     const quiet = console.error;
     console.error = () => {};
     try {
@@ -188,24 +204,28 @@ describe("the ask", () => {
   });
 
   test("a note closed within the week holds the reminder back", async () => {
-    const { asks } = setup({ noteClosedAt: at("2026-12-19T00:00:00Z") });
+    const { asks } = await setup({ noteClosedAt: at("2026-12-19T00:00:00Z") });
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: null } });
   });
 
   test("recording an ask stops the next one for a week, on any device", async () => {
-    const { asks, accounts, setNow } = setup({});
+    const { asks, asked, setNow } = await setup({});
     expect(await asks.getUsernameAsk("user-a")).toMatchObject({ ok: true, value: { ask: { kind: "reminder" } } });
     expect(await asks.markUsernameAsked("user-a")).toEqual({ ok: true, value: null });
-    expect(accounts.get("user-a")?.askedAt).toEqual(at("2026-12-20T00:00:00Z"));
+    expect(await asked()).toEqual({ "user-a": at("2026-12-20T00:00:00Z"), "user-b": at("2026-12-19T12:00:00Z") });
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: null } });
     setNow(at("2026-12-26T23:59:59Z"));
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: null } });
     setNow(at("2026-12-27T00:00:00Z"));
     expect(await asks.getUsernameAsk("user-a")).toMatchObject({ ok: true, value: { ask: { kind: "reminder" } } });
+    // The reminder is recorded in its turn, over the earlier time.
+    await asks.markUsernameAsked("user-a");
+    expect((await asked())["user-a"]).toEqual(at("2026-12-27T00:00:00Z"));
+    expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: null } });
   });
 
   test("a skipped setup step is followed by a reminder a week later, never by the setup step again", async () => {
-    const { asks, setNow } = setup({ account: { createdAt: at("2026-12-19T23:59:00Z") } });
+    const { asks, setNow } = await setup({ account: { createdAt: at("2026-12-19T23:59:00Z") } });
     expect(await asks.getUsernameAsk("user-a")).toMatchObject({ ok: true, value: { ask: { kind: "setup" } } });
     await asks.markUsernameAsked("user-a");
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: false, ask: null } });
@@ -214,18 +234,25 @@ describe("the ask", () => {
   });
 
   test("once a username is set, nothing is due however old the last ask", async () => {
-    const { asks, accounts, setNow } = setup({});
+    const { db, asks, setNow } = await setup({});
     await asks.markUsernameAsked("user-a");
-    accounts.set("user-a", { ...accounts.get("user-a")!, hasUsername: true });
+    await db.insert(usernames).values({ userId: "user-a", username: "spud" });
     setNow(at("2027-06-01T00:00:00Z"));
     expect(await asks.getUsernameAsk("user-a")).toEqual({ ok: true, value: { hasUsername: true, ask: null } });
   });
 
   test("a user id with no account is unknown_user, and nothing is recorded", async () => {
-    const { asks, accounts } = setup({ account: null });
+    const { asks, asked } = await setup({ account: null });
     expect(await asks.getUsernameAsk("ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
     expect(await asks.markUsernameAsked("ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
-    expect(accounts.size).toBe(0);
+    expect(Object.keys(await asked())).toEqual(["user-b"]);
+  });
+
+  test("deleting the account takes the record of its ask", async () => {
+    const { db, asks, asked } = await setup({});
+    await asks.markUsernameAsked("user-a");
+    await db.delete(users).where(eq(users.id, "user-a"));
+    expect(Object.keys(await asked())).toEqual(["user-b"]);
   });
 });
 
