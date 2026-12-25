@@ -33,7 +33,7 @@ import { startTitleChange } from "../library-changes";
 import { noteTitleChangeElsewhere } from "../lists/shown";
 import { addPage, afterRefusal, afterUndo, deckInputChange, dropTitles, emptyQueue, forgetTitle } from "@/core/deck-queue";
 import { keepOutAfterUndo, needsMore, queuedTitles, refreshQueue, removeCard, restartCursor } from "@/core/deck-queue";
-import { resumeQueue, returnToFront, queueStop, startAgain, withShuffleSeed, titleKey, type DeckQueue } from "@/core/deck-queue";
+import { resumeQueue, returnToFront, queueStop, startAgain, withShuffleSeed, type DeckQueue } from "@/core/deck-queue";
 import { readDeckResponse } from "@/core/deck-queue/card-shape";
 import { MAX_HIDDEN_CHECK } from "@/core/deck-service/constants";
 import type { DeckPage, DeckPageCard } from "@/core/deck-service/types";
@@ -48,7 +48,7 @@ import {
 import type { SaveWait } from "@/core/bounded-saves";
 import type { DeckSortContext, UndoInput } from "@/core/library";
 import { latestSave } from "@/core/latest-save";
-import { toTitleId } from "@/core/title-id";
+import { formatTitleKey, toTitleId } from "@/core/title-id";
 import { deckUndoVerdict, undoAfterFailedSort, undoAfterFailedUndo } from "@/core/undo-offer";
 import { newWriteId } from "@/core/write-id";
 import type { ChoiceSaveResult } from "@/app/api/deck/choice/route";
@@ -95,6 +95,17 @@ const DONE_LABEL: Record<SortKind, string> = {
   seen: "Marked as seen",
 };
 
+/**
+ * The words of an Undo brought back because the tap after it failed: they name its title, since the card on screen and
+ * the error beside it are about the other one (issue 179).
+ */
+const BROUGHT_BACK_LABEL: Record<SortKind, (title: string) => string> = {
+  pass: (title) => `Passed ${title}`,
+  skip: (title) => `Skipped ${title} for now`,
+  watchlist: (title) => `Added ${title} to Watchlist`,
+  seen: (title) => `Marked ${title} as seen`,
+};
+
 /** The confirmation of the sort an Undo is on offer for, with its Undo: the last sort, or the one before it when the last one failed. */
 export interface Toast {
   id: number;
@@ -120,8 +131,9 @@ type SortResult =
 interface LastSort {
   /** Its toast's id. A toast put back after a later sort failed gets a new one. */
   id: number;
+  kind: SortKind;
   card: DeckPageCard;
-  /** The toast's words, to show again if a later sort fails. */
+  /** The toast's words, to show again if its Undo fails. */
   message: string;
   /**
    * The id the sort was sent with, which its Undo names (issue 338). Null for Seen it, whose toast shows only once
@@ -216,6 +228,8 @@ let gateRecheck = false;
 const reloadHolders = new Set<ReloadHolder>();
 /** A signed-out answer came while the reload was held. The reload runs when the hold ends. */
 let reloadPending = false;
+/** The newest notice or toast id when the Seen it sheet last opened. A notice with a later id came up under the sheet. */
+let lastIdBeforeSheet = 0;
 let lastSort: LastSort | null = null;
 /** Bumped when the Undo window ends (dropUndo), so an Undo that fails after that is not offered again. */
 let undoWindow = 0;
@@ -229,10 +243,12 @@ const saving = new Map<string, number>();
 /** The title an Undo is restoring, until the server confirms. A check on return must not drop it. */
 let undoingKey: string | null = null;
 /**
- * While a sorted-elsewhere check is on its way: the titles sorted or undone
- * here meanwhile, which its answer leaves alone. Null when none is.
+ * The sorted-elsewhere checks on their way: for each, the titles sorted or
+ * undone here since it was sent, which its answer leaves alone.
  */
-let touchedDuringCheck: Set<string> | null = null;
+const checks = new Set<Set<string>>();
+/** Counts returns to a kept deck, so a page asked for before one is checked when it lands (fill, issue 55). */
+let returns = 0;
 const preloaded = new Set<string>();
 const listeners = new Set<() => void>();
 
@@ -317,6 +333,7 @@ function recheckKept() {
     gateRecheck = true;
     set({ queue: restartCursor(state.queue) });
   } else {
+    returns++;
     void dropSortedElsewhere();
   }
 }
@@ -325,9 +342,10 @@ function recheckKept() {
  * Asks the server which queued titles were sorted since they were dealt (in
  * Search, Lists, or on another device) and drops them, the card on screen
  * included (core's dropTitles, VISION invariant 3). One small request per
- * return to the tab, no deck refetch. One at a time: a return while a check
- * is on its way (or React's development double mount) relies on that check.
- * If it fails, the deck keeps its cards: the next return asks again.
+ * return to the tab, no deck refetch, and not throttled: a return is when a
+ * title may have been sorted elsewhere, so a skipped check could leave one on
+ * screen. Checks may overlap (a return while one is out): each drops what it
+ * finds. If it fails, the deck keeps its cards: the next return asks again.
  *
  * The answer may predate a change made here, so a local change wins: a title
  * touched (see touch) after the check was sent stays put, and so does a title
@@ -335,12 +353,11 @@ function recheckKept() {
  * Undo restores it).
  */
 async function dropSortedElsewhere() {
-  if (touchedDuringCheck) return;
   const titles = queuedTitles(state.queue, MAX_HIDDEN_CHECK);
   if (titles.length === 0) return;
   const gen = generation;
   const touched = new Set<string>();
-  touchedDuringCheck = touched;
+  checks.add(touched);
   let body: HiddenResponse;
   try {
     const res = await fetch("/api/deck/hidden", {
@@ -355,11 +372,11 @@ async function dropSortedElsewhere() {
   } catch {
     return;
   } finally {
-    touchedDuringCheck = null;
+    checks.delete(touched);
   }
   if (!body.ok || gen !== generation) return;
   const keep = undoingKey ? [...touched, undoingKey] : touched;
-  const queue = dropTitles(state.queue, body.hidden.map(titleKey), keep);
+  const queue = dropTitles(state.queue, body.hidden.map(formatTitleKey), keep);
   if (queue === state.queue) return;
   set({ queue });
   preload();
@@ -372,7 +389,7 @@ async function dropSortedElsewhere() {
  * alone, since its answer may predate the change. Every such change calls it.
  */
 function touch(key: string) {
-  touchedDuringCheck?.add(key);
+  for (const touched of checks) touched.add(key);
 }
 
 /** The choice the profile is known to hold. A failed save rolls back to it. */
@@ -622,6 +639,7 @@ async function fill() {
       if (state.queue.shuffleSeed === null) set({ queue: withShuffleSeed(state.queue, newShuffleSeed) });
       const epoch = fetchEpoch;
       const askedMode = state.choice.mode;
+      const askedAt = returns;
       const body = await fetchPage(state.queue, state.choice);
       if (epoch !== fetchEpoch) {
         restarted = false;
@@ -653,6 +671,8 @@ async function fill() {
       for (const card of body.page.cards) dealtInMode.set(card, askedMode);
       set({ gate: null, queue: addPage(state.queue, body.page), failed: false });
       preload();
+      // The app came back while this page was on its way, so it may hold a title sorted elsewhere before that.
+      if (askedAt !== returns) void dropSortedElsewhere();
     }
   } catch (err) {
     // An unexpected throw shows the error with Try again, not an endless skeleton. (A malformed card no longer
@@ -691,6 +711,7 @@ export function holdReload(held: boolean, by: ReloadHolder = "seen") {
   if (held) reloadHolders.add(by);
   else reloadHolders.delete(by);
   const seenOpen = reloadHolders.has("seen");
+  if (seenOpen && !state.sheetOpen) lastIdBeforeSheet = nextId;
   if (state.sheetOpen !== seenOpen) set({ sheetOpen: seenOpen });
   if (reloadHolders.size > 0 || !reloadPending) return;
   reloadPending = false;
@@ -748,6 +769,7 @@ function offerAfterFailedSort(failed: LastSort) {
   else if (after.kind === "forget") after.from.displaced = null;
   else if (after.kind === "offer") {
     lastSort = after.undo;
+    after.undo.message = BROUGHT_BACK_LABEL[after.undo.kind](after.undo.card.title);
     // The new toast's id, so the toast running out ends this Undo too (dismissToast).
     after.undo.id = showToast(after.undo.message);
   }
@@ -764,16 +786,20 @@ export function dismissNotice(id: number) {
   if (state.notice?.id === id) set({ notice: null });
 }
 
-/** A sort was made: the previous error is old news. Its toast offers Undo. `writeId` is null for Seen it, already saved. */
+/**
+ * A sort was made: the previous error is old news, unless it came up under the Seen it sheet this sort was made in,
+ * where nobody has seen it yet (issue 41). Its toast offers Undo. `writeId` is null for Seen it, already saved.
+ */
 function sorted(kind: SortKind, card: DeckPageCard, pending: Promise<SortResult>, writeId: string | null): LastSort {
-  set({ notice: null, sorts: state.sorts + 1 });
+  const unseen = kind === "seen" && state.notice !== null && state.notice.id > lastIdBeforeSheet;
+  set({ notice: unseen ? state.notice : null, sorts: state.sorts + 1 });
   // The Undo still on offer, if any. It comes back if this sort's save fails (core's undoAfterFailedSort). One sort
   // deep: it no longer brings back the one it replaced.
   const displaced = lastSort;
   if (displaced) displaced.displaced = null;
   const message = DONE_LABEL[kind];
   const id = showToast(message);
-  const sort: LastSort = { id, card, message, writeId, pending, live: { undoTapped: false }, displaced };
+  const sort: LastSort = { id, kind, card, message, writeId, pending, live: { undoTapped: false }, displaced };
   lastSort = sort;
   void pending.then((result) => {
     sort.live.settled = result;
@@ -804,17 +830,18 @@ function startDeckTitleChange(ref: TitleId): () => void {
  * Pass, Skip, or Watchlist. The next card shows at once and the write runs
  * behind it. If the write fails, the card comes back on top with an error
  * notice, and the Undo of the sort before it is offered again if this tap
- * replaced it (issue 44). If the settings changed meanwhile, the card's streaming data is
- * stale, so the deck deals it again later with fresh data instead. If the
- * title was put on a list, or skipped, elsewhere while the card was on
- * screen, core refuses (issues 74 and 83): the card stays gone and a notice
- * says where the title is. Once its Undo is tapped, any other failure says
- * nothing: the card is back, as asked.
+ * replaced it (issue 44). If the settings changed meanwhile, the card's
+ * streaming data is stale, so the deck starts its deal again, which brings the
+ * title back with fresh data if the deck still holds it. If the title was put
+ * on a list, or skipped, elsewhere while the card was on screen, core refuses
+ * (issues 74 and 83): the card stays gone and a notice says where the title
+ * is. Once its Undo is tapped, any other failure says nothing: the card is
+ * back, as asked.
  */
 export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
   const gen = generation;
   const settingsKey = state.settingsKey;
-  const key = titleKey(card);
+  const key = formatTitleKey(card);
   // Made at the tap, and never kept past the page, so neither the sort nor its Undo is sent days later (core's
   // WRITE_ID_TTL_DAYS). A tap made again after a failure is a new tap, with a new id.
   const writeId = newWriteId();
@@ -865,6 +892,8 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
         set({ queue: returnToFront(state.queue, card) });
         showNotice(result.error);
       } else {
+        // A page on its way was asked for before the restart, so it is thrown away.
+        fetchEpoch++;
         set({ queue: forgetTitle(state.queue, card) });
         showNotice(`${result.error.replace(/\.$/, "")}: ${card.title}.`);
         void fill();
@@ -911,7 +940,7 @@ export async function markCardSeen(
     `deck ${save.signature}`,
     (wait) => saveCardSeen(card, save, wait),
     (error) => {
-      if (error !== null && gen === generation) showNotice(error);
+      if (error !== null && gen === generation) lateSeenFailure = { key: save.key, notice: showNotice(error) };
       onLate?.(error);
     },
     save.key,
@@ -921,11 +950,16 @@ export async function markCardSeen(
 
 /** The saves of the Seen it sheet last saved from. `opened` stands for one opening of the sheet. */
 let seenSaves: { opened: object; sheet: SheetSaves<DeckActionResult> } | null = null;
+/**
+ * The last notice of a Seen it save that failed after its wait ran out, and its title (formatTitleKey). It goes once a
+ * save of that title lands, from the same opening of the sheet or a later one. One is enough: one notice shows at a time.
+ */
+let lateSeenFailure: { key: string; notice: number } | null = null;
 
 /** Sends a Seen it save and handles its answer, whenever it comes. Resolves to the error, or null once saved. */
 async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult>, wait: SaveWait): Promise<string | null> {
   const gen = generation;
-  const key = titleKey(card);
+  const key = formatTitleKey(card);
   touch(key);
   const finishChange = startDeckTitleChange(toTitleId(card));
   // No answer at all, after the sheet said so (`wait.slow`): the save may have landed, so the words don't say it failed.
@@ -944,6 +978,7 @@ async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult
     return result.error;
   }
   preload();
+  if (lateSeenFailure?.key === key) dismissNotice(lateSeenFailure.notice);
   sorted("seen", card, Promise.resolve(result), null).live.settled = result;
   return null;
 }
@@ -966,7 +1001,7 @@ export async function undoLastSort() {
   lastSort = null;
   sort.live.undoTapped = true;
   clearTimeout(toastTimer);
-  const key = titleKey(sort.card);
+  const key = formatTitleKey(sort.card);
   touch(key);
   undoingKey = key;
   const settled = sort.live.settled;
@@ -1045,7 +1080,7 @@ export async function undoLastSort() {
  */
 async function undoneLate(sort: LastSort, late: DeckActionResult | null, shown: { notice?: number; again?: LastSort }, gen: number) {
   if (gen !== generation || late === null) return;
-  touch(titleKey(sort.card));
+  touch(formatTitleKey(sort.card));
   const verdict = await pairVerdict(sort, late, gen, undoWindow);
   if (verdict === null) return;
   if (verdict !== "undone" && verdict !== "nothing_written") {
@@ -1073,6 +1108,3 @@ async function pairVerdict(sort: LastSort, undo: DeckActionResult | null, gen: n
   const later = deckUndoVerdict(undo, await sort.pending);
   return gen === generation && state.sorts === sortsAtAsk && undoWindow === window ? later : null;
 }
-
-/** For keys and comparisons in components. */
-export { titleKey };

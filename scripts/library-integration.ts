@@ -2230,7 +2230,10 @@ try {
       // A settings change keeps the choice, and the choice keeps the settings.
       unwrap(await lib.updateUserSettings(D, { providerIds: [8] }));
       assert.deepEqual(unwrap(await lib.getDeckChoice(D)), saved);
-      assert.deepEqual(unwrap(await lib.getUserSettings(D)).providerIds, [8]);
+      // One read gives both (Discover's page).
+      const both = unwrap(await lib.getUserSettings(D));
+      assert.deepEqual(both.providerIds, [8]);
+      assert.deepEqual(both.deckChoice, saved);
       const bad = await lib.saveDeckChoice(D, { mode: "box_office", filters: {} });
       assert.equal(!bad.ok && bad.error.code, "invalid_settings");
       assert.deepEqual(unwrap(await lib.getDeckChoice(D)), saved);

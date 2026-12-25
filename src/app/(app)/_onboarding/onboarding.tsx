@@ -13,7 +13,8 @@ import {
   type HintPlacement,
 } from "@/core/onboarding/placement";
 import { HINTS, hintToShow, isNewSort, type Hint } from "@/core/onboarding/rules";
-import { titleKey, useDeck, viewOf } from "../_deck/store";
+import { formatTitleKey } from "@/core/title-id";
+import { useDeck, viewOf } from "../_deck/store";
 import { useInstallState } from "../_install/store";
 import { layerPending, useLayerGate } from "../_shell/layer-gate";
 import { useWhatsNew } from "../_whats-new/store";
@@ -64,7 +65,7 @@ export function Onboarding({ userId, isNew }: { userId: string; isNew: boolean }
     hintWasOnScreen.current = onScreen;
   });
   if (!hint || !state.progress || !onScreen || view.kind !== "card") return null;
-  return <HintLayer hint={hint} index={state.progress.hint} measureKey={`${titleKey(view.card)}:${state.progress.hint}`} />;
+  return <HintLayer hint={hint} index={state.progress.hint} measureKey={`${formatTitleKey(view.card)}:${state.progress.hint}`} />;
 }
 
 /** The four-button row's inner width: the screen's side padding (globals.css) taken off each side. */

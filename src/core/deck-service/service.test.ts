@@ -238,6 +238,15 @@ describe("getDeck: paging", () => {
     expect(next.value.kind === "cards" && next.value.nextCursor).toBeNull();
   });
 
+  test("a cursor saved before a list got shorter (a new floor, issue 131) ends that list and repeats nothing", async () => {
+    const request = { mode: "popular" as const, filters: { mediaTypes: ["movie" as const] } };
+    const { page } = await deck(world({ lists: { "popular:movie": [range("movie", 1, 20), range("movie", 21, 20)] } }), request);
+    const { service, calls } = fakeService(world({ lists: { "popular:movie": [range("movie", 1, 20)] } }));
+    const next = await service.getDeck(USER, { ...request, cursor: (page as { nextCursor: string }).nextCursor });
+    expect(next).toMatchObject({ ok: true, value: { kind: "cards", cards: [], nextCursor: null } });
+    expect(calls.lists.map((c) => c.page)).toEqual([2]);
+  });
+
   test("a call after one that ended at a page's end does not need that page again, so its failure costs nothing (issue 36)", async () => {
     const w = world({ lists: { "popular:movie": [range("movie", 1, 20), range("movie", 21, 20), range("movie", 41, 20)] } });
     const request = { mode: "popular" as const, filters: { mediaTypes: ["movie" as const] } };
