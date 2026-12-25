@@ -830,12 +830,13 @@ function startDeckTitleChange(ref: TitleId): () => void {
  * Pass, Skip, or Watchlist. The next card shows at once and the write runs
  * behind it. If the write fails, the card comes back on top with an error
  * notice, and the Undo of the sort before it is offered again if this tap
- * replaced it (issue 44). If the settings changed meanwhile, the card's streaming data is
- * stale, so the deck starts its deal again, which brings the title back with
- * fresh data if the deck still holds it. If the title was put on a list, or skipped, elsewhere while the card was on
- * screen, core refuses (issues 74 and 83): the card stays gone and a notice
- * says where the title is. Once its Undo is tapped, any other failure says
- * nothing: the card is back, as asked.
+ * replaced it (issue 44). If the settings changed meanwhile, the card's
+ * streaming data is stale, so the deck starts its deal again, which brings the
+ * title back with fresh data if the deck still holds it. If the title was put
+ * on a list, or skipped, elsewhere while the card was on screen, core refuses
+ * (issues 74 and 83): the card stays gone and a notice says where the title
+ * is. Once its Undo is tapped, any other failure says nothing: the card is
+ * back, as asked.
  */
 export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
   const gen = generation;
