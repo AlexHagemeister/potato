@@ -23,7 +23,8 @@
 //     user row, core/account/delete.ts).
 //
 // createFeedback binds the rules to a flag check, a store, and the version.
-// The app binds the real ones in index.ts. Tests bind them in memory.
+// The app binds the real ones in index.ts. Tests bind the same store to a
+// throwaway database (src/db/test-database.ts).
 import { fail, ok, validateUserId, type Result } from "../result";
 import { checkFeedbackText, FEEDBACK_PER_DAY, feedbackSource, screenPath, type FeedbackSource } from "./rule";
 

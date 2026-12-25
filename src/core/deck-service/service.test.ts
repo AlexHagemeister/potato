@@ -680,6 +680,99 @@ describe("getDeck: failures", () => {
     expect(dealt).not.toContain("movie:7");
   });
 
+  /** Pages through to the deck's end, or until a call throws. */
+  async function drain(service: ReturnType<typeof fakeService>["service"], request: DeckRequest, cursor: string | null = null) {
+    const cards: string[] = [];
+    for (let calls = 0; calls < 60; calls++) {
+      const result = await service.getDeck(USER, { ...request, cursor }).catch((error: Error) => ({ ok: false as const, error }));
+      if (!result.ok) return { cards, cursor, error: result.error as Error };
+      if (result.value.kind !== "cards") throw new Error("expected cards");
+      cards.push(...keysOf(result.value.cards));
+      if (result.value.nextCursor === null) return { cards, cursor: null, error: null };
+      expect(result.value.nextCursor).not.toBe(cursor!);
+      cursor = result.value.nextCursor;
+    }
+    throw new Error("the deck never ended");
+  }
+
+  test("TMDB down on a sparse deck is an outage, not the deck's end: it throws, and every title comes once TMDB is back (issue 36)", async () => {
+    // Every other page is empty, so a call takes one or two titles, under the floor that marks an outage by itself.
+    const titles = range("movie", 1, 6);
+    const w = world({ lists: { "popular:movie": titles.flatMap((s) => [[s], []]) } });
+    const { service, calls } = fakeService(w);
+    const first = await service.getDeck(USER, moviesOnly);
+    if (!first.ok || first.value.kind !== "cards") throw new Error("expected cards");
+    expect(calls.answering).toBe(0);
+    w.tmdbDown = true;
+    const down = await drain(service, moviesOnly, first.value.nextCursor);
+    expect(down.error?.message).toMatch(/TMDB details lookups failed/);
+    expect(down.cursor).toBe(first.value.nextCursor);
+    expect(calls.answering).toBe(1);
+    w.tmdbDown = false;
+    const healed = await drain(service, moviesOnly, down.cursor);
+    expect([...keysOf(first.value.cards), ...healed.cards]).toEqual(titles.map(formatTitleKey));
+  });
+
+  test("on my services, TMDB down with only the availability of the last titles missing is an outage too (issue 36)", async () => {
+    const w = world({ settings: { country: "US", providerIds: [8] }, lists: { "popular:movie": [range("movie", 1, 2)] } });
+    for (const s of range("movie", 1, 2)) w.details[formatTitleKey(s)] = detailsFor(s, { providersByCountry: null });
+    w.silent = true;
+    const { service } = fakeService(w);
+    const mine = { ...moviesOnly, filters: { ...moviesOnly.filters, onMyServices: true } };
+    await expect(service.getDeck(USER, mine)).rejects.toThrow(/unknown for 2 of 2 titles/);
+  });
+
+  test("the outage check is asked at most once per call, and never when most lookups answered", async () => {
+    const w = world({ lists: { "popular:movie": [range("movie", 1, 20), range("movie", 21, 20), range("movie", 41, 1)] } });
+    w.failingDetails = new Set(["movie:1", "movie:2", "movie:41"]);
+    const { service, calls } = fakeService(w);
+    await drain(service, moviesOnly);
+    expect(calls.answering).toBe(1); // For movie:41 alone.
+  });
+
+  describe("IMDb ratings unavailable: titles gated on votes are held back, not judged by TMDB's votes (issue 36)", () => {
+    // Plenty of IMDb votes but few on TMDB: TMDB's own thresholds would refuse these.
+    const top = range("movie", 101, 30, { tmdbVoteCount: 800, tmdbVoteAverage: 6 });
+    const cuts = range("movie", 201, 30, { tmdbVoteCount: 5000 });
+    const popular = range("movie", 1, 30);
+    const split = (list: typeof top) => [list.slice(0, 20), list.slice(20)];
+    function gatedWorld(): FakeWorld {
+      const w = world({ lists: { "popular:movie": split(popular), "top_rated:movie": split(top), "deep_cuts:movie": split(cuts) } });
+      for (const s of top) w.ratings.set(detailsFor(s).imdbId!, { rating: 8, votes: 30_000 });
+      for (const s of cuts) w.ratings.set(detailsFor(s).imdbId!, { rating: 8, votes: 5_000 });
+      return w;
+    }
+
+    for (const [mode, titles] of [["top_rated", top], ["deep_cuts", cuts]] as const) {
+      test(`${mode}: it throws, and the same cursor deals every title once ratings are back`, async () => {
+        const w = gatedWorld();
+        const { service } = fakeService(w);
+        const request = { mode, filters: { mediaTypes: ["movie" as const] } };
+        const first = await service.getDeck(USER, request);
+        if (!first.ok || first.value.kind !== "cards") throw new Error("expected cards");
+        w.ratingsThrow = true;
+        const down = await drain(service, request, first.value.nextCursor);
+        expect(down.error?.message).toMatch(/IMDb ratings are unavailable/);
+        w.ratingsThrow = false;
+        const healed = await drain(service, request, down.cursor);
+        expect([...keysOf(first.value.cards), ...healed.cards].sort()).toEqual(titles.map(formatTitleKey).sort());
+      });
+    }
+
+    test("blend: the other pools deal on, then it throws, and the held titles all come once ratings are back", async () => {
+      const w = { ...gatedWorld(), ratingsThrow: true };
+      const { service } = fakeService(w);
+      const request = { filters: { mediaTypes: ["movie" as const] } };
+      const down = await drain(service, request);
+      expect(down.cards.sort()).toEqual(popular.map(formatTitleKey).sort());
+      expect(down.error?.message).toMatch(/IMDb ratings are unavailable/);
+      w.ratingsThrow = false;
+      const healed = await drain(service, request, down.cursor);
+      expect(healed.error).toBeNull();
+      expect(healed.cards.sort()).toEqual([...top, ...cuts].map(formatTitleKey).sort());
+    });
+  });
+
   test("an empty IMDb ratings table (no daily load yet) reads as unavailable, never as no rating", async () => {
     const w = world({ lists: { "popular:movie": [range("movie", 1, 3)] }, ratings: new Map() });
     const { page } = await deck(w, { mode: "popular", filters: { mediaTypes: ["movie"] } });

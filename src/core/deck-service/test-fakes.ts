@@ -70,6 +70,10 @@ export interface FakeWorld {
    */
   refusedLists?: Set<string>;
   refusedDetails?: Set<string>;
+  /** TMDB is down: every details lookup throws, and it does not answer the outage check. Lists still come from the cache. */
+  tmdbDown?: boolean;
+  /** Only the outage check goes unanswered: TMDB is down, and the titles' details come from the cache. */
+  silent?: boolean;
   ratings: Map<string, ImdbRating>;
   ratingsThrow?: boolean;
   /** IMDb IDs that fail any ratings lookup asking for them. */
@@ -118,6 +122,8 @@ export function world(overrides: Partial<FakeWorld> = {}): FakeWorld {
 export interface Calls {
   lists: { stream: string; page: number; filters: unknown }[];
   details: string[];
+  /** How often the service asked whether TMDB answers at all. */
+  answering: number;
   seeds: { mediaTypes: readonly MediaType[]; limit: number }[];
   stats: DeckStats[];
   ratingLookups: number;
@@ -132,6 +138,7 @@ export function fakeService(w: FakeWorld) {
   const calls: Calls = {
     lists: [],
     details: [],
+    answering: 0,
     seeds: [],
     stats: [],
     ratingLookups: 0,
@@ -156,7 +163,7 @@ export function fakeService(w: FakeWorld) {
   const getTitleDetails: DeckTmdb["getTitleDetails"] = async (mediaType, tmdbId) => {
     const key = formatTitleKey({ mediaType, tmdbId });
     calls.details.push(key);
-    if (w.failingDetails?.has(key)) throw new Error(`TMDB down for ${key}`);
+    if (w.tmdbDown || w.failingDetails?.has(key)) throw new Error(`TMDB down for ${key}`);
     if (w.refusedDetails?.has(key)) throw new TmdbError(`TMDB 400 for ${key}`, 400, key);
     if (key in w.details) return w.details[key];
     const s = known.get(key);
@@ -165,6 +172,10 @@ export function fakeService(w: FakeWorld) {
 
   const tmdb: DeckTmdb = {
     getTitleDetails,
+    isAnswering: async () => {
+      calls.answering++;
+      return !w.tmdbDown && !w.silent;
+    },
     // Per title through the fake above, so each title still counts as one details lookup.
     getTitleDetailsMany: async (ids) => {
       const out: Awaited<ReturnType<DeckTmdb["getTitleDetailsMany"]>> = new Map();
@@ -226,6 +237,7 @@ export function fakeService(w: FakeWorld) {
     getUserTasteRows: async () => ok(r.rows),
     tmdb: {
       getTitleDetailsMany: tmdb.getTitleDetailsMany,
+      isAnswering: tmdb.isAnswering,
       titleFacts: async (ids: readonly TitleId[]) => {
         calls.ranked.facts.push(ids.map(formatTitleKey));
         const found = new Map<string, StoredFacts>();

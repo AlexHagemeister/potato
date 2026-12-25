@@ -45,6 +45,7 @@ export function createBenchDeck(client: TmdbClient, collectionOf: CollectionOf) 
     discover: client.discover,
     recommendations: client.recommendations,
     getTitleDetails: client.getTitleDetails,
+    isAnswering: client.isAnswering,
     async getTitleDetailsMany(ids) {
       const out = new Map<string, { ok: true; value: TitleDetails | null }>();
       for (const id of ids) out.set(formatTitleKey(id), { ok: true, value: synthesize(id as TitleSummary, collectionOf) });

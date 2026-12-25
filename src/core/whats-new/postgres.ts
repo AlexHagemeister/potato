@@ -1,15 +1,16 @@
 // The What's-new store on Postgres: the one owner of the whats_new_seen table.
 
 import { eq, max } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { getDb, type Db } from "@/db/client";
 import { users, whatsNewSeen } from "@/db/schema";
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from "../pg-error";
 import type { WhatsNewStore } from "./whats-new";
 
-export const postgresWhatsNewStore: WhatsNewStore = {
+/** The What's-new store on the database `db` gives. Tests give their own (src/db/test-database.ts). */
+export const createPostgresWhatsNewStore = (db: () => Db): WhatsNewStore => ({
   async read(userId) {
     // One statement: the account's creation time, with a row per closed note.
-    const rows = await getDb()
+    const rows = await db()
       .select({ createdAt: users.createdAt, noteId: whatsNewSeen.noteId })
       .from(users)
       .leftJoin(whatsNewSeen, eq(whatsNewSeen.userId, users.id))
@@ -24,7 +25,7 @@ export const postgresWhatsNewStore: WhatsNewStore = {
     try {
       // A note already on record hits the primary key and is left as it was,
       // so two closes at the same moment (two devices) both succeed.
-      await getDb()
+      await db()
         .insert(whatsNewSeen)
         .values(noteIds.map((noteId) => ({ userId, noteId })))
         .onConflictDoNothing();
@@ -34,7 +35,9 @@ export const postgresWhatsNewStore: WhatsNewStore = {
       throw error;
     }
   },
-};
+});
+
+export const postgresWhatsNewStore = createPostgresWhatsNewStore(getDb);
 
 /**
  * When this user last closed What's new, or null when they never have. For

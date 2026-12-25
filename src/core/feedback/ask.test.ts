@@ -1,6 +1,17 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { feedbackAsks, titleStatus, users } from "@/db/schema";
+import { emptyDatabase } from "@/db/test-database";
 import { ASK_EVERY_DAYS, askDueByTime, askOnThisStart, createFeedbackAsk, MIN_SORTED_TITLES, type FeedbackAskStore } from "./ask";
+import { createPostgresFeedbackAskStore } from "./ask-postgres";
 import { feedbackAskShows, type FeedbackAskScreen } from "./ask-show";
+
+// The ask runs on the real store (ask-postgres.ts) and a real Postgres in this process (src/db/test-database.ts), since
+// the once-a-week claim lives in its SQL. Two claims at the same moment are checked by
+// scripts/feedback-ask-integration.ts.
+
+beforeAll(emptyDatabase, 60_000);
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date("2026-12-04T12:00:00Z");
@@ -39,33 +50,43 @@ describe("askOnThisStart", () => {
   });
 });
 
-function memoryStore(accounts: Record<string, { createdAt: Date; askedAt: Date | null; sorted: number }>) {
+interface Account {
+  createdAt: Date;
+  askedAt: Date | null;
+  sorted: number;
+}
+
+const SORTS = [{ status: "watchlist" }, { status: "passed" }, { status: "seen", rating: 8 }, { status: "skipped", skipUntil: NOW }] as const;
+
+/** The store on an empty database with these accounts in it, each with this many title rows. `counted`: whose rows were counted. */
+async function storeWith(accounts: Record<string, Account>) {
+  const db = await emptyDatabase();
+  for (const [id, a] of Object.entries(accounts)) {
+    await db.insert(users).values({ id, name: id, email: `${id}@example.com`, createdAt: a.createdAt });
+    if (a.askedAt) await db.insert(feedbackAsks).values({ userId: id, askedAt: a.askedAt });
+    // Every status in turn: a title counts whichever list it is on, Skipped too.
+    const titles = Array.from({ length: a.sorted }, (_, i) => ({ userId: id, mediaType: "movie", tmdbId: i + 1, ...SORTS[i % SORTS.length] }) as const);
+    if (titles.length > 0) await db.insert(titleStatus).values(titles);
+  }
   const counted: string[] = [];
+  const real = createPostgresFeedbackAskStore(() => db);
   const store: FeedbackAskStore = {
-    async read(userId) {
-      const a = accounts[userId];
-      return a ? { createdAt: a.createdAt, askedAt: a.askedAt } : null;
-    },
+    ...real,
     async hasSorted(userId, atLeast) {
       counted.push(userId);
-      return (accounts[userId]?.sorted ?? 0) >= atLeast;
-    },
-    async claimAsk(userId, at, everyDays) {
-      const a = accounts[userId];
-      if (!a) return "unknown_user";
-      if (a.askedAt && at.getTime() - a.askedAt.getTime() < everyDays * DAY) return "too_soon";
-      a.askedAt = at;
-      return "claimed";
+      return real.hasSorted(userId, atLeast);
     },
   };
-  return { store, counted };
+  return { db, store, counted };
 }
+
+const askedAt = async (db: Db, id: string) => (await db.select().from(feedbackAsks).where(eq(feedbackAsks.userId, id)))[0]?.askedAt;
 
 describe("createFeedbackAsk", () => {
   const old = ago(30 * DAY);
 
   test("due only once the account has sorted MIN_SORTED_TITLES titles", async () => {
-    const { store } = memoryStore({
+    const { store } = await storeWith({
       few: { createdAt: old, askedAt: null, sorted: MIN_SORTED_TITLES - 1 },
       enough: { createdAt: old, askedAt: null, sorted: MIN_SORTED_TITLES },
     });
@@ -75,7 +96,7 @@ describe("createFeedbackAsk", () => {
   });
 
   test("does not count titles when the time rule already says no", async () => {
-    const { store, counted } = memoryStore({
+    const { store, counted } = await storeWith({
       fresh: { createdAt: ago(DAY), askedAt: null, sorted: 50 },
       recent: { createdAt: old, askedAt: ago(DAY), sorted: 50 },
     });
@@ -87,7 +108,7 @@ describe("createFeedbackAsk", () => {
 
   test("being asked starts the week: not due again until it has passed", async () => {
     let now = NOW;
-    const { store } = memoryStore({ u: { createdAt: old, askedAt: null, sorted: 20 } });
+    const { store } = await storeWith({ u: { createdAt: old, askedAt: null, sorted: 20 } });
     const asks = createFeedbackAsk({ store, now: () => now });
     expect(await asks.getFeedbackAsk("u")).toEqual({ ok: true, value: { due: true } });
     expect(await asks.claimFeedbackAsk("u")).toEqual({ ok: true, value: { counts: true } });
@@ -100,19 +121,42 @@ describe("createFeedbackAsk", () => {
 
   test("a claim within the week of the last does not count, and does not move it", async () => {
     let now = NOW;
-    const accounts = { u: { createdAt: old, askedAt: null as Date | null, sorted: 20 } };
-    const { store } = memoryStore(accounts);
+    const { db, store } = await storeWith({ u: { createdAt: old, askedAt: null, sorted: 20 } });
     const asks = createFeedbackAsk({ store, now: () => now });
     expect(await asks.claimFeedbackAsk("u")).toEqual({ ok: true, value: { counts: true } });
-    now = new Date(NOW.getTime() + 3 * DAY);
-    expect(await asks.claimFeedbackAsk("u")).toEqual({ ok: true, value: { counts: false } });
-    expect(accounts.u.askedAt).toEqual(NOW);
+    // To the millisecond before the week is up.
+    for (const later of [3 * DAY, 7 * DAY - 1]) {
+      now = new Date(NOW.getTime() + later);
+      expect(await asks.claimFeedbackAsk("u")).toEqual({ ok: true, value: { counts: false } });
+      expect(await askedAt(db, "u")).toEqual(NOW);
+    }
     now = new Date(NOW.getTime() + 7 * DAY);
     expect(await asks.claimFeedbackAsk("u")).toEqual({ ok: true, value: { counts: true } });
+    expect(await askedAt(db, "u")).toEqual(now);
+  });
+
+  test("one account's ask and titles say nothing about another's", async () => {
+    const { store } = await storeWith({
+      a: { createdAt: old, askedAt: null, sorted: MIN_SORTED_TITLES },
+      b: { createdAt: old, askedAt: null, sorted: MIN_SORTED_TITLES },
+      c: { createdAt: old, askedAt: null, sorted: 0 },
+    });
+    const asks = createFeedbackAsk({ store, now: () => NOW });
+    await asks.claimFeedbackAsk("a");
+    expect(await asks.getFeedbackAsk("a")).toEqual({ ok: true, value: { due: false } });
+    expect(await asks.getFeedbackAsk("b")).toEqual({ ok: true, value: { due: true } });
+    expect(await asks.claimFeedbackAsk("b")).toEqual({ ok: true, value: { counts: true } });
+    expect(await asks.getFeedbackAsk("c")).toEqual({ ok: true, value: { due: false } });
+  });
+
+  test("deleting the account takes the record of its ask", async () => {
+    const { db } = await storeWith({ u: { createdAt: old, askedAt: NOW, sorted: 1 }, other: { createdAt: old, askedAt: NOW, sorted: 0 } });
+    await db.delete(users).where(eq(users.id, "u"));
+    expect((await db.select().from(feedbackAsks)).map((r) => r.userId)).toEqual(["other"]);
   });
 
   test("refuses a bad or unknown user", async () => {
-    const { store } = memoryStore({});
+    const { store } = await storeWith({});
     const asks = createFeedbackAsk({ store, now: () => NOW });
     expect(await asks.getFeedbackAsk("")).toEqual({ ok: false, error: { code: "invalid_user" } });
     expect(await asks.getFeedbackAsk(42)).toEqual({ ok: false, error: { code: "invalid_user" } });

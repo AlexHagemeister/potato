@@ -29,7 +29,8 @@
 //   the blend at even weights. With a minimum IMDb rating a thin page takes up
 //   to MIN_RATING_TAKE_ROUNDS rounds, so at most 3 times that (60 and 96).
 //   They run DETAILS_CONCURRENCY at a time. The details cache is shared, and
-//   getCard reads the same entries.
+//   getCard reads the same entries. When most of a page of one or two fail, one
+//   more small request asks whether TMDB answers at all (./outage.ts).
 // - One IMDb ratings query per round, plus a one-row probe of the ratings
 //   table when a query finds nothing (see lookupRatings).
 // - Time: each TMDB request gives up by TMDB_REQUEST_DEADLINE_MS (3.5 s), so a
@@ -39,7 +40,7 @@
 
 import { randomBytes } from "node:crypto";
 import { MEDIA_TYPES } from "@/db/constants";
-import { activePools, buildDeck, createFilterMatcher, createVisibilityCheck, dealsForYou, forYouLock, isForYouUnlocked } from "../deck/build-deck";
+import { activePools, buildDeck, createFilterMatcher, createVisibilityCheck, dealsForYou, forYouLock, gatesOnVotes, isForYouUnlocked } from "../deck/build-deck";
 import { isShuffleSeed, seededFrontWeightedOrder } from "../deck/shuffle";
 import { getRatings, type RatingsDatasetProbe, type RatingsStore } from "../imdb/ratings";
 import { parseFilters } from "../library/list";
@@ -63,7 +64,6 @@ import {
 import { buildCard, imdbState, toCandidate } from "./card";
 import {
   DETAILS_CONCURRENCY,
-  DETAILS_OUTAGE_MIN_FAILURES,
   FOR_YOU_SEED_COUNT,
   FOR_YOU_V2,
   MAX_HIDDEN_CHECK,
@@ -91,11 +91,12 @@ import {
 } from "./cursor";
 import type { Card, CardUserState, DeckPage, DeckPageCard, DeckRequest, DeckStats } from "./types";
 import { cardUserState } from "./user-state";
+import { outageCheck } from "./outage";
 import { dealRanked, hasSignal, type ForYouTmdb } from "./for-you";
 import type { TasteRow } from "../library/queries";
 
 /** The TMDB calls the service makes. The app passes getTmdb(). */
-export type DeckTmdb = Pick<TmdbClient, "discover" | "recommendations" | "getTitleDetails" | "getTitleDetailsMany">;
+export type DeckTmdb = Pick<TmdbClient, "discover" | "recommendations" | "getTitleDetails" | "getTitleDetailsMany" | "isAnswering">;
 
 /** The library reads the service makes. index.ts wires them to the library core. */
 export interface DeckLibrary {
@@ -154,7 +155,8 @@ export function createDeckService(deps: DeckServiceDeps) {
 
   /**
    * IMDb ratings for these IDs, or "unavailable" when they cannot be trusted
-   * to mean what they say, so one bad query never sinks the deck and a card
+   * to mean what they say, so one bad query never sinks a deck that can do
+   * without them (getDeck says which can) and a card
    * never claims "no rating" on IMDb's behalf (VISION invariant 5):
    * - the lookup failed, or
    * - it found nothing and the ratings table turns out to be empty (the first
@@ -194,7 +196,10 @@ export function createDeckService(deps: DeckServiceDeps) {
    * "on my services", most of a page's titles having unknown availability or
    * failed details (see DETAILS_OUTAGE_MIN_FAILURES). A single title whose
    * details fail, or whose availability is unknown, is skipped. With a minimum
-   * IMDb rating, ratings that can't be read are an outage too. An outage in a
+   * IMDb rating, ratings that can't be read are an outage too. Without one, they
+   * hold back only the pools gated on votes (gatesOnVotes), whose titles TMDB's
+   * numbers would misjudge: the other pools deal on, those keep their place in
+   * the cursor, and the call throws when no other pool can move (issue 36). An outage in a
    * later take round ends the page instead of throwing: the cards already
    * found are dealt, and the cursor stays where that round began, so the next
    * call reads its titles again (issue 70).
@@ -288,7 +293,8 @@ export function createDeckService(deps: DeckServiceDeps) {
     // Round 0 always sets this or throws: maxRounds is at least 1, and only a later round can break early.
     let dealt!: Extract<ReturnType<typeof buildDeck>, { kind: "cards" }>;
     let emptiedByMinimum = false;
-    /** Where a later round that hit an outage began: the cursor resumes there, so its titles are read again. */
+    const isOutage = outageCheck(tmdb);
+    /** Where the cursor resumes when an outage held titles back, so they are read again. Null: where the streams stopped. */
     let resumeAt: StreamPosition[] | null = null;
 
     for (let round = 0; round < maxRounds; round++) {
@@ -346,7 +352,7 @@ export function createDeckService(deps: DeckServiceDeps) {
       // Most lookups failing is an outage: an empty or thin page with a cursor past these titles would lose them, and
       // could end the deck. Stop before the cursor moves past them. A few failures are titles TMDB cannot serve right
       // now: skip them, so one title that always fails never blocks the deck.
-      if (detailFailures >= DETAILS_OUTAGE_MIN_FAILURES && detailFailures * 2 > unique.size) {
+      if (await isOutage(detailFailures, unique.size)) {
         outage(`getDeck: ${detailFailures} of ${unique.size} TMDB details lookups failed, so the deck cannot move forward`);
         break;
       }
@@ -359,7 +365,7 @@ export function createDeckService(deps: DeckServiceDeps) {
         let unknownProviders = 0;
         for (const key of unique.keys()) if (details.get(key)?.providersByCountry === null) unknownProviders++;
         const unplaceable = detailFailures + unknownProviders;
-        if (unknownProviders > 0 && unplaceable >= DETAILS_OUTAGE_MIN_FAILURES && unplaceable * 2 > unique.size) {
+        if (unknownProviders > 0 && (await isOutage(unplaceable, unique.size))) {
           outage(
             `getDeck: streaming availability is unknown for ${unknownProviders} of ${unique.size} titles and ${detailFailures} details lookups failed, so "on my services" can't be applied`,
           );
@@ -377,6 +383,16 @@ export function createDeckService(deps: DeckServiceDeps) {
         }
         console.warn("deck: IMDb ratings are unavailable, cards show the rating as unavailable");
         ratingMap = "unavailable";
+        // Without a minimum this is the only round. Hold the gated pools' titles back, unless that leaves the cursor
+        // where it was: then the page would be empty for as long as the outage lasts.
+        if (pools.some(gatesOnVotes)) {
+          if (!streams.some((s) => s.progressed && !gatesOnVotes(s.spec.pool))) {
+            outage("getDeck: IMDb ratings are unavailable, so top rated and deep cuts can't be dealt");
+            break;
+          }
+          pools.forEach((pool, i) => gatesOnVotes(pool) && (taken[i] = []));
+          resumeAt = streams.map((s, i) => (gatesOnVotes(s.spec.pool) ? roundStart[i] : s.position));
+        }
       } else if (ratingMap !== "unavailable") {
         ratingMap = new Map([...ratingMap, ...found]);
       }

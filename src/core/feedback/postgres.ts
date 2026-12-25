@@ -2,7 +2,7 @@
 // feedback_quota tables. Each function is one statement, so each is atomic
 // without an interactive transaction (src/db/client.ts).
 import { sql } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { getDb, type Db } from "@/db/client";
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from "../pg-error";
 import type { FeedbackReport, FeedbackStore } from "./feedback";
 import { feedbackSource } from "./rule";
@@ -19,7 +19,8 @@ interface ReportRow {
   email: string | null;
 }
 
-export const postgresFeedbackStore: FeedbackStore = {
+/** The feedback store on the database `db` gives. Tests give their own (src/db/test-database.ts). */
+export const createPostgresFeedbackStore = (db: () => Db): FeedbackStore => ({
   async add(report, max) {
     // The quota row is raised first, in a CTE, and the report is stored only
     // from the row that raise returns. A day begins at the first report after
@@ -29,7 +30,7 @@ export const postgresFeedbackStore: FeedbackStore = {
     // then sees its count, so the cap holds. Any failure (a check, a user
     // deleted meanwhile) fails the whole statement, the count included.
     try {
-      const result = await getDb().execute(sql`
+      const result = await db().execute(sql`
         with counted as (
           insert into feedback_quota as q (user_id, window_started_at, sent_in_window)
           values (${report.userId}, now(), 1)
@@ -55,7 +56,7 @@ export const postgresFeedbackStore: FeedbackStore = {
   async newest(limit) {
     // The name friends see when the sender set one, else the Google name. The
     // email only when there is no username to tell the sender by.
-    const result = await getDb().execute(sql`
+    const result = await db().execute(sql`
       select f.id, f.text, f.screen, f.version, f.source, f.created_at,
         coalesce(fp.display_name, u.name) as name,
         un.username,
@@ -78,4 +79,6 @@ export const postgresFeedbackStore: FeedbackStore = {
       }),
     );
   },
-};
+});
+
+export const postgresFeedbackStore = createPostgresFeedbackStore(getDb);
