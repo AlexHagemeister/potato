@@ -7,6 +7,7 @@
 //
 //   a flag reached an account at the earlier of its release (the release
 //   row's released_at) and that account's grant (the grant row's created_at).
+//   For a permission (NEVER_RELEASE in registry.ts) only the grant counts.
 //
 // Null means the flag is off for the account: a name that is not in code, no
 // grant and no release, or a signed-out caller before release. So a non-null
@@ -15,6 +16,8 @@
 // Nothing is cached, as in flags.ts. A revoke and a later grant give the
 // later grant's time, and a release taken back and made again gives the later
 // release's time.
+
+import { NEVER_RELEASE } from "./registry";
 
 /** The times the database holds for one flag and one account. */
 export interface FlagTimes {
@@ -45,7 +48,7 @@ export function createFlagSince<const Name extends string>(names: readonly Name[
     if (typeof flag !== "string" || !known.has(flag)) return null;
     const account = typeof userId === "string" && userId.length > 0 ? userId : null;
     const times = await store.readTimes(flag, account);
-    const reached = [times.releasedAt, account === null ? null : times.grantedAt].filter(isDate);
+    const reached = [NEVER_RELEASE.has(flag) ? null : times.releasedAt, account === null ? null : times.grantedAt].filter(isDate);
     if (reached.length === 0) return null;
     return new Date(Math.min(...reached.map((d) => d.getTime())));
   };

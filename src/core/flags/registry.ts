@@ -31,7 +31,8 @@ export type FlagName = (typeof FEATURE_FLAGS)[number];
  * Flags that are permissions, not features waiting for release: on for the
  * accounts granted them and never for everyone. The flags tool refuses to
  * release one, on any database and with --alex-approved too (admin.ts
- * releaseFlag), and they are never removed as scaffolding.
+ * releaseFlag), the decision ignores a release row for one (flags.ts,
+ * since.ts), and they are never removed as scaffolding.
  *
  * feedback-inbox: a release would show every report people sent, and who
  * sent it, to every account.

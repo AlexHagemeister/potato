@@ -2,7 +2,7 @@
 // argument parsing, and the report's wording. No database or file access, so
 // unit tests import it freely.
 
-import { FLAG_NAME_PATTERN } from "../src/core/flags/registry";
+import { FLAG_NAME_PATTERN, NEVER_RELEASE } from "../src/core/flags/registry";
 import type { FlagReport } from "../src/core/flags/admin";
 
 /**
@@ -154,11 +154,14 @@ export function formatReport(report: readonly FlagReport[]): string[] {
   for (const r of inCode) {
     const people = r.grantedTo.length === 1 ? "1 account" : `${r.grantedTo.length} accounts`;
     lines.push(
-      r.releasedAt
+      r.releasedAt && !NEVER_RELEASE.has(r.flag)
         ? `${r.flag}: RELEASED to everyone on ${r.releasedAt.toISOString()} (grants: ${people})`
         : `${r.flag}: early access, ${people}`,
     );
     for (const email of r.grantedTo) lines.push(`  ${email}`);
+    if (r.releasedAt && NEVER_RELEASE.has(r.flag)) {
+      lines.push(`  WARNING: a release row exists for ${r.flag}, a permission that is never released. It is ignored. Remove it with unrelease.`);
+    }
   }
   const leftover = report.filter((r) => !r.inCode);
   if (leftover.length > 0) {
