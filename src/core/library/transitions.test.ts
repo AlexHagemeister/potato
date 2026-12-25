@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { rowVisible } from "../deck/build-deck";
 import { SKIP_DAYS } from "../deck/constants";
+import { LIST_STATUSES, type TitleStatus } from "../types";
 import {
   ALLOWED_MOVES,
   cardGuardFor,
   changesNothing,
   columnsFor,
+  GUARD_ALLOWS,
   isAllowedMove,
   isChangedElsewhere,
   planMove,
@@ -75,6 +78,31 @@ describe("REPLACEABLE: which row a card button or removeTitle may replace (issue
     // A copy: changing the error can't change the rule.
     const refused = seenRefused();
     expect(refused.code === "wrong_state" && refused.expected).not.toBe(REPLACEABLE);
+  });
+});
+
+describe("on_no_list, the guard for a card that showed its title on no list (issues 83 and 99)", () => {
+  // The SQL guard is built from GUARD_ALLOWS, so this is what ties it to the deck's own hiding rule (issue 100).
+  const ref = { mediaType: "movie", tmdbId: 1 } as const;
+  const allows = (status: TitleStatus) => GUARD_ALLOWS.on_no_list.includes(status);
+
+  test("every row the deck shows can be sorted from its card, and no row on a list can", () => {
+    const shown: TitleStatus[] = [];
+    for (const status of ["watchlist", "passed", "seen", "skipped"] as const) {
+      for (const offset of [-1, 0, 1]) {
+        const skipUntil = status === "skipped" ? new Date(now.getTime() + offset) : null;
+        if (rowVisible(ref, { status, skipUntil }, now)) shown.push(status);
+      }
+      expect(allows(status)).toBe(!(LIST_STATUSES as readonly TitleStatus[]).includes(status));
+    }
+    // Returned Skips, a moment ago and just now.
+    expect(shown).toEqual(["skipped", "skipped"]);
+    expect(shown.every(allows)).toBe(true);
+  });
+
+  test("a Skip not due back, which the deck hides, can be sorted too: the later tap wins", () => {
+    expect(rowVisible(ref, { status: "skipped", skipUntil: new Date(now.getTime() + 1) }, now)).toBe(false);
+    expect(allows("skipped")).toBe(true);
   });
 });
 

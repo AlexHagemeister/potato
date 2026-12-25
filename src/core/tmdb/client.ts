@@ -2,7 +2,7 @@
 // rule 4). Every response goes through the cache store. A title is always
 // addressed by (media type, TMDB ID) (rule 1).
 
-import type { CacheEntry, CachePick, CacheStore } from "../cache/cache-store";
+import type { CachePick, CacheStore } from "../cache/cache-store";
 import { mapWithConcurrency } from "../concurrency";
 import type { DiscoverQuery } from "../for-you/types";
 import { formatTitleKey } from "../title-id";
@@ -511,19 +511,12 @@ export function createTmdbClient(options: TmdbClientOptions) {
     const out = new Map<string, DetailsCore>();
     // One cache read for the whole batch when the store supports it: a list
     // of fifty titles is then one round trip, not fifty. Fresh hits are done.
-    let prefetched = new Map<string, CacheEntry>();
-    if (cache.getMany && unique.length > 0) {
-      try {
-        prefetched = await cache.getMany(unique.map(detailsKey));
-      } catch (err) {
-        console.warn("tmdb cache batch read failed, reading titles one by one:", err);
-      }
-    }
+    const prefetched = await readCacheEntries(unique.map(detailsKey));
     const expired: TitleId[] = [];
     const misses = unique.filter((id) => {
-      const entry = prefetched.get(detailsKey(id));
+      const entry = prefetched?.get(detailsKey(id));
       if (!entry) return true;
-      if (entry.expiresAt.getTime() <= now().getTime()) {
+      if (!entry.fresh) {
         if (!deferRefresh) return true;
         expired.push(id);
       }
@@ -533,10 +526,12 @@ export function createTmdbClient(options: TmdbClientOptions) {
     // The refresh is this same read with no deferrer. It reads the cache again first, so a title refetched since
     // (by attachProviderIds, say) costs no second request.
     if (deferRefresh && expired.length > 0) await deferRefresh(async () => void (await readTitles(expired)));
-    // Misses, and expired entries with no deferrer, take the usual path: refetch, or serve stale if TMDB fails.
+    // Misses, and expired entries with no deferrer, take the usual path: refetch, or serve stale if TMDB fails. The
+    // batch read already said what the cache holds, so it isn't asked again.
     await mapWithConcurrency(misses, TMDB_FANOUT_CONCURRENCY, async (id) => {
       try {
-        const loaded = await loadDetails(id, false);
+        const core = prefetched?.get(detailsKey(id)) as CachedEntry<DetailsCore> | undefined;
+        const loaded = await loadDetails(id, false, prefetched ? { core, providers: undefined } : undefined);
         if (loaded) out.set(formatTitleKey(id), loaded.core);
       } catch (err) {
         console.warn(`tmdb details lookup failed for ${formatTitleKey(id)}:`, err);
@@ -559,10 +554,19 @@ export function createTmdbClient(options: TmdbClientOptions) {
    */
   async function attachProviderIds<T extends Candidate>(candidates: readonly T[], country: string): Promise<T[]> {
     const region = checkCountry(country);
+    // One cache read for the batch, as in getTitleDetailsMany: the lists ask about every title they hold.
+    const providerKeys = candidates.map(providersKey);
+    const prefetched = await readCacheEntries([...candidates.map(detailsKey), ...providerKeys], { keys: providerKeys, field: region });
     return mapWithConcurrency(candidates, TMDB_FANOUT_CONCURRENCY, async (c) => {
       let providers: ProvidersByCountry | undefined;
       try {
-        providers = (await loadDetails(c, true))?.providers;
+        const preread = prefetched
+          ? {
+              core: prefetched.get(detailsKey(c)) as CachedEntry<DetailsCore> | undefined,
+              providers: prefetched.get(providersKey(c)) as CachedEntry<ProvidersByCountry> | undefined,
+            }
+          : undefined;
+        providers = (await loadDetails(c, true, preread))?.providers;
       } catch (err) {
         console.warn(`tmdb providers lookup failed for ${formatTitleKey(c)}:`, err);
       }

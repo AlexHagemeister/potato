@@ -3,7 +3,7 @@
 // satisfies the table's "exactly when" checks whatever status it came from.
 
 import { skipUntilFrom } from "../deck/constants";
-import type { TitleStatus } from "../types";
+import { LIST_STATUSES, type TitleStatus } from "../types";
 import { fail, ok, type CoreError, type Result } from "../result";
 import { validateRating, validateReview } from "./validate";
 import { NEW_REVIEW_VISIBILITY, type MoveRequest, type ReviewVisibility } from "./types";
@@ -82,15 +82,25 @@ export function isChangedElsewhere(error: CoreError): boolean {
  * - `replaceable`: any row but a Seen one (REPLACEABLE). The title card uses
  *   it: it shows the list the title is on, so a tap there is a knowing move.
  *   So does any caller that says nothing, such as the future AI connection.
- * - `on_no_list`: only a row the deck may show (core's rowVisible): no row at
- *   all, or a Skip whose return time has passed, since a returned Skip is
- *   dealt again. A Discover card always showed the title on no list, so a row
- *   on any list, or a Skip that hasn't returned yet, means the card went
- *   stale while on screen: the title was sorted on another device or in
- *   another tab. The earlier choice wins, and the tap changes nothing
+ * - `on_no_list`: only a row on no list (NOT_LISTED): none at all, or a Skip.
+ *   A Discover card always showed the title on no list, so a row on any list
+ *   means the card went stale while on screen: the title was sorted on
+ *   another device or in another tab. The earlier choice wins, and the tap changes nothing
  *   (VISION invariant 3: the deck respects decisions already made).
+ *   A Skip is no such decision ("not ready to decide", VISION), so the later
+ *   tap wins over it, returned or not (issue 99, 2B). That includes a Skip
+ *   over a Skip: the title stays away SKIP_DAYS from the later one.
  */
 export type CardGuard = "replaceable" | "on_no_list";
+
+/**
+ * The statuses of a title on no list. Built from LIST_STATUSES, as the deck's hiding rule (rowVisible) is, so every
+ * title the deck shows can be sorted from its card. A unit test holds the two together.
+ */
+const NOT_LISTED: readonly TitleStatus[] = EVERY_STATUS.filter((s) => !(LIST_STATUSES as readonly TitleStatus[]).includes(s));
+
+/** The statuses of the rows each card guard lets a write replace. The SQL guard is built from it. */
+export const GUARD_ALLOWS: Record<CardGuard, readonly TitleStatus[]> = { replaceable: REPLACEABLE, on_no_list: NOT_LISTED };
 
 /**
  * The guard for one card write. Pass, Skip, and Watchlist use `on_no_list`

@@ -18,6 +18,7 @@ import { FilterControl } from "../../_components/filter-control";
 import { ListRowView } from "../../_components/list-row";
 import { SortControl } from "../../_components/sort-control";
 import { Screen } from "../../_shell/screen";
+import { missedRow, readFromTop } from "../../lists/catch-up";
 import { loadMoreFriendListAction } from "./actions";
 
 /** The lists, in the order the Lists tab shows them. */
@@ -36,8 +37,11 @@ const EMPTY: Record<ListStatus, (name: string) => string> = {
 /** Where the scroll position is kept, in the history entry's state, so Back from a card lands on the same rows. */
 const SCROLL_KEY = "potatoFriendListsScroll";
 
-/** Rows added to a list with Show more: where they start (the first page's cursor) and where they end. */
-type More = { from: string; rows: ListRow[]; nextCursor: string | null };
+/**
+ * Rows added to a list with Show more: where they start (the first page's cursor) and where they end. `whole`: the
+ * list was read again from its top (issue 205), so the rows stand for the first page too.
+ */
+type More = { from: string; rows: ListRow[]; nextCursor: string | null; whole?: true };
 
 /**
  * The rows Show more added, by friend, filters, and sorts, kept while the app stays open, so Back from a card finds
@@ -94,7 +98,8 @@ export function FriendListsScreen({
   const [error, setError] = useState<string | null>(null);
 
   const first = lists[active];
-  const rows = more[active] ? [...first.rows, ...more[active].rows] : first.rows;
+  const rowsOf = (status: ListStatus) => [...(more[status]?.whole ? [] : lists[status].rows), ...(more[status]?.rows ?? [])];
+  const rows = rowsOf(active);
   const nextCursor = more[active] ? more[active].nextCursor : first.nextCursor;
 
   function select(status: ListStatus) {
@@ -115,25 +120,34 @@ export function FriendListsScreen({
     const status = active;
     setLoadingMore(true);
     setError(null);
-    let result: Awaited<ReturnType<typeof loadMoreFriendListAction>>;
-    try {
-      result = await loadMoreFriendListAction({ username: friend.username, key: friend.key }, status, nextCursor, loadedFilters, first.sort);
-    } catch {
-      result = { ok: false, error: "Couldn't load more. Try again." };
-    }
+    const read = async (cursor: string | null): Promise<Awaited<ReturnType<typeof loadMoreFriendListAction>>> => {
+      try {
+        return await loadMoreFriendListAction({ username: friend.username, key: friend.key }, status, cursor, loadedFilters, first.sort);
+      } catch {
+        return { ok: false, error: "Couldn't load more. Try again." };
+      }
+    };
+    const page = await read(nextCursor);
+    const held = rowsOf(status);
+    const have = new Set(held.map(formatTitleKey));
+    const added = page.ok ? page.value.rows.filter((row) => !have.has(formatTitleKey(row))) : [];
+    // A row moved to before the cursor since the last page: no later page brings it, so the list is read from its top.
+    const grownTo = held.length + added.length;
+    const again = page.ok && missedRow(grownTo, page.value) ? await readFromTop(grownTo, read) : null;
     setLoadingMore(false);
+    const result = again ?? page;
     if (!result.ok) {
       // No longer friends: leave, since nothing here may be shown.
       if (result.gone) router.replace("/friends");
       else setError(result.error);
       return;
     }
-    const page = result.value;
     const from = lists[status].nextCursor;
-    if (from === null) return;
-    const have = new Set([...lists[status].rows, ...(more[status]?.rows ?? [])].map(formatTitleKey));
-    const added = page.rows.filter((row) => !have.has(formatTitleKey(row)));
-    const next = { ...more, [status]: { from, rows: [...(more[status]?.rows ?? []), ...added], nextCursor: page.nextCursor } };
+    if (!page.ok || from === null) return;
+    const grown: More = again?.ok
+      ? { from, rows: again.rows, nextCursor: again.nextCursor, whole: true }
+      : { ...more[status], from, rows: [...(more[status]?.rows ?? []), ...added], nextCursor: page.value.nextCursor };
+    const next = { ...more, [status]: grown };
     setMore(next);
     keptMore.set(moreKey, next);
   }
