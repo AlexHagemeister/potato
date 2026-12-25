@@ -219,16 +219,16 @@ function listsMissed(key: string) {
 }
 
 /**
- * Titles whose card saw a write land, by title key, with the row the write left (undefined when a refusal couldn't
- * read it): a card for the title that the router brings back from its copy starts from that row and reads it again
- * to confirm (issue 265). A card kept for Back (or the browser's Forward) mounts from the router's copy, which holds the title as it
- * was when that copy was read, older than the write. The card that left doesn't refresh the router to fix that: a
+ * Titles whose card saw a write land, or couldn't tell whether one did, by title key, with the status the card last
+ * knew the server to hold: a card for the title that the router brings back from its copy starts from that and reads
+ * the row again to confirm (issue 265). A card kept for Back (or the browser's Forward) mounts from the router's copy,
+ * which holds the title as it was when that copy was read, older than the write. The card that left doesn't refresh the router to fix that: a
  * refresh also empties the router's cache of every screen kept for Back, and with no connection the next Back then
  * lands on the browser's own offline page (issues 198, 265, 269). Each kept screen reads for itself instead: a card
  * here, Lists when marked stale (lists/shown.ts), Search and a "You might also like" row when a write settles
  * (library-changes), Discover's deck when it comes back.
  */
-const readOnReturn = new Map<string, TitleRecord | null | undefined>();
+const readOnReturn = new Map<string, CardUserState | null>();
 
 /**
  * The cards already shown on this page, by the server render's own object. The router hands Back and Forward the
@@ -244,7 +244,7 @@ export function TitleScreen({ card }: { card: Card }) {
   const [restored] = useState(() => cardsShown.has(card));
   const [opened] = useState<CardUserState | null>(() => {
     const kept = readOnReturn.get(formatTitleKey(ref));
-    return restored && kept !== undefined ? cardUserState(ref, kept, new Date()) : card.userState;
+    return restored && kept !== undefined ? kept : card.userState;
   });
   useEffect(() => {
     cardsShown.add(card);
@@ -274,6 +274,13 @@ export function TitleScreen({ card }: { card: Card }) {
   }, []);
 
   /**
+   * What a failed tap rolls back to: the title as the server last held it, as far as this card knows (rowKnown, or
+   * taken at a tap made while no save is unanswered and nothing is unsure, so never a status that a tap only showed
+   * and no save confirmed), and the Undo last on offer at a tap, until a write lands.
+   */
+  const saved = useRef<{ state: CardUserState | null; toast: Toast | null }>({ state: opened, toast: null });
+
+  /**
    * A write landed, or a refusal read where the title is now: `record` is the title's row as the server holds it.
    * The Lists rows kept for Back take it at once (issues 93 and 110), whether or not this card is still on screen, so
    * Back to Lists shows the title where it is now, and an Edit tapped there opens on what this card saved. A title
@@ -286,18 +293,18 @@ export function TitleScreen({ card }: { card: Card }) {
     // A "You might also like" row on screen, and Search, read again when the write's mark is finished (write), which
     // notes the change: the row drops this title if it is now on a list, and Search shows its new status.
     if (!applyTitleChange(ref, record)) listsMissed(titleKey);
-    readOnReturn.set(titleKey, record);
+    readOnReturn.set(titleKey, cardUserState(ref, record, new Date()));
     rowKnown(record);
   }
 
   /**
    * The title may have changed, and nothing says to what. The write's finish notes the change (write), so Search reads
    * the title again. Lists, which can't tell where the title is either, is marked to, and so is the next card for
-   * this title (readOnReturn).
+   * this title (readOnReturn), which shows the last status known here until its read answers.
    */
   function missed() {
     listsMissed(titleKey);
-    readOnReturn.set(titleKey, undefined);
+    readOnReturn.set(titleKey, saved.current.state);
   }
 
   useEffect(() => {
@@ -338,21 +345,17 @@ export function TitleScreen({ card }: { card: Card }) {
   /** This card's saves that have not ended yet. */
   const unanswered = useRef(0);
   /**
-   * What the card shows may not be what the server holds: a save ended with no answer after its wait ran out (it
-   * may have landed), an older save's answer was passed over because a newer save had been made, or a refusal
-   * couldn't read where the title is now (showTrueState), a removal may have landed (removeSeen), or the read of a card
-   * brought back failed. Until a save lands or the title is read again, which is tried when the connection comes back
-   * and when the notice or the sheet is dismissed.
+   * What the card shows may not be what the server holds: a save's answer leaves open that it landed (mayHaveLanded),
+   * an older save's answer was passed over because a newer save had been made, a refusal couldn't read where the title
+   * is now (showTrueState), or the read of a card brought back failed. Until a save lands or the title is read again,
+   * which is tried when the connection comes back and when the notice or the sheet is dismissed.
    */
   const unsure = useRef(false);
   /**
-   * What a failed tap rolls back to: the title as the server last held it, as far as this card knows (rowKnown, or
-   * taken at a tap made while no save is unanswered and nothing is unsure, so never a status that a tap only showed
-   * and no save confirmed), and the Undo last on offer at a tap, until a write lands.
+   * The last Pass, Skip, or Watchlist, while it may have landed: the same button tapped again is the same tap (core's
+   * sort-tap.ts). Its button can be tapped again even once the card shows that it landed, since that brings its Undo.
    */
-  const saved = useRef<{ state: CardUserState | null; toast: Toast | null }>({ state: opened, toast: null });
-  /** The last Pass, Skip, or Watchlist, while it may have landed: the same button tapped again is the same tap (core's sort-tap.ts). */
-  const lastTap = useRef<SortTap<Exclude<SortKind, "seen">> | null>(null);
+  const [lastTap, setLastTap] = useState<SortTap<Exclude<SortKind, "seen">> | null>(null);
   /** This card's own number, in the name its saves are waited on by (send). */
   const [scope] = useState(() => ++cards);
 
@@ -467,14 +470,13 @@ export function TitleScreen({ card }: { card: Card }) {
           const result = await save.send();
           unanswered.current--;
           const latest = mine === writes.current;
-          const lost = result === null && wait.slow;
-          if (!latest || lost) unsure.current = true;
+          if (!latest || mayHaveLanded(result as { ok: boolean } | null)) unsure.current = true;
           else if (landedOk(result)) unsure.current = false;
           // A write landed, so an Undo kept from before it is older than the title's row (rowKnown).
           if (landedOk(result)) saved.current.toast = null;
           const handled = handle(result, latest, wait.slow);
-          // No answer at all, after the card said so: the save may have landed. Or this save failed after an older
-          // one's answer was passed over, or was refused with no row. Read the title again. If that read fails too,
+          // The save may have landed. Or it failed after an older one's answer was passed over, or was refused with no
+          // row. Read the title again, so the card doesn't go on showing a status or rating that is gone. If that read fails too,
           // the screens kept for Back are told the title may have changed, and the card, still unsure, reads again
           // when the connection comes back or the notice is dismissed. Never a router refresh: with no connection it
           // becomes a full page load, which lands on the browser's own offline page (issue 265).
@@ -534,10 +536,10 @@ export function TitleScreen({ card }: { card: Card }) {
     setBusy(true);
     // A Seen title's card shows no sort buttons, and core refuses to move a Seen title (issue 43). A refusal
     // means the title was marked Seen elsewhere while this card was open.
-    const tap = sortTap(lastTap.current, kind);
-    lastTap.current = tap;
+    const tap = sortTap(lastTap, kind);
+    setLastTap(tap);
     const waited = await send(cardSort(tap, ref), (answer, latest, slow) => {
-      if (lastTap.current === tap && !mayHaveLanded(answer)) lastTap.current = null;
+      if (!mayHaveLanded(answer)) setLastTap((kept) => (kept === tap ? null : kept));
       // An older save's answer: the card already shows a newer tap, and that save's answer settles it.
       if (!latest) return;
       setBusy(false);
@@ -629,8 +631,6 @@ export function TitleScreen({ card }: { card: Card }) {
    */
   function removeSeen(shown: EditShown): Promise<string | null> {
     return sendFromSheet(ratingRemove(ref, shown.rating, shown.review), NO_ANSWER_REMOVE, (result, latest, slow) => {
-      // It may have landed: the title is read again (send), so the card doesn't go on showing a rating that is gone.
-      if (mayHaveLanded(result)) unsure.current = true;
       if (result === null) return slow ? NO_ANSWER_REMOVE : "Couldn't remove. Check your connection.";
       if (result.ok) {
         if (!latest) return null;
@@ -726,7 +726,12 @@ export function TitleScreen({ card }: { card: Card }) {
         state?.status === "seen" ? (
           <EditRatingButton disabled={busy || seenOpen} onTap={() => void onTap("seen")} />
         ) : (
-          <DeckButtons disabled={busy || seenOpen} current={state ? KIND_OF[state.status] : null} onTap={(k) => void onTap(k)} />
+          <DeckButtons
+            disabled={busy || seenOpen}
+            current={state ? KIND_OF[state.status] : null}
+            again={lastTap?.kind}
+            onTap={(k) => void onTap(k)}
+          />
         )
       }
     >

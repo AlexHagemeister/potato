@@ -90,10 +90,20 @@ export function popularServices<T extends NamedService>(
  * surrounding space) or by nameKey from the start of a word, so "disney+" finds
  * "Disney Plus" and "usa" doesn't find "MGM Plus Amazon Channel". An empty query
  * matches all.
+ *
+ * A query that finds nothing and ends in "+" or "plus" is tried without it:
+ * TMDB lists Apple TV+ as "Apple TV".
  */
 export function filterServices<T extends NamedService>(services: readonly T[], query: string): T[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...services];
+  const found = matching(services, q);
+  const withoutPlus = q.replace(/\s*(?:\+|plus)$/, "");
+  return found.length === 0 && withoutPlus !== "" && withoutPlus !== q ? matching(services, withoutPlus) : found;
+}
+
+/** filterServices' match, for a trimmed, lowercase query that isn't empty. */
+function matching<T extends NamedService>(services: readonly T[], q: string): T[] {
   const key = nameKey(q);
   const fromAWord = (name: string) => {
     const words = name.trim().split(/\s+/);

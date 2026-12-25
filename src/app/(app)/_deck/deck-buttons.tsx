@@ -44,16 +44,19 @@ const BUTTONS: { kind: SortKind; label: string; tone: string }[] = [
 /**
  * The four card buttons, in the actions row just above the tab bar. One tap sorts (VISION invariant 4).
  * `current` marks the button for where the title already is (a card opened from Search or Lists). That button
- * is pressed and does nothing, except Seen it, which stays tappable to edit the rating.
+ * is pressed and does nothing, except Seen it, which stays tappable to edit the rating, and `again`, the button of a
+ * tap whose answer was lost.
  */
 export function DeckButtons({
   disabled,
   onTap,
   current = null,
+  again,
 }: {
   disabled: boolean;
   onTap: (kind: SortKind) => void;
   current?: SortKind | null;
+  again?: SortKind;
 }) {
   return (
     <div role="group" aria-label="Sort this title" className="grid h-full grid-cols-4 items-center gap-2">
@@ -63,7 +66,7 @@ export function DeckButtons({
           <button
             key={b.kind}
             type="button"
-            disabled={disabled || (pressed && b.kind !== "seen")}
+            disabled={disabled || (pressed && b.kind !== "seen" && b.kind !== again)}
             aria-pressed={current === null ? undefined : pressed}
             onClick={() => onTap(b.kind)}
             className={`flex h-14 flex-col items-center justify-center gap-0.5 rounded-2xl text-xs font-medium transition-transform active:scale-95 disabled:opacity-40 ${

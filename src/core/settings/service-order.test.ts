@@ -113,6 +113,14 @@ describe("filterServices", () => {
     expect(names(filterServices(US, "tubitv"))).toEqual(["Tubi TV"]);
   });
 
+  test("a query that finds nothing is tried without its plus", () => {
+    const list = [{ id: 1, name: "Apple TV" }, { id: 2, name: "Netflix" }];
+    for (const query of ["apple tv+", "Apple TV Plus ", "appletvplus"]) expect(names(filterServices(list, query))).toEqual(["Apple TV"]);
+    // One that finds something as typed keeps only that.
+    expect(names(filterServices([...list, { id: 3, name: "Apple TV Plus" }], "apple tv+"))).toEqual(["Apple TV Plus"]);
+    for (const query of ["+", "plus", "hulu+"]) expect(filterServices(list, query)).toEqual([]);
+  });
+
   test("a respelled match starts at a word, so short queries stay narrow", () => {
     const list = [
       { id: 1, name: "MGM+ Amazon Channel" },
