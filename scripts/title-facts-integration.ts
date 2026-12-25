@@ -1,5 +1,5 @@
-// Integration checks for the title_facts table (issue 284) and the reads the For You ranker makes, against the real
-// tables.
+// Integration checks for the title_facts table (issue 284), the reads the For You ranker makes, and the listed titles
+// the nightly details warm-up reads (issue 206, src/core/lists/warm-details.ts), against the real tables.
 //
 // Runs only against potato_dev, never production:
 //   bun run test:db:title-facts
@@ -33,6 +33,8 @@ const { getDb } = await import("../src/db/client");
 const { titleFacts, users } = await import("../src/db/schema");
 const library = await import("../src/core/library");
 const { PostgresTitleFactsStore } = await import("../src/core/tmdb/postgres-facts-store");
+
+const { listedTitles } = await import("../src/core/lists/warm-details");
 
 const db = getDb();
 const live = (await db.execute<{ name: string }>(sql`select current_database() as name`)).rows[0]?.name;
@@ -154,7 +156,29 @@ try {
   }
   check("getUserTasteRows reads status, rating, and when the row changed");
 
-  // 5. The database's own refusals.
+  // 5. The titles the nightly warm-up of cached details reads (issue 206): Watchlist, Passed and Seen, not Skipped,
+  // each title once under its full key, the most recently changed first.
+  {
+    const watch = title("tv");
+    const pass = title();
+    const seen = title();
+    const skip = title();
+    const twin: Ref = { mediaType: "movie", tmdbId: watch.tmdbId };
+    must(await library.watchlistTitle(U.id, watch));
+    must(await library.passTitle(U.id, pass));
+    must(await library.markSeen(U.id, seen, { rating: 7, review: null }));
+    must(await library.skipTitle(U.id, skip));
+    must(await library.watchlistTitle(U.id, twin));
+    const keys = (await listedTitles()).map((r) => `${r.mediaType}:${r.tmdbId}`);
+    const at = [twin, seen, pass, watch].map((r) => keys.indexOf(`${r.mediaType}:${r.tmdbId}`));
+    assert.ok(at.every((i) => i >= 0), "every listed title is there");
+    assert.deepEqual([...at].sort((a, b) => a - b), at, "most recently changed first");
+    assert.ok(!keys.includes(`movie:${skip.tmdbId}`), "a skipped title is on no list");
+    assert.equal(new Set(keys).size, keys.length, "each title once");
+  }
+  check("the details warm-up reads every listed title once, newest change first, and no skipped one");
+
+  // 6. The database's own refusals.
   {
     const insert = (o: Record<string, unknown>) =>
       db.insert(titleFacts).values({

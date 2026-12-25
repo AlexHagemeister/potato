@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { CACHE_PURGE_GRACE_MS } from "../cache";
-import { DAILY_JOB_RESPONSE_MARGIN_MS, FACTS_UPKEEP_TIMEOUT_MS, FACTS_UPKEEP_WRAP_UP_MS, runDailyJob } from "./daily-job";
+import { CACHE_PURGE_GRACE_MS, CACHE_PURGE_TIMEOUT_MS } from "../cache";
+import { DAILY_JOB_RESPONSE_MARGIN_MS, DETAILS_WARM_TIMEOUT_MS, FACTS_UPKEEP_TIMEOUT_MS, FACTS_UPKEEP_WRAP_UP_MS, PHOTO_SWEEP_TIMEOUT_MS, runDailyJob } from "./daily-job";
 import { ImdbLoadGuardError, type LoadImdbRatingsResult } from "./loader";
 
 const LOAD = { linesRead: 5, rowsKept: 4, belowMinVotes: 1, malformed: 0, rowsWritten: 4, durationMs: 12 } as LoadImdbRatingsResult;
@@ -173,5 +173,73 @@ describe("runDailyJob", () => {
     expect(Date.now() - start).toBeLessThan(5_000);
     expect(ran.status).toBe(200);
     expect(ran.body.titleFacts).toEqual({ ok: false, error: "timed out after 1200 ms" });
+  });
+
+  test("the details warm-up runs last under its own cap, and its failure changes nothing else", async () => {
+    const order: string[] = [];
+    const deps = {
+      loadRatings: async () => (order.push("load"), LOAD),
+      cacheStore: { deleteExpiredBefore: async () => (order.push("purge"), 0) },
+      sweepPhotos: async () => (order.push("sweep"), 0),
+      maintainFacts: async () => (order.push("facts"), { refreshed: 1 }),
+      budgetMs: BUDGET,
+    };
+    let given = 0;
+    const warmDetails = async (ms: number) => ((given = ms), order.push("details"), { filled: 3, refreshed: 1, gone: 0, left: 0 });
+    const ran = await runDailyJob({ ...deps, warmDetails });
+    expect(order).toEqual(["load", "purge", "sweep", "facts", "details"]);
+    expect(ran.body.titleDetails).toEqual({ ok: true, filled: 3, refreshed: 1, gone: 0, left: 0 });
+    expect(given).toBe(DETAILS_WARM_TIMEOUT_MS - FACTS_UPKEEP_WRAP_UP_MS);
+
+    const failed = await runDailyJob({
+      ...deps,
+      warmDetails: async () => {
+        throw new Error("db down");
+      },
+    });
+    expect(failed.status).toBe(200);
+    expect(failed.body.titleDetails).toEqual({ ok: false, error: "db down" });
+    expect(failed.body.titleFacts).toEqual(ran.body.titleFacts);
+    expect(errors).toEqual(["TITLE DETAILS WARM-UP FAILED: db down"]);
+  });
+
+  test("an upkeep's failed query is logged and answered in a few hundred characters", async () => {
+    const huge = async () => {
+      throw new Error(`Failed query: select 1\nparams: ${"tmdb:v1:details:/movie/1,".repeat(6000)}`, { cause: new Error("connection refused") });
+    };
+    const ran = await runDailyJob({
+      loadRatings: async () => LOAD,
+      cacheStore: recordingStore(async () => 0),
+      maintainFacts: huge,
+      warmDetails: huge,
+      budgetMs: BUDGET,
+    });
+    expect(JSON.stringify(ran.body).length).toBeLessThan(2_000);
+    expect(ran.body.titleDetails).toEqual({ ok: false, error: expect.stringContaining("(cause: connection refused)") });
+    expect(errors.length).toBe(2);
+    for (const line of errors) expect(line.length).toBeLessThan(800);
+  });
+
+  test("a details warm-up that stalls is cut off, and one with no time left is not started", async () => {
+    const run = async (left: number) => {
+      let started = false;
+      let t = 0;
+      const ran = await runDailyJob({
+        loadRatings: async () => LOAD,
+        cacheStore: recordingStore(async () => 0),
+        warmDetails: () => ((started = true), new Promise(() => {})), // never settles
+        budgetMs: BUDGET,
+        now: () => (t++ === 0 ? 0 : BUDGET - DAILY_JOB_RESPONSE_MARGIN_MS - left),
+      });
+      expect(ran.status).toBe(200);
+      return { started, result: ran.body.titleDetails };
+    };
+    expect(await run(1_200)).toEqual({ started: true, result: { ok: false, error: "timed out after 1200 ms" } });
+    expect(await run(999)).toEqual({ started: false, result: { ok: false, error: "skipped: only 999 ms left in the budget" } });
+  });
+
+  test("every step after the load at its longest still leaves the load two minutes", () => {
+    const rest = CACHE_PURGE_TIMEOUT_MS + PHOTO_SWEEP_TIMEOUT_MS + FACTS_UPKEEP_TIMEOUT_MS + DETAILS_WARM_TIMEOUT_MS + DAILY_JOB_RESPONSE_MARGIN_MS;
+    expect(BUDGET - rest).toBeGreaterThanOrEqual(120_000);
   });
 });
