@@ -1,6 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { eq, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { feedback as feedbackTable, feedbackQuota, friendProfiles, usernames, users } from "@/db/schema";
+import { emptyDatabase } from "@/db/test-database";
 import { fail, ok } from "../result";
-import { createFeedback, INBOX_LIMIT, type FeedbackReport, type FeedbackStore, type NewFeedback } from "./feedback";
+import { createFeedback, INBOX_LIMIT, type FeedbackStore } from "./feedback";
+import { createPostgresFeedbackStore } from "./postgres";
 import { checkFeedbackText, FEEDBACK_PER_DAY, feedbackLength, MAX_FEEDBACK_LENGTH, screenPath } from "./rule";
 
 describe("checkFeedbackText", () => {
@@ -61,75 +66,69 @@ describe("screenPath", () => {
   });
 });
 
-function memoryStore() {
-  const added: NewFeedback[] = [];
-  const counts = new Map<string, number>();
-  const store: FeedbackStore = {
-    async add(report, max) {
-      if (report.userId === "ghost") return "unknown_user";
-      const n = counts.get(report.userId) ?? 0;
-      if (n >= max) return "too_many";
-      counts.set(report.userId, n + 1);
-      added.push(report);
-      return { id: `r${added.length}` };
-    },
-    async newest(limit) {
-      return added
-        .slice(-limit)
-        .reverse()
-        .map(
-          (r, i): FeedbackReport => ({
-            id: `r${i}`,
-            text: r.text,
-            screen: r.screen,
-            version: r.version,
-            source: r.source,
-            sentAt: new Date(0).toISOString(),
-            sender: { name: r.userId, username: null, email: `${r.userId}@example.com` },
-          }),
-        );
-    },
-  };
-  return { store, added };
+// Sending and reading run on the real store (postgres.ts) and a real Postgres in this process (src/db/test-database.ts),
+// since the daily cap and what the inbox shows live in its SQL. Sends at the same moment are checked by
+// scripts/feedback-integration.ts. The inbox flag is a stand-in here: core/flags owns it.
+
+beforeAll(emptyDatabase, 60_000);
+
+/** A store that must not be reached. */
+const noStore = new Proxy({} as FeedbackStore, {
+  get(_target, name) {
+    throw new Error(`the store was asked: ${String(name)}`);
+  },
+});
+
+const deps = {
+  requireInbox: async (userId: unknown) => (userId === "reader" ? ok(null) : fail<null>({ code: "feature_off" })),
+  version: () => "abc123",
+};
+
+/** Accounts u1, u2, and reader, who alone has the inbox flag. */
+async function setup() {
+  const db = await emptyDatabase();
+  await db.insert(users).values(["u1", "u2", "reader"].map((id) => ({ id, name: `Name ${id}`, email: `${id}@example.com` })));
+  const store = createPostgresFeedbackStore(() => db);
+  return { db, store, feedback: createFeedback({ ...deps, store }) };
 }
 
-function setup() {
-  const { store, added } = memoryStore();
-  const reads: unknown[] = [];
-  const feedback = createFeedback({
-    requireInbox: async (userId) => (userId === "reader" ? ok(null) : fail({ code: "feature_off" })),
-    store: {
-      ...store,
-      async newest(limit) {
-        reads.push(limit);
-        return store.newest(limit);
-      },
-    },
-    version: () => "abc123",
-  });
-  return { feedback, added, reads };
+/** Moves every report a minute into the past, so the next one is newer. Two sends here can share a millisecond. */
+const minutePasses = (db: Db) => db.update(feedbackTable).set({ createdAt: sql`${feedbackTable.createdAt} - interval '1 minute'` });
+
+/** Moves the start of every account's day this many hours into the past. */
+const hoursPass = (db: Db, hours: number) =>
+  db.update(feedbackQuota).set({ windowStartedAt: sql`${feedbackQuota.windowStartedAt} - make_interval(hours => ${hours})` });
+
+/** How many reports are stored, and each account's count for its day. */
+async function stored(db: Db) {
+  const quota = await db.select().from(feedbackQuota);
+  return { reports: await db.$count(feedbackTable), counts: Object.fromEntries(quota.map((q) => [q.userId, q.sentInWindow])) };
 }
 
 describe("sendFeedback", () => {
   test("stores the trimmed text, the path alone, and the server's version, whatever the caller says", async () => {
-    const { feedback, added } = setup();
+    const { db, feedback } = await setup();
     const result = await feedback.sendFeedback("u1", { text: "  hi  ", screen: "/search?q=secret" });
-    expect(result.ok).toBe(true);
-    expect(added).toEqual([{ userId: "u1", text: "hi", screen: "/search", version: "abc123", source: "profile" }]);
+    const rows = await db.select().from(feedbackTable);
+    expect(rows).toEqual([
+      { id: expect.any(String), userId: "u1", text: "hi", screen: "/search", version: "abc123", source: "profile", createdAt: expect.any(Date) },
+    ]);
+    expect(result).toEqual({ ok: true, value: { id: rows[0].id } });
   });
 
   test("keeps where it was written: the prompt when it says so, Profile otherwise", async () => {
-    const { feedback, added } = setup();
+    const { db, feedback } = await setup();
     await feedback.sendFeedback("u1", { text: "a", source: "prompt" });
     await feedback.sendFeedback("u1", { text: "b", source: "profile" });
     await feedback.sendFeedback("u1", { text: "c", source: "elsewhere" });
     await feedback.sendFeedback("u1", { text: "d", source: 7 });
     await feedback.sendFeedback("u1", { text: "e" });
-    expect(added.map((r) => r.source)).toEqual(["prompt", "profile", "profile", "profile", "profile"]);
+    const rows = await db.select().from(feedbackTable).orderBy(feedbackTable.text);
+    expect(rows.map((r) => r.source)).toEqual(["prompt", "profile", "profile", "profile", "profile"]);
   });
 
   test("refuses a bad user or bad text before the store is asked", async () => {
-    const { feedback, added } = setup();
+    const feedback = createFeedback({ ...deps, store: noStore });
     expect(await feedback.sendFeedback("", { text: "x" })).toEqual({ ok: false, error: { code: "invalid_user" } });
     expect(await feedback.sendFeedback("u1", { text: "   " })).toEqual({
       ok: false,
@@ -139,28 +138,109 @@ describe("sendFeedback", () => {
       ok: false,
       error: { code: "invalid_feedback", reason: "too_long" },
     });
-    expect(added).toEqual([]);
+  });
+
+  test("the database takes the longest text the rule does, and a mended lone surrogate", async () => {
+    const { db, feedback } = await setup();
+    expect((await feedback.sendFeedback("u1", { text: "🥔".repeat(MAX_FEEDBACK_LENGTH) })).ok).toBe(true);
+    expect((await feedback.sendFeedback("u1", { text: `half ${String.fromCharCode(0xd83e)}` })).ok).toBe(true);
+    expect((await stored(db)).reports).toBe(2);
   });
 
   test("holds the daily cap, and names an unknown user", async () => {
-    const { feedback } = setup();
+    const { db, feedback } = await setup();
     for (let i = 0; i < FEEDBACK_PER_DAY; i++) expect((await feedback.sendFeedback("u1", { text: `n${i}` })).ok).toBe(true);
     expect(await feedback.sendFeedback("u1", { text: "one more" })).toEqual({ ok: false, error: { code: "too_much_feedback" } });
     expect((await feedback.sendFeedback("u2", { text: "mine" })).ok).toBe(true);
     expect(await feedback.sendFeedback("ghost", { text: "boo" })).toEqual({ ok: false, error: { code: "unknown_user" } });
+    // A refused send stores no report and counts nothing.
+    expect(await stored(db)).toEqual({ reports: FEEDBACK_PER_DAY + 1, counts: { u1: FEEDBACK_PER_DAY, u2: 1 } });
+  });
+
+  test("a day runs from its first report, and the next one starts the count again", async () => {
+    const { db, feedback } = await setup();
+    const send = async (n: number) => {
+      for (let i = 0; i < n; i++) expect((await feedback.sendFeedback("u1", { text: `n${i}` })).ok).toBe(true);
+    };
+    await send(1);
+    await hoursPass(db, 23);
+    // Still the same day, and these don't move its start.
+    await send(FEEDBACK_PER_DAY - 1);
+    expect(await feedback.sendFeedback("u1", { text: "one more" })).toEqual({ ok: false, error: { code: "too_much_feedback" } });
+    await hoursPass(db, 2);
+    await send(1);
+    expect((await stored(db)).counts).toEqual({ u1: 1 });
+    // The new day started with that report, so it holds the next ones too.
+    await send(1);
+    expect((await stored(db)).counts).toEqual({ u1: 2 });
+  });
+
+  test("a report the database refuses is not counted", async () => {
+    const { db, store, feedback } = await setup();
+    await feedback.sendFeedback("u1", { text: "hi" });
+    // Asked directly: core never sends a screen that is no path.
+    await expect(store.add({ userId: "u1", text: "x", screen: "no-slash", version: null, source: "profile" }, 99)).rejects.toThrow();
+    expect(await stored(db)).toEqual({ reports: 1, counts: { u1: 1 } });
+  });
+
+  test("deleting the account takes its reports and its count, and no one else's", async () => {
+    const { db, feedback } = await setup();
+    await feedback.sendFeedback("u1", { text: "bye" });
+    await feedback.sendFeedback("u2", { text: "still here" });
+    await db.delete(users).where(eq(users.id, "u1"));
+    expect(await stored(db)).toEqual({ reports: 1, counts: { u2: 1 } });
+    const inbox = await feedback.listFeedback("reader");
+    expect(inbox.ok && inbox.value.map((r) => r.text)).toEqual(["still here"]);
   });
 });
 
 describe("listFeedback", () => {
   test("only the inbox flag reads, and everyone else gets feature_off without a read", async () => {
-    const { feedback, reads } = setup();
-    await feedback.sendFeedback("u1", { text: "first" });
-    await feedback.sendFeedback("u1", { text: "second" });
+    const feedback = createFeedback({ ...deps, store: noStore });
     expect(await feedback.listFeedback("u1")).toEqual({ ok: false, error: { code: "feature_off" } });
     expect(await feedback.listFeedback(null)).toEqual({ ok: false, error: { code: "invalid_user" } });
-    expect(reads).toEqual([]);
+    // The flag alone is what lets a read through.
+    await expect(feedback.listFeedback("reader")).rejects.toThrow("the store was asked: newest");
+  });
+
+  test("the newest reports come first, at most INBOX_LIMIT of them", async () => {
+    const { db, feedback, store } = await setup();
+    for (const text of ["first", "second", "third"]) {
+      await minutePasses(db);
+      await feedback.sendFeedback("u1", { text });
+    }
     const result = await feedback.listFeedback("reader");
-    expect(result.ok && result.value.map((r) => r.text)).toEqual(["second", "first"]);
-    expect(reads).toEqual([INBOX_LIMIT]);
+    expect(result.ok && result.value.map((r) => r.text)).toEqual(["third", "second", "first"]);
+    expect((await store.newest(2)).map((r) => r.text)).toEqual(["third", "second"]);
+    const limits: number[] = [];
+    const counting = createFeedback({ ...deps, store: { ...store, newest: async (limit) => (limits.push(limit), []) } });
+    await counting.listFeedback("reader");
+    expect(limits).toEqual([INBOX_LIMIT]);
+  });
+
+  test("a report carries what was stored and who sent it, with the email only when there is no username", async () => {
+    const { db, feedback } = await setup();
+    await feedback.sendFeedback("u1", { text: "from u1", screen: "/lists", source: "prompt" });
+    const [row] = await db.select().from(feedbackTable);
+    const inbox = async () => {
+      const result = await feedback.listFeedback("reader");
+      if (!result.ok) throw new Error("refused");
+      return result.value;
+    };
+    expect(await inbox()).toEqual([
+      {
+        id: row.id,
+        text: "from u1",
+        screen: "/lists",
+        version: "abc123",
+        source: "prompt",
+        sentAt: row.createdAt.toISOString(),
+        sender: { name: "Name u1", username: null, email: "u1@example.com" },
+      },
+    ]);
+    // With a username the email stays out, and the name is the one friends see.
+    await db.insert(usernames).values({ userId: "u1", username: "spud" });
+    await db.insert(friendProfiles).values({ userId: "u1", displayName: "Spud" });
+    expect((await inbox())[0].sender).toEqual({ name: "Spud", username: "spud", email: null });
   });
 });
