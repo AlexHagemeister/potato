@@ -1,39 +1,46 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useId, useRef, useState, type FormEvent } from "react";
 import type { FriendSettings } from "@/core/friends/friends";
-import { DISPLAY_NAME_MAX_LENGTH } from "@/core/friends/rule";
+import { DISPLAY_NAME_MAX_LENGTH, suggestUsername } from "@/core/friends/rule";
 import { setDisplayNameAction, setFindableByNameAction } from "./actions";
 import { displayNameDraftProblem } from "./display-name-copy";
 import { PhotoRow } from "./photo-row";
+import { saveInOrder, useNewest, type Rendered } from "./saved-answers";
 import UsernameRow from "./username-row";
+
+/** The name friends see, at the head of the tab: as rendered, or as saved since. */
+export function ShownName({ rendered }: { rendered: Rendered<FriendSettings> }) {
+  return useNewest("friends", rendered).displayName;
+}
 
 /**
  * How friends find you (issues 222, 223, and 224): your photo, your username,
  * the name they see, and whether they can find you by that name. Part of
  * Friends (issue 221).
  */
-export function FriendsRows({ initial }: { initial: FriendSettings & { suggestion: string | null } }) {
-  const [settings, setSettings] = useState<FriendSettings>(initial);
+export function FriendsRows({ rendered }: { rendered: Rendered<FriendSettings> }) {
+  // The name and find-by-name rows go by the newest answer. The photo and the username go by the render: their saves
+  // refresh the router.
+  const settings = useNewest("friends", rendered);
+  const initial = rendered.value;
   return (
     <>
       <PhotoRow username={initial.username} name={settings.displayName} initial={initial.photo} />
       {/* Keyed by the username, so one set elsewhere (the shell's ask, then a refresh from the server) starts the row afresh. */}
-      <UsernameRow key={initial.username ?? ""} initial={initial.username} suggestion={initial.suggestion} />
-      <NameRow settings={settings} onSaved={setSettings} />
-      <FindableSwitch settings={settings} onSaved={setSettings} />
+      <UsernameRow key={initial.username ?? ""} initial={initial.username} suggestion={suggestUsername(settings.displayName)} />
+      <NameRow settings={settings} />
+      <FindableSwitch settings={settings} />
     </>
   );
 }
 
-function NameRow({ settings, onSaved }: { settings: FriendSettings; onSaved: (s: FriendSettings) => void }) {
+function NameRow({ settings }: { settings: FriendSettings }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const router = useRouter();
   const fieldId = useId();
   const noteId = useId();
   const errorId = useId();
@@ -45,17 +52,14 @@ function NameRow({ settings, onSaved }: { settings: FriendSettings; onSaved: (s:
     setError(null);
     let result: Awaited<ReturnType<typeof setDisplayNameAction>>;
     try {
-      result = await setDisplayNameAction(name);
+      result = await saveInOrder("friends", () => setDisplayNameAction(name));
     } catch {
       result = { ok: false, error: "Couldn't save. Try again." };
     }
     inFlight.current = false;
     setSaving(false);
     if (result.ok) {
-      onSaved(result.value);
       setEditing(false);
-      // The name heads the Profile tab too, from the copy the router holds.
-      router.refresh();
     } else {
       setError(result.error);
     }
@@ -162,13 +166,12 @@ function NameRow({ settings, onSaved }: { settings: FriendSettings; onSaved: (s:
   );
 }
 
-function FindableSwitch({ settings, onSaved }: { settings: FriendSettings; onSaved: (s: FriendSettings) => void }) {
+function FindableSwitch({ settings }: { settings: FriendSettings }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Shown as the tap asks while the save is out, and put back if it fails.
   const [shown, setShown] = useState<boolean | null>(null);
   const on = shown ?? settings.findableByName;
-  const router = useRouter();
 
   async function toggle() {
     if (saving) return;
@@ -177,12 +180,8 @@ function FindableSwitch({ settings, onSaved }: { settings: FriendSettings; onSav
     setSaving(true);
     setError(null);
     try {
-      const result = await setFindableByNameAction(next);
-      if (result.ok) {
-        onSaved(result.value);
-        // The router keeps this tab's copy for 30 seconds (issue 294): refreshed, it shows the switch as saved.
-        router.refresh();
-      } else setError(result.error);
+      const result = await saveInOrder("friends", () => setFindableByNameAction(next));
+      if (!result.ok) setError(result.error);
     } catch {
       setError("Couldn't save. Try again.");
     }

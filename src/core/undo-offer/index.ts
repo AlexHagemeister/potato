@@ -16,8 +16,8 @@
  *
  * Not after a stale refusal: the kept Undo is for this same title, which changed elsewhere, so core would refuse
  * that Undo too (its compare-and-set needs the row the earlier action left). The card shows where the title really
- * is: at once from the row read after the refusal, or, when that read failed, after the reload that follows the
- * notice's dismissal. The deck differs here: see undoAfterFailedSort.
+ * is: at once from the row read after the refusal, or, when that read failed, once the card's own read of it lands.
+ * The deck differs here: see undoAfterFailedSort.
  *
  * A save that failed here may still have reached the server (a dropped connection). The Undo offered again is then
  * refused by the same compare-and-set, and changes nothing.
@@ -42,8 +42,9 @@ export function undoAfterFailedTap<T extends { id: number }>(kept: T | null, fai
  * Undo as a change made since. One known gap (issue 193): the Undo of a removal (Remove rating on the card, or Remove
  * in Lists) has no row to compare, only "no row now". If the first Undo landed and the row was then removed again
  * elsewhere before the retry, the retry puts the removed row back, undoing a removal nobody asked to undo. A late
- * first request does the same. Nothing is lost (the row comes back with its rating and review), and the window is
- * seconds, so this is accepted and documented for now; issue 193 holds the options for closing it.
+ * first request does the same. Nothing is lost (the row comes back with its rating and review), and it takes a second
+ * removal elsewhere while the Undo is on offer (seconds, or on the title card until it is tapped or dismissed, issue
+ * 199), so this is accepted and documented for now; issue 193 holds the options for closing it.
  *
  * The deck's Undo (its client store's undoLastSort) and the Lists tab's (lists-screen's undoer) use this rule too.
  * The deck's Undo never restores a removal: the deck's actions only write a row. A deck sort's Undo names the sort's write id (issue 338), so the retry of one

@@ -15,11 +15,23 @@ import type { ReactNode } from "react";
  *
  * Both rows pad their sides with `--screen-pad-left` and `--screen-pad-right`
  * (globals.css): 1rem, or more where a phone in landscape has a side safe area.
+ *
+ * `pinnedBar`: the screen has a bar that sticks to its top (`sticky top-0`). It sticks below the top padding, so
+ * that padding, which holds a phone's status bar, gets a cover, or the content would show above the bar as it
+ * scrolls (issue 61). The cover sits under the bar, whose Undo pill reaches into the padding, and under the
+ * new-version prompt, which overlaps the padding on a phone.
  */
-export function Screen({ actions, children }: { actions?: ReactNode; children: ReactNode }) {
+export function Screen({ actions, pinnedBar = false, children }: { actions?: ReactNode; pinnedBar?: boolean; children: ReactNode }) {
   return (
     <>
-      <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-6">
+      <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-[var(--screen-pad-right)] pl-[var(--screen-pad-left)] pt-[var(--screen-pad-top)] pb-6">
+        {pinnedBar && (
+          <div
+            aria-hidden
+            data-slot="pinned-bar-cover"
+            className="sticky -top-[var(--screen-pad-top)] z-[9] -mt-[var(--screen-pad-top)] -mr-[var(--screen-pad-right)] -ml-[var(--screen-pad-left)] h-[var(--screen-pad-top)] bg-background"
+          />
+        )}
         {children}
       </main>
       {actions !== undefined && (

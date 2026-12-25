@@ -10,7 +10,10 @@ import { ScreenSkeleton } from "./_shell/placeholder";
 // take up to 30 s to show). The user's own changes still show at once, because
 // each write clears or corrects what a kept copy would show:
 // - A save on Profile or Friends (a server action) refreshes the router once it
-//   lands, which empties every kept copy (router.refresh).
+//   lands, which empties every kept copy (router.refresh). Back needs those
+//   copies offline (issue 358), so Profile's name, find-by-name, and
+//   notifications saves don't: a kept copy shows their last saved answer
+//   instead (profile/saved-answers.ts).
 // - A title save from Discover, a title card, or Lists updates the Lists rows
 //   kept on the phone, or marks them stale (lists/shown.ts), and a kept Lists
 //   copy then shows this skeleton until it has read the rows again.
