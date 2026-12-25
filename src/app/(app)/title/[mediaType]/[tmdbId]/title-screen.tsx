@@ -286,6 +286,7 @@ export function TitleScreen({ card }: { card: Card }) {
     // notes the change: the row drops this title if it is now on a list, and Search shows its new status.
     if (!applyTitleChange(ref, record)) listsMissed(titleKey);
     readOnReturn.set(titleKey, record);
+    rowKnown(record);
   }
 
   /**
@@ -343,9 +344,9 @@ export function TitleScreen({ card }: { card: Card }) {
    */
   const unsure = useRef(false);
   /**
-   * The title as the server last held it, as far as this card knows, with the Undo then on offer: what a failed tap
-   * rolls back to. Taken at a tap made while no save is unanswered and nothing is unsure, so never a status that a
-   * tap only showed and no save confirmed.
+   * What a failed tap rolls back to: the title as the server last held it, as far as this card knows (rowKnown, or
+   * taken at a tap made while no save is unanswered and nothing is unsure, so never a status that a tap only showed
+   * and no save confirmed), and the Undo last on offer at a tap, until a write lands.
    */
   const saved = useRef<{ state: CardUserState | null; toast: Toast | null }>({ state: opened, toast: null });
   /** This card's own number, in the name its saves are waited on by (send). */
@@ -377,22 +378,25 @@ export function TitleScreen({ card }: { card: Card }) {
     if (JSON.stringify(now) !== JSON.stringify(shown.current)) {
       landed(row);
       setState(now);
-    }
+    } else rowKnown(row);
     const kept = offer ? saved.current.toast : null;
-    const again = kept && sameRow(kept.outcome.current, row) ? { ...kept, id: ++seq.current } : null;
-    dropStaleUndos(row);
-    if (again) setToast((t) => t ?? again);
+    if (!kept) return;
+    const again = { ...kept, id: ++seq.current };
+    setToast((t) => t ?? again);
   }
 
   /**
-   * The title's row is known: an Undo for another row goes, both the one on offer and the one kept from before a
-   * failed tap. Core would refuse it now. But an Undo of a removal matches any "no row", so if kept, it would match
+   * The title's row is known: it is what a failed tap rolls back to, and an Undo for another row goes, both the one on
+   * offer and the one kept from before a failed tap. Core would refuse it now. But an Undo of a removal matches any "no row", so if kept, it would match
    * again after a later removal, and put back the older rating and review in place of the ones just removed.
    */
-  function dropStaleUndos(row: TitleRecord | null) {
+  function rowKnown(row: TitleRecord | null) {
     setToast((t) => (t && sameRow(t.outcome.current, row) ? t : null));
     const kept = saved.current.toast;
-    if (kept && !sameRow(kept.outcome.current, row)) saved.current.toast = null;
+    saved.current = {
+      state: cardUserState(ref, row, new Date()),
+      toast: kept && sameRow(kept.outcome.current, row) ? kept : null,
+    };
   }
 
   // The latest readAgain and the state now shown, for a read that answers after a later render.
@@ -462,7 +466,7 @@ export function TitleScreen({ card }: { card: Card }) {
           const lost = result === null && wait.slow;
           if (!latest || lost) unsure.current = true;
           else if (landedOk(result)) unsure.current = false;
-          // A write landed, so an Undo kept from before it is older than the title's row (dropStaleUndos).
+          // A write landed, so an Undo kept from before it is older than the title's row (rowKnown).
           if (landedOk(result)) saved.current.toast = null;
           const handled = handle(result, latest, wait.slow);
           // No answer at all, after the card said so: the save may have landed. Or this save failed after an older
@@ -515,9 +519,11 @@ export function TitleScreen({ card }: { card: Card }) {
     }
     // What the card shows now is what the server holds, with the Undo on offer now, unless an earlier save has no
     // answer yet or the card is unsure: then the last state that was known stays the one to roll back to. The Undo
-    // comes down with the tap and comes back if the save fails (undoAfterFailedTap), however long the save took. The
+    // on offer is kept either way: after an Undo that got no answer the card is always one of the two, and that Undo
+    // may be the only way back to a rating and review (issue 199). It comes down with the tap and comes back if the save fails (undoAfterFailedTap), however long the save took. The
     // deck differs: it moves on at once, so there the Undo comes back only within the failed sort's own toast.
     if (unanswered.current === 0 && !unsure.current) saved.current = { state, toast };
+    else if (toast) saved.current.toast = toast;
     // Shows at once. The save runs behind it and rolls back if it fails.
     setState({ status: STATUS_OF[kind], rating: null, review: null, skipUntil: null });
     setToast(null);
@@ -590,7 +596,6 @@ export function TitleScreen({ card }: { card: Card }) {
     }
     landed(result.current);
     setState(cardUserState(ref, result.current, new Date()));
-    dropStaleUndos(result.current);
   }
 
   function editSeen(opened: SheetFor, shown: EditShown, rating: number, review: string): Promise<string | null> {
@@ -678,6 +683,12 @@ export function TitleScreen({ card }: { card: Card }) {
     }
   }
 
+  function dismissUndo() {
+    setToast(null);
+    // Not to be offered again by a later read.
+    saved.current.toast = null;
+  }
+
   function dismissNotice() {
     setNotice(null);
     // The read that followed the failure failed too, and the phone may never have read as offline (a server error,
@@ -721,7 +732,7 @@ export function TitleScreen({ card }: { card: Card }) {
               key={toast.id}
               message={toast.message}
               onUndo={() => void undo()}
-              onDismiss={toast.stays ? () => setToast(null) : undefined}
+              onDismiss={toast.stays ? dismissUndo : undefined}
             />
           )}
         </div>
