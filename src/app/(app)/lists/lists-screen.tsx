@@ -260,7 +260,7 @@ export function ListsScreen({
   // A restored copy whose kept rows are stale (a change of the user's own they couldn't take, such as a Discover sort),
   // or that came up while a title write was still on its way (a title card's save, the tab tapped at once), would show
   // the lists without it. So it shows placeholder rows until the writes have settled and the rows have been read again
-  // (the check below). A fresh render reads again behind its rows. Decided as each render comes up (catch-up.ts).
+  // (the check below). A fresh render reads again behind its rows. Decided on mount, and for each fresh render after (catch-up.ts).
   const catchUpNow = () => catchUpFor({ restored, stale: listsStale(), msSinceWrite: msSinceTitleWrite() });
   const [arrival, setArrival] = useState(() => ({ catchUp: catchUpNow() }));
   const [catchingUp, setCatchingUp] = useState(arrival.catchUp === "placeholders");
@@ -338,10 +338,10 @@ export function ListsScreen({
   if (renderId !== seen.renderId || addressKey !== seen.address) {
     setSeen({ renderId, address: addressKey });
     const newRender = renderId !== seen.renderId;
-    if (newRender) {
-      const catchUp = catchUpNow();
-      setArrival({ catchUp });
-      setCatchingUp(catchUp === "placeholders");
+    // A restored copy shows the rows already kept here, so only a fresh render needs its own check.
+    if (newRender && !restored) {
+      setArrival({ catchUp: catchUpNow() });
+      setCatchingUp(false);
     }
     const sameView = sameFilterChoice(addressFilters, filters) && sameListSorts(addressSorts, sorts);
     // This screen's own writes name the list, filters, and sorts it already shows.
@@ -604,7 +604,8 @@ export function ListsScreen({
       replaced = true;
       clearTimeout(timer);
     };
-    // Once per render the screen shows, fresh or restored: that is when the rows may be stale.
+    // Once per mount (Back, or the tab tapped within 30 seconds, brings the screen up again), and once per fresh render
+    // on a screen already up: that is when the rows may be stale.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [arrival]);
 

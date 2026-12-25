@@ -22,9 +22,8 @@ export const FRESH_READ_MARGIN_MS = 15_000;
 export type CatchUp = "placeholders" | "behind" | "clear" | "none";
 
 /**
- * Asked once for each render the screen shows, not once per mount: the Lists tab tapped while on Lists brings a fresh
- * render to the screen already up, and that render can have read before a save it then can't replay (a row past its
- * first page, issue 166).
+ * Asked on mount, and again for each fresh render: the Lists tab tapped while on Lists brings one to the screen already
+ * up, and that render can have read before a save it then can't replay (a row past its first page, issue 166).
  *
  * `restored`: the router's copy of a render shown before, over the rows kept in shown.ts. Those are stale only if marked,
  * or if a write was on its way. A fresh render may be older than any write that settled within its read's margin.
