@@ -4,6 +4,7 @@
 
 import type { CachePick, CacheStore } from "../cache/cache-store";
 import { mapWithConcurrency } from "../concurrency";
+import { errorText } from "../error-text";
 import type { DiscoverQuery } from "../for-you/types";
 import { formatTitleKey } from "../title-id";
 import type { Candidate, MediaType, TitleId } from "../types";
@@ -103,7 +104,7 @@ export interface DetailsWarmUp {
   filled: number;
   /** Had a copy close to its purge, and has a fresh one now. */
   refreshed: number;
-  /** TMDB answered that it has no such title. */
+  /** TMDB has no such title, or sent nothing usable for it. */
   gone: number;
   /** Still waiting for a later night: over the bound, past the deadline, or their fetch failed. */
   left: number;
@@ -167,7 +168,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       const at = now().getTime();
       return new Map([...rows].map(([key, entry]) => [key, { data: entry.data, fresh: entry.expiresAt.getTime() > at }]));
     } catch (err) {
-      console.warn("tmdb cache batch read failed, reading titles one by one:", err);
+      console.warn(`tmdb cache batch read failed, reading titles one by one: ${errorText(err)}`);
       return null;
     }
   }
@@ -556,8 +557,8 @@ export function createTmdbClient(options: TmdbClientOptions) {
   /**
    * Keeps these titles' cached details from running out, for the daily cron (issue 206): fetches those with no copy
    * first, in the order given, then those whose copy expired over DETAILS_WARM_EXPIRED_MS ago, oldest first, within
-   * `budget`. A failed fetch leaves the old copy as it was. A title TMDB answered 404 for is left out for
-   * TMDB_TTL_MS.detailsMissing. Throws when the cache can't be read, since every title would look like a missing one.
+   * `budget`. A failed fetch leaves the old copy as it was. A title TMDB answered 404 for, or sent no usable title
+   * for, is left out for TMDB_TTL_MS.detailsMissing. Throws when the cache can't be read, since every title would look like a missing one.
    */
   async function refreshOldDetails(ids: readonly TitleId[], budget: FetchBudget): Promise<DetailsWarmUp> {
     const out: DetailsWarmUp = { filled: 0, refreshed: 0, gone: 0, left: 0 };
@@ -716,7 +717,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       try {
         await factsStore.putMany(fresh);
       } catch (err) {
-        console.warn("tmdb facts write failed:", err);
+        console.warn(`tmdb facts write failed: ${errorText(err)}`);
       }
     }
     return sent;

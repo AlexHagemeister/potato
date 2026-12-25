@@ -11,6 +11,7 @@
 // cannot keep a good load's response from being sent.
 
 import { runNightlyCachePurge, CACHE_PURGE_TIMEOUT_MS, type ExpiredEntryDeleter, type NightlyCachePurgeOutcome } from "../cache";
+import { errorText } from "../error-text";
 import { ImdbLoadGuardError, type LoadImdbRatingsResult } from "./loader";
 
 /** Time kept back at the end of the budget for sending the response. */
@@ -98,8 +99,9 @@ async function runUpkeep(
     console.log(name, outcome);
     return { ok: true, ...outcome };
   } catch (err) {
-    const error = err instanceof Error ? err.message : String(err);
-    console.error(`${name.toUpperCase()} FAILED: ${error}`, err);
+    // The text, not the error itself: a failed query's error holds every parameter (errorText).
+    const error = errorText(err);
+    console.error(`${name.toUpperCase()} FAILED: ${error}`);
     return { ok: false, error };
   } finally {
     clearTimeout(timer);

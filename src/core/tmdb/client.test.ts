@@ -947,6 +947,31 @@ describe("refreshOldDetails (issue 206, the nightly warm-up of listed titles)", 
     expect(CACHE_PURGE_GRACE_MS - DETAILS_WARM_EXPIRED_MS).toBeGreaterThanOrEqual(10 * DAY);
   });
 
+  test("the note about a missing title runs out twice over before the purge would take the old copy", () => {
+    expect(2 * TMDB_TTL_MS.detailsMissing).toBeLessThan(CACHE_PURGE_GRACE_MS - DETAILS_WARM_EXPIRED_MS);
+  });
+
+  for (const [name, wrong] of [
+    ["a 404", notFound],
+    ["a 200 with no title in it", json({})],
+  ] as const) {
+    test(`${name}, wrongly, two times running never costs a listed title its copy`, async () => {
+      const cache = new MemoryCacheStore();
+      const good = json({ ...matrixDetails, id: 1 });
+      const { client, calls, advance } = setup({ "/movie/1": [good, wrong, wrong, good] }, cache);
+      await client.lookupTitles([movie(1)]);
+      const start = new Date("2026-11-06T12:00:00Z").getTime();
+      for (let night = 1; night <= 60; night++) {
+        advance(DAY);
+        // The purge runs before the warm-up, as in the daily job.
+        await cache.deleteExpiredBefore(new Date(start + night * DAY - CACHE_PURGE_GRACE_MS), 100);
+        await client.refreshOldDetails([movie(1)], BUDGET);
+        expect(await cache.get("tmdb:v1:details:/movie/1?language=en-US"), `night ${night}`).not.toBeNull();
+      }
+      expect(calls.length).toBeGreaterThanOrEqual(4); // both wrong answers were given, then a good one
+    });
+  }
+
   test("stops at its limit and at its deadline, and says how many are left", async () => {
     const { client, calls } = setup(routes());
     const all = [1, 2, 3, 4, 5].map(movie);
@@ -988,7 +1013,7 @@ describe("refreshOldDetails (issue 206, the nightly warm-up of listed titles)", 
     advance(DAY);
     expect(await client.refreshOldDetails(listed, { limit: 2, concurrency: 1 })).toEqual({ filled: 0, refreshed: 0, gone: 1, left: 0 });
     calls.length = 0;
-    for (let night = 0; night < 10; night++) {
+    for (let night = 0; night < 5; night++) {
       advance(DAY);
       await client.refreshOldDetails(listed, BUDGET);
     }

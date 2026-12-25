@@ -203,6 +203,23 @@ describe("runDailyJob", () => {
     expect(errors).toEqual(["TITLE DETAILS WARM-UP FAILED: db down"]);
   });
 
+  test("an upkeep's failed query is logged and answered in a few hundred characters", async () => {
+    const huge = async () => {
+      throw new Error(`Failed query: select 1\nparams: ${"tmdb:v1:details:/movie/1,".repeat(6000)}`, { cause: new Error("connection refused") });
+    };
+    const ran = await runDailyJob({
+      loadRatings: async () => LOAD,
+      cacheStore: recordingStore(async () => 0),
+      maintainFacts: huge,
+      warmDetails: huge,
+      budgetMs: BUDGET,
+    });
+    expect(JSON.stringify(ran.body).length).toBeLessThan(2_000);
+    expect(ran.body.titleDetails).toEqual({ ok: false, error: expect.stringContaining("(cause: connection refused)") });
+    expect(errors.length).toBe(2);
+    for (const line of errors) expect(line.length).toBeLessThan(800);
+  });
+
   test("a details warm-up that stalls is cut off, and one with no time left is not started", async () => {
     const run = async (left: number) => {
       let started = false;

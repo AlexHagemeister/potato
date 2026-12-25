@@ -45,8 +45,10 @@ export const TMDB_TTL_MS = {
   /**
    * A title TMDB answered 404 for in the nightly warm-up of listed titles' details (issue 206): remembered, so it does
    * not take a place in every night's bound. Only the warm-up reads this. A card or a list still asks TMDB.
+   * Under half of the 15 nights DETAILS_WARM_EXPIRED_MS leaves, so a title TMDB wrongly answers 404 for, even twice
+   * running, is asked for again while its old copy is still there.
    */
-  detailsMissing: 30 * DAY_MS,
+  detailsMissing: 7 * DAY_MS,
 } as const;
 
 /**
