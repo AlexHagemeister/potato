@@ -25,6 +25,7 @@ import {
   stalled,
   startAgain,
   withShuffleSeed,
+  type DeckQueue,
 } from "./index";
 
 function card(tmdbId: number, mediaType: MediaType = "movie"): DeckPageCard {
@@ -104,13 +105,28 @@ describe("needsMore", () => {
     for (let i = 0; i < MAX_EMPTY_PAGES; i++) q = addPage(q, { cards: [], nextCursor: `c${i}` });
     expect(needsMore(q)).toBe(false);
     expect(stalled(q)).toBe(true);
-    // Under a minimum IMDb rating the same stop is the end of the bounded search, not a stall.
-    expect(queueStop(q, false)).toBe("stalled");
-    expect(queueStop(q, true)).toBe("reach_spent");
-    expect(queueStop(emptyQueue(), true)).toBeNull();
     q = resumeQueue(q);
     expect(needsMore(q)).toBe(true);
     expect(stalled(q)).toBe(false);
+  });
+
+  test("a stop blames the minimum IMDb rating only when it emptied a page of this streak (issue 70)", () => {
+    const pages = (q: DeckQueue, byMinimum: boolean[]) =>
+      byMinimum.reduce((acc, emptiedByMinimum, i) => addPage(acc, { cards: [], nextCursor: `c${i}`, emptiedByMinimum }), q);
+    const streak = (n: number, value: boolean) => Array<boolean>(n).fill(value);
+    expect(queueStop(emptyQueue(), true)).toBeNull();
+    expect(queueStop(pages(emptyQueue(), streak(MAX_EMPTY_PAGES, true)), true)).toBe("reach_spent");
+    expect(queueStop(pages(emptyQueue(), streak(MAX_EMPTY_PAGES, true)), false)).toBe("stalled");
+    // Every page was empty for another reason (titles already sorted, say): a lower minimum would not have helped.
+    expect(queueStop(pages(emptyQueue(), streak(MAX_EMPTY_PAGES, false)), true)).toBe("stalled");
+    // One page the minimum emptied, wherever it falls: a lower one would have turned something up.
+    expect(queueStop(pages(emptyQueue(), [true, ...streak(MAX_EMPTY_PAGES - 1, false)]), true)).toBe("reach_spent");
+    expect(queueStop(pages(emptyQueue(), [...streak(MAX_EMPTY_PAGES - 1, false), true]), true)).toBe("reach_spent");
+    // A new streak (Keep looking, or a card in between) forgets the last one's reason.
+    const blamed = pages(emptyQueue(), streak(MAX_EMPTY_PAGES, true));
+    expect(queueStop(pages(resumeQueue(blamed), streak(MAX_EMPTY_PAGES, false)), true)).toBe("stalled");
+    const dealt = addPage(blamed, { cards: [card(1)], nextCursor: "c" });
+    expect(queueStop(pages(dealt, streak(MAX_EMPTY_PAGES, false)), true)).toBe("stalled");
   });
 
   test("a page with a new card resets the empty streak", () => {
@@ -349,6 +365,13 @@ describe("forgetTitle", () => {
     q = forgetTitle(q, card(1));
     expect(q).toMatchObject({ cursor: null, exhausted: false, shuffleSeed: "seed" });
     expect(needsMore(q)).toBe(true);
+  });
+
+  test("a streak of pages a minimum IMDb rating emptied is not blamed for the pages after the restart", () => {
+    let q = removeCard(addPage(emptyQueue(), { cards: [card(1)], nextCursor: "c" }), card(1));
+    q = forgetTitle(addPage(q, { cards: [], nextCursor: "c2", emptiedByMinimum: true }), card(1));
+    for (let i = 0; i < MAX_EMPTY_PAGES; i++) q = addPage(q, { cards: [], nextCursor: `d${i}`, emptiedByMinimum: false });
+    expect(queueStop(q, true)).toBe("stalled");
   });
 });
 

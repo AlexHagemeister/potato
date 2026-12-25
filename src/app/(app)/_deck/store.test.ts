@@ -1644,6 +1644,29 @@ describe("a Seen it save of the sheet's own that failed late", () => {
     }
     expect(snapshot().notice).toBeNull();
   });
+
+  test("the same when the sheet was closed and opened again for the second Save", async () => {
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 15_000 ? 0 : ms)) as typeof setTimeout;
+    try {
+      const slow = deferred<DeckActionResult>();
+      seenAnswer = () => slow.promise;
+      store.holdReload(true);
+      expect(await store.markCardSeen(CARDS[0], 8, null, undefined, {})).toBe("No answer yet. Your save may still go through.");
+      store.holdReload(false);
+      store.holdReload(true);
+      globalThis.setTimeout = real;
+      const second = store.markCardSeen(CARDS[0], 6, null, undefined, {});
+      seenAnswer = async () => ({ ok: true, outcome: { previous: null, current: row(101, { status: "seen", rating: 6 }) } });
+      slow.resolve({ ok: false, error: "Couldn't save. Try again." });
+      expect(await second).toBeNull();
+    } finally {
+      globalThis.setTimeout = real;
+      store.holdReload(false);
+    }
+    expect(snapshot().toast?.message).toBe("Marked as seen");
+    expect(snapshot().notice).toBeNull();
+  });
 });
 
 describe("the title in a brought-back Undo (issue 179)", () => {
@@ -1719,6 +1742,19 @@ describe("a page on its way when the sorted-elsewhere check is sent (issue 55)",
     store.resumeDeck();
     page.resolve(Response.json({ ok: true, page: { kind: "cards", cards: CARDS, nextCursor: null } } satisfies DeckResponse));
     await settle();
+    slow.resolve(Response.json({ ok: true, hidden: [] }));
+    await settle();
+    expect(queued(101)).toBe(false);
+  });
+
+  test("a return while a check is out sends its own, since a title may have been sorted elsewhere after the first", async () => {
+    const slow = deferred<Response>();
+    hiddenAnswer = () => (hiddenChecks.length === 1 ? slow.promise : Promise.resolve(Response.json({ ok: true, hidden: [{ mediaType: "movie", tmdbId: 101 }] })));
+    store.resumeDeck();
+    store.resumeDeck();
+    await settle();
+    expect(hiddenChecks).toHaveLength(2);
+    expect(top()).toBe(102);
     slow.resolve(Response.json({ ok: true, hidden: [] }));
     await settle();
     expect(queued(101)).toBe(false);

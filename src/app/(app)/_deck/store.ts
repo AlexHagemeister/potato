@@ -334,8 +334,7 @@ function recheckKept() {
     set({ queue: restartCursor(state.queue) });
   } else {
     returns++;
-    // A return while a check is on its way (or React's development double mount) relies on that check.
-    if (checks.size === 0) void dropSortedElsewhere();
+    void dropSortedElsewhere();
   }
 }
 
@@ -345,7 +344,8 @@ function recheckKept() {
  * included (core's dropTitles, VISION invariant 3). One small request per
  * return to the tab, no deck refetch, and not throttled: a return is when a
  * title may have been sorted elsewhere, so a skipped check could leave one on
- * screen. If it fails, the deck keeps its cards: the next return asks again.
+ * screen. Checks may overlap (a return while one is out): each drops what it
+ * finds. If it fails, the deck keeps its cards: the next return asks again.
  *
  * The answer may predate a change made here, so a local change wins: a title
  * touched (see touch) after the check was sent stays put, and so does a title
@@ -936,12 +936,11 @@ export async function markCardSeen(
   // past the sheet: after an Undo the card can come back, and its next sheet starts from the title as it is then.
   if (seenSaves?.opened !== opened) seenSaves = { opened, sheet: seenSheet(toTitleId(card), deckContextOf(card)) };
   const save = seenSaves.sheet.save(rating, review ?? "");
-  const saves = seenSaves;
   const waited = await bounded.run(
     `deck ${save.signature}`,
-    (wait) => saveCardSeen(card, save, wait, saves),
+    (wait) => saveCardSeen(card, save, wait),
     (error) => {
-      if (error !== null && gen === generation) saves.failedNotice = showNotice(error);
+      if (error !== null && gen === generation) lateSeenFailure = { key: save.key, notice: showNotice(error) };
       onLate?.(error);
     },
     save.key,
@@ -949,19 +948,16 @@ export async function markCardSeen(
   return waited.timedOut ? NO_ANSWER_SAVE : waited.result;
 }
 
-interface SeenSaves {
-  /** Stands for one opening of the sheet. */
-  opened: object;
-  sheet: SheetSaves<DeckActionResult>;
-  /** The notice of a Save of its own that failed late, taken down once another one lands. */
-  failedNotice?: number;
-}
-
-/** The saves of the Seen it sheet last saved from. */
-let seenSaves: SeenSaves | null = null;
+/** The saves of the Seen it sheet last saved from. `opened` stands for one opening of the sheet. */
+let seenSaves: { opened: object; sheet: SheetSaves<DeckActionResult> } | null = null;
+/**
+ * The last notice of a Seen it save that failed after its wait ran out, and its title (formatTitleKey). It goes once a
+ * save of that title lands, from the same opening of the sheet or a later one. One is enough: one notice shows at a time.
+ */
+let lateSeenFailure: { key: string; notice: number } | null = null;
 
 /** Sends a Seen it save and handles its answer, whenever it comes. Resolves to the error, or null once saved. */
-async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult>, wait: SaveWait, saves: SeenSaves): Promise<string | null> {
+async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult>, wait: SaveWait): Promise<string | null> {
   const gen = generation;
   const key = formatTitleKey(card);
   touch(key);
@@ -982,7 +978,7 @@ async function saveCardSeen(card: DeckPageCard, save: TitleSave<DeckActionResult
     return result.error;
   }
   preload();
-  if (saves.failedNotice !== undefined) dismissNotice(saves.failedNotice);
+  if (lateSeenFailure?.key === key) dismissNotice(lateSeenFailure.notice);
   sorted("seen", card, Promise.resolve(result), null).live.settled = result;
   return null;
 }

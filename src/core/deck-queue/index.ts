@@ -41,6 +41,8 @@ export interface DeckQueue {
   exhausted: boolean;
   /** Pages in a row that added no card. */
   emptyPages: number;
+  /** One of those pages was empty because of the minimum IMDb rating (DeckPage.emptiedByMinimum). Means nothing at 0 emptyPages. */
+  emptiedByMinimum: boolean;
   /**
    * After a refresh: the title that was on screen. If the next page deals it
    * again, it goes back on top, so the user keeps their card with fresh data.
@@ -57,7 +59,7 @@ export interface DeckQueue {
 }
 
 export function emptyQueue(): DeckQueue {
-  return { cards: [], dealt: new Set(), cursor: null, exhausted: false, emptyPages: 0, keepOnTop: null, shuffleSeed: null };
+  return { cards: [], dealt: new Set(), cursor: null, exhausted: false, emptyPages: 0, emptiedByMinimum: false, keepOnTop: null, shuffleSeed: null };
 }
 
 /**
@@ -70,7 +72,7 @@ export function withShuffleSeed(queue: DeckQueue, make: () => string): DeckQueue
 }
 
 /** Appends a page's new cards and takes its cursor. */
-export function addPage(queue: DeckQueue, page: { cards: DeckPageCard[]; nextCursor: string | null }): DeckQueue {
+export function addPage(queue: DeckQueue, page: { cards: DeckPageCard[]; nextCursor: string | null; emptiedByMinimum?: boolean }): DeckQueue {
   const dealt = new Set(queue.dealt);
   const fresh: DeckPageCard[] = [];
   for (const card of page.cards) {
@@ -88,6 +90,8 @@ export function addPage(queue: DeckQueue, page: { cards: DeckPageCard[]; nextCur
     cursor: page.nextCursor,
     exhausted: page.nextCursor === null,
     emptyPages: fresh.length > 0 ? 0 : queue.emptyPages + 1,
+    // A streak that starts here (0 empty pages so far) forgets the last one's reason.
+    emptiedByMinimum: (queue.emptyPages > 0 && queue.emptiedByMinimum) || page.emptiedByMinimum === true,
     // Only the first page after a refresh may put the old card back on top.
     keepOnTop: null,
   };
@@ -105,15 +109,16 @@ export function stalled(queue: DeckQueue): boolean {
 
 /**
  * Why a queue stopped asking, or null when it has not. "reach_spent" is a
- * stall under a minimum IMDb rating. Each such page already reached several
- * take rounds deep (MIN_RATING_TAKE_ROUNDS in the deck service), so
- * MAX_EMPTY_PAGES empty pages in a row mean a long, bounded search found
- * nothing more rated that high. The screen says so plainly, as the end of
- * the deck for these filters, instead of "Still looking".
+ * stall under a minimum IMDb rating that emptied at least one of the streak's
+ * pages, so a lower minimum would have turned something up. The screen says
+ * so plainly, as the end of the deck for these filters, instead of "Still
+ * looking". When every page was empty for another reason (the user has already
+ * sorted all the titles it read, say), the minimum is not to blame, so it is
+ * a plain stall (issue 70).
  */
 export function queueStop(queue: DeckQueue, minimumRating: boolean): "stalled" | "reach_spent" | null {
   if (!stalled(queue)) return null;
-  return minimumRating ? "reach_spent" : "stalled";
+  return minimumRating && queue.emptiedByMinimum ? "reach_spent" : "stalled";
 }
 
 /** Lets a stalled queue ask again (the screen's retry). */
@@ -157,7 +162,7 @@ export function refreshQueue(queue: DeckQueue, newDeal: boolean): DeckQueue {
   const dealt = new Set(queue.dealt);
   for (const card of queue.cards) dealt.delete(formatTitleKey(card));
   const top = queue.cards[0];
-  return { cards: [], dealt, cursor: null, exhausted: false, emptyPages: 0, keepOnTop: top ? formatTitleKey(top) : null, shuffleSeed: newDeal ? null : queue.shuffleSeed };
+  return { cards: [], dealt, cursor: null, exhausted: false, emptyPages: 0, emptiedByMinimum: false, keepOnTop: top ? formatTitleKey(top) : null, shuffleSeed: newDeal ? null : queue.shuffleSeed };
 }
 
 /**
