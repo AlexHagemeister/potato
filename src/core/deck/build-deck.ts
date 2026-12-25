@@ -338,7 +338,8 @@ function desc(a: number, b: number): number {
 
 /**
  * A pool's own gate: top rated needs enough votes, and a deep cut sits in the
- * band below that with a good score. Popular and "for you" take every title.
+ * band below that with a good score. Popular and "for you" take every title
+ * (Popular's floor is TMDB-side: DISCOVER_VOTE_FLOORS in ../tmdb/constants).
  * The gate holds whether the pool is then ranked or shuffled.
  */
 function gatePool(pool: PoolName, entries: Entry[]): Entry[] {

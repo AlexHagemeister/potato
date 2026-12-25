@@ -89,8 +89,16 @@ export const TMDB_FANOUT_CONCURRENCY = 8;
  * returns.
  */
 export const DISCOVER_VOTE_FLOORS = {
-  /** Popular: enough votes that the title is real, not a placeholder entry. */
+  /** Popular: enough votes that the title is real, not a placeholder entry, and that its average means something. */
   popularMin: 50,
+  /**
+   * Popular's lowest TMDB average, per media type, so a shuffled deck does not open on clearly weak titles (issue
+   * 131). Set by what each value removed on 2026-12-24, judged by IMDb. Movies: under 6 nearly all sit under 6 on IMDb
+   * too (War of the Worlds 2025, Batman & Robin). Series: under 5.5 are mostly soaps and reality shows, but from 5.5
+   * to 6 sit shows IMDb rates 6.5 or higher (The Tonight Show Starring Jimmy Fallon, Real Time with Bill Maher). 0 turns
+   * a floor off. TMDB applies it, so a narrow deck spends no page reads on the titles it leaves out.
+   */
+  popularMinAverage: { movie: 6, tv: 5.5 },
   /** Top rated: well-known titles only. */
   topRatedMin: 1000,
   /** Deep cuts: a band of fewer votes, with a minimum average. */
