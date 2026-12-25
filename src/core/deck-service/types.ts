@@ -136,7 +136,8 @@ export interface DeckRequest {
  *
  * `cards` can be short, or even empty, while `nextCursor` is non-null: the
  * engine drops titles after the service has paid to look them up (top rated
- * and deep cuts gate on IMDb votes, "on my services" on availability). Keep
+ * and deep cuts gate on IMDb votes, deep cuts needs an IMDb rating for a
+ * series, "on my services" on availability). Keep
  * calling with `nextCursor` until enough cards are queued or it is null.
  * Every call moves the cursor forward. A title can come back on a later page
  * from another pool, so drop cards whose (mediaType, tmdbId) is already queued.

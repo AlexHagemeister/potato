@@ -47,6 +47,11 @@ export interface DeckInput {
   /** Candidates per source. A missing pool counts as empty. "for_you" arrives in taste order, which a ranked deck keeps and a shuffled one does not (see shuffleSeed). */
   pools: Partial<Record<PoolName, readonly Candidate[]>>;
   /**
+   * Whether the candidates' IMDb ratings could be read. "loaded": a candidate without `imdb` has no IMDb rating.
+   * "unavailable": a missing `imdb` says nothing, so the rule that needs a rating (needsImdbRating) does not apply.
+   */
+  imdbRatings: "loaded" | "unavailable";
+  /**
    * The shuffle seed. With one, each pool's titles are dealt in an order that
    * depends only on the seed and the title, so a new seed is a new deal and
    * the same seed is the same deck. Each pool keeps its own gate (the vote
@@ -109,12 +114,15 @@ export function buildDeck(input: DeckInput): DeckResult {
   const hidden = hiddenKeys(input.states, input.now);
   const passes = createFilterMatcher(input.filters, input.userProviderIds);
 
+  const ratingsLoaded = input.imdbRatings === "loaded";
+
   const ordered = (pool: PoolName): Entry[] => {
     const entries: Entry[] = [];
     for (const c of input.pools[pool] ?? []) {
       const key = tryFormatTitleKey(c);
       // A malformed row (bad media type or ID) is skipped, not allowed to sink the whole deck.
       if (key === null || hidden.has(key) || !passes(c)) continue;
+      if (ratingsLoaded && !c.imdb && needsImdbRating(input.mode, c)) continue;
       entries.push(toEntry(c, pool, key));
     }
     const eligible = gatePool(pool, entries);
@@ -339,6 +347,15 @@ function desc(a: number, b: number): number {
 /** True for a pool gated on vote counts (gatePool). Without IMDb's numbers its gate falls back to TMDB's. */
 export function gatesOnVotes(pool: PoolName): boolean {
   return pool === "top_rated" || pool === "deep_cuts";
+}
+
+/**
+ * Deep cuts deals only series that have an IMDb rating (Alex's ruling on issue 31). TMDB lists entries that are not
+ * shows as series (lyric videos, compilations), and enough votes there let them through the gate below. Movies need no
+ * rating, and neither does any other mode, the blend's deep cuts turns included.
+ */
+function needsImdbRating(mode: DiscoveryMode, c: Candidate): boolean {
+  return mode === "deep_cuts" && c.mediaType === "tv";
 }
 
 /**

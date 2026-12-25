@@ -47,6 +47,7 @@ function run(overrides: Partial<DeckInput> = {}): DeckResult {
       now: NOW,
       ratedCount: 0,
       pools: {},
+      imdbRatings: "loaded",
       ...overrides,
     }),
   );
@@ -382,6 +383,32 @@ describe("single modes", () => {
     expect(keys({ pools, mode: "deep_cuts" })).toEqual(["movie:2", "movie:7", "movie:1", "movie:6"]);
   });
 
+  describe("a series with no IMDb rating (issue 31)", () => {
+    // Passes the gates on TMDB's numbers alone. Deep cuts and top rated want different vote counts.
+    const tv = (votes: number) => cand(1, { mediaType: "tv", tmdbVoteAverage: 8, tmdbVoteCount: votes });
+    const cut = tv(VOTE_THRESHOLDS.tmdb.deepCutsMin);
+    const rated = cand(2, { mediaType: "tv", imdb: { rating: 8, votes: 5_000 } });
+    const movie = cand(3, { tmdbVoteAverage: 7.5, tmdbVoteCount: 500 });
+    const pools = { deep_cuts: [cut, rated, movie] };
+
+    test("deep cuts leaves it out, ranked and shuffled, and keeps rated series and a movie with no rating", () => {
+      expect(keys({ pools, mode: "deep_cuts" })).toEqual(["tv:2", "movie:3"]);
+      expect(keys({ pools, mode: "deep_cuts", shuffleSeed: "s" }).sort()).toEqual(["movie:3", "tv:2"]);
+    });
+
+    test("deep cuts keeps it while IMDb ratings are unavailable", () => {
+      expect(keys({ pools, mode: "deep_cuts", imdbRatings: "unavailable" }).sort()).toEqual(["movie:3", "tv:1", "tv:2"]);
+    });
+
+    test("every other mode deals it, the blend's deep cuts turns included", () => {
+      const ratedCount = FOR_YOU_MIN_RATINGS;
+      expect(keys({ pools: { popular: [cut] }, mode: "popular" })).toEqual(["tv:1"]);
+      expect(keys({ pools: { top_rated: [tv(VOTE_THRESHOLDS.tmdb.topRatedMin)] }, mode: "top_rated" })).toEqual(["tv:1"]);
+      expect(keys({ pools: { for_you: [cut] }, mode: "for_you", ratedCount })).toEqual(["tv:1"]);
+      expect(keys({ pools, mode: "blend" }).sort()).toEqual(["movie:3", "tv:1", "tv:2"]);
+    });
+  });
+
   test("for you keeps the order it was given", () => {
     const pools = { for_you: [cand(3, { popularity: 1 }), cand(1, { popularity: 99 }), cand(2)] };
     expect(keys({ pools, mode: "for_you", ratedCount: FOR_YOU_MIN_RATINGS })).toEqual(["movie:3", "movie:1", "movie:2"]);
@@ -632,6 +659,7 @@ describe("purity", () => {
         top_rated: [cand(5, { imdb: { rating: 8, votes: 30_000 } }), cand(4, { imdb: { rating: 9, votes: 30_000 } })],
         for_you: [cand(6), cand(1)],
       },
+      imdbRatings: "loaded",
     };
     const before = JSON.stringify(input);
     const first = run(input);

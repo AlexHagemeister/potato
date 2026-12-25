@@ -413,6 +413,7 @@ export function createDeckService(deps: DeckServiceDeps) {
           now,
           ratedCount,
           pools: candidatePools,
+          imdbRatings: ratingMap === "unavailable" ? "unavailable" : "loaded",
           shuffleSeed,
         });
         if (built.kind !== "cards") throw new Error("getDeck: the engine locked a deck the service had unlocked");
