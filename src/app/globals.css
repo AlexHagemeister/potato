@@ -24,6 +24,8 @@
    */
   --screen-pad-left: max(1rem, env(safe-area-inset-left));
   --screen-pad-right: max(1rem, env(safe-area-inset-right));
+  /* A screen's top padding: below the status bar on a phone. */
+  --screen-pad-top: calc(env(safe-area-inset-top) + 0.75rem);
   /* The app's width: the screen's, except on a computer, where it is a phone-width column (.app-shell). */
   --app-width: 100vw;
   color-scheme: dark;

@@ -550,7 +550,7 @@ export function SearchScreen({ initialQuery, overlay }: { initialQuery: string; 
 
   if (overlay) return overlay.frame(box, view.kind === "idle" ? null : results);
   return (
-    <Screen>
+    <Screen pinnedBar>
       <ScreenTitle>Search</ScreenTitle>
       {box}
       {results}

@@ -59,7 +59,7 @@ export function FriendsScreen({ initial, me }: { initial: FriendsOverview; me: R
   }, []);
 
   return (
-    <Screen>
+    <Screen pinnedBar={overview.me.username !== null}>
       <ScreenTitle>Friends</ScreenTitle>
       {overview.me.username === null ? (
         <PickUsername name={name} suggestion={suggestUsername(name)} />
