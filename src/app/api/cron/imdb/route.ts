@@ -4,6 +4,7 @@
 // because it already runs nightly. Thin: the auth check and the job (load, then
 // purge) live in src/core.
 
+import { isPreviewDeployment } from "@/core/auth/auth";
 import { PostgresCacheStore } from "@/core/cache";
 import { isAuthorizedCronRequest } from "@/core/cron-auth";
 import { createPostgresRatingsLoadTarget, loadImdbRatings } from "@/core/imdb";
@@ -21,7 +22,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 export async function GET(request: Request) {
-  if (!isAuthorizedCronRequest(request.headers.get("authorization"), process.env.CRON_SECRET)) {
+  // Never on a preview, right secret or not: previews share the production database (issue 320).
+  if (isPreviewDeployment() || !isAuthorizedCronRequest(request.headers.get("authorization"), process.env.CRON_SECRET)) {
     return new Response("Unauthorized", { status: 401 });
   }
   const { status, body } = await runDailyJob({

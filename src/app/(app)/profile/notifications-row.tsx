@@ -1,10 +1,11 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
-import { readPermission, turnOnDevice, type Permission } from "../_notifications/device";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { NotificationSettings } from "@/core/notifications/notifications";
+import { readPermission, syncDevice, turnOnDevice, type Permission } from "../_notifications/device";
 import { useStandalone } from "../_install/store";
 import { setNotificationsEnabledAction } from "./actions";
+import { saveInOrder, useNewest, type Rendered } from "./saved-answers";
 
 /** This device: null when it can't show notifications here, "unknown" on the server. */
 type Device = Permission | null | "unknown";
@@ -20,8 +21,9 @@ function subscribeReturn(listener: () => void) {
  * permission too, which only a tap on it can give. So while the account is on and this device is not, a line under the
  * switch says what is missing and, where a tap can fix it, has the button.
  */
-export function NotificationsRow({ userId, publicKey, initial }: { userId: string; publicKey: string | null; initial: boolean }) {
-  const [enabled, setEnabled] = useState(initial);
+export function NotificationsRow({ publicKey, rendered }: { publicKey: string | null; rendered: Rendered<NotificationSettings> }) {
+  const { userId } = rendered;
+  const { enabled } = useNewest("notifications", rendered);
   // Shown as the tap asks while the save is out, and put back if it fails.
   const [shown, setShown] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
@@ -31,8 +33,13 @@ export function NotificationsRow({ userId, publicKey, initial }: { userId: strin
   const [setupFailed, setSetupFailed] = useState(false);
   const device = useSyncExternalStore<Device>(subscribeReturn, readPermission, () => "unknown");
   const standalone = useStandalone();
-  const router = useRouter();
   const on = shown ?? enabled;
+
+  // The shell sets up a device that already said yes, but it learns of the switch only when it renders, not from a save
+  // here. So the row does it too. A device the server already has is not sent again.
+  useEffect(() => {
+    if (enabled && publicKey !== null && device === "granted") void syncDevice(userId, publicKey);
+  }, [enabled, publicKey, device, userId]);
 
   /** Straight from the tap: iPhone shows its question only then. */
   async function turnOnHere() {
@@ -57,12 +64,8 @@ export function NotificationsRow({ userId, publicKey, initial }: { userId: strin
     // Turning it on is the tap a device that was never asked needs.
     if (next && device === "default") void turnOnHere();
     try {
-      const result = await setNotificationsEnabledAction(next);
-      if (result.ok) {
-        setEnabled(result.value.enabled);
-        // The router keeps this tab's copy for 30 seconds (issue 294): refreshed, it shows the switch as saved.
-        router.refresh();
-      } else setError(result.error);
+      const result = await saveInOrder("notifications", () => setNotificationsEnabledAction(next));
+      if (!result.ok) setError(result.error);
     } catch {
       setError("Couldn't save. Try again.");
     }
