@@ -53,7 +53,8 @@ export async function deckSortChecks(
   });
   const U = user("main");
   const GONE = user("gone");
-  const ALL = [U, GONE];
+  const OTHER = user("other");
+  const ALL = [U, GONE, OTHER];
 
   type Ref = { mediaType: "movie" | "tv"; tmdbId: number };
   let nextId = 900_000;
@@ -400,6 +401,22 @@ export async function deckSortChecks(
     must(await library.undoWrite(U.id, ref, id));
     assert.equal((await eventsOf(U.id, ref)).length, 0);
     assert.equal(await rowOf(U.id, ref), null);
+  });
+
+  // 15b. Two accounts sort one title at the same instant, with the same write id: each Undo deletes only its own
+  //      account's row, by outcome and by write id.
+  await check("an Undo, by outcome or by write id, leaves another account's row for the same title", async () => {
+    for (const byId of [false, true]) {
+      const ref = title();
+      const options = { ...deckCard(), now: new Date(), writeId: randomUUID() };
+      const mine = must(await library.passTitle(U.id, ref, options));
+      must(await library.passTitle(OTHER.id, ref, options));
+      const theirs = await eventsOf(OTHER.id, ref);
+      assert.equal(theirs.length, 1);
+      must(byId ? await library.undoWrite(U.id, ref, options.writeId) : await library.restoreTitleState(U.id, ref, mine));
+      assert.equal((await eventsOf(U.id, ref)).length, 0);
+      assert.deepEqual(await eventsOf(OTHER.id, ref), theirs, byId ? "by write id" : "by outcome");
+    }
   });
 
   // 16. Deleting the account deletes its log, and its write ids (issue 337).

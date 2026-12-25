@@ -1632,19 +1632,19 @@ export async function libraryChecks(db: Db): Promise<{ users: (typeof users.$inf
   });
 
   await check("an Undo by write id of a rating edit puts back the rating, the review, and who may read it", async () => {
-    const ref = await legacySeen(5, "Private words.");
+    const ref = await legacySeen(7.5, "Private words.");
     const before = await state(A, ref);
     // Clearing the review and writing another makes it one friends may read.
-    unwrap(await lib.updateRatingReview(A, ref, { review: null }, { rating: 5, review: "Private words." }, { now: tick() }));
+    unwrap(await lib.updateRatingReview(A, ref, { review: null }, { rating: 7.5, review: "Private words." }, { now: tick() }));
     const cleared = await state(A, ref);
     const id = wid();
-    unwrap(await lib.updateRatingReview(A, ref, { rating: 9, review: "Open words." }, { rating: 5 }, { now: tick(), writeId: id }));
+    unwrap(await lib.updateRatingReview(A, ref, { rating: 9, review: "Open words." }, { rating: 7.5 }, { now: tick(), writeId: id }));
     assert.equal(await visibility(ref), "friends");
     unwrap(await lib.undoWrite(A, ref, id));
     assert.deepEqual(await state(A, ref), cleared);
     const id2 = wid();
-    const ref2 = await legacySeen(5, "Private words.");
-    unwrap(await lib.updateRatingReview(A, ref2, { rating: 9, review: null }, { rating: 5, review: "Private words." }, { now: tick(), writeId: id2 }));
+    const ref2 = await legacySeen(7.5, "Private words.");
+    unwrap(await lib.updateRatingReview(A, ref2, { rating: 9, review: null }, { rating: 7.5, review: "Private words." }, { now: tick(), writeId: id2 }));
     const undone = unwrap(await lib.undoWrite(A, ref2, id2));
     assert.deepEqual(
       [undone.current?.rating, undone.current?.review, undone.current?.reviewVisibility],
@@ -2151,6 +2151,8 @@ export async function libraryChecks(db: Db): Promise<{ users: (typeof users.$inf
     const ref = { watchlist: fresh(), passed: fresh(), seen: fresh(), skipped: fresh() };
     const id = wid();
     unwrap(await lib.watchlistTitle(B, ref.watchlist, { now: tick() }));
+    // Over a row, so B's Undo would put one back. A Pass on no row would only try the Undo's delete.
+    unwrap(await lib.watchlistTitle(B, ref.passed, { now: tick() }));
     const passed = unwrap(await lib.passTitle(B, ref.passed, { now: tick(), writeId: id }));
     const seen = unwrap(await lib.markSeen(B, ref.seen, { rating: 9, review: "B's words." }, { now: tick() }));
     unwrap(await lib.skipTitle(B, ref.skipped, { now: tick() }));
@@ -2180,9 +2182,27 @@ export async function libraryChecks(db: Db): Promise<{ users: (typeof users.$inf
       assert.deepEqual(await rowsOfB(), before);
       // The write id is still B's to undo.
       unwrap(await lib.undoWrite(B, ref.passed, id));
-      assert.equal(await rowCount(B, ref.passed), 0);
+      assert.deepEqual(await state(B, ref.passed), passed.previous);
     } finally {
       await db.delete(users).where(inArray(users.id, [N]));
+    }
+  });
+
+  await check("two accounts that sorted one title with one write id each undo their own, and are told of their own row", async () => {
+    // A read that forgot the account would find A's row first (written first), or B's (last). B undoes first, while
+    // both rows are where they were written, so either way one of the two would be told of the other's row.
+    const ref = fresh();
+    const id = wid();
+    const sorted = new Map<string, { previous: TitleRecord | null; current: TitleRecord | null }>();
+    for (const user of [A, B]) {
+      unwrap(await lib.watchlistTitle(user, ref, { now: tick() }));
+      sorted.set(user, unwrap(await lib.markSeen(user, ref, { rating: user === A ? 3 : 9, review: `${user}'s words.` }, { now: tick(), writeId: id })));
+    }
+    for (const user of [B, A]) {
+      const { previous, current } = sorted.get(user)!;
+      assert.deepEqual(unwrap(await lib.undoWrite(user, ref, id)), { previous: current, current: previous });
+      assert.deepEqual(await state(user, ref), previous);
+      if (user === B) assert.deepEqual(await state(A, ref), sorted.get(A)!.current);
     }
   });
 
@@ -2198,10 +2218,14 @@ export async function libraryChecks(db: Db): Promise<{ users: (typeof users.$inf
     assert.deepEqual(await state(B, ref), kept);
   });
 
-  await check("getTitleStatesFor tells a movie from the series with the same TMDB ID", async () => {
+  await check("getTitleStatesFor answers for movies and series together, and tells a movie from the series with the same TMDB ID", async () => {
     const movie = fresh();
+    const series = fresh("tv");
     unwrap(await lib.passTitle(A, movie, { now: tick() }));
+    unwrap(await lib.watchlistTitle(A, series, { now: tick() }));
     assert.deepEqual(unwrap(await lib.getTitleStatesFor(A, [{ mediaType: "tv", tmdbId: movie.tmdbId }])), []);
+    const both = unwrap(await lib.getTitleStatesFor(A, [movie, series]));
+    assert.deepEqual(both.map((s) => `${s.mediaType} ${s.tmdbId} ${s.status}`).sort(), [`movie ${movie.tmdbId} passed`, `tv ${series.tmdbId} watchlist`]);
   });
 
   await check("getTopRatedSeen: Seen titles alone, best first, then the latest change, within the types, the limit, and the minimum", async () => {
