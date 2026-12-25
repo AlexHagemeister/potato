@@ -806,6 +806,15 @@ describe("getDeck: failures", () => {
       expect(rest.cards.sort()).toEqual(shows.map(formatTitleKey).sort());
     });
 
+    test("blend: neither named entry comes from a deep cuts turn, and one that is popular too is dealt as popular", async () => {
+      const w = seriesWorld();
+      w.lists["popular:tv"] = [[...range("tv", 201, 3), lyrics]];
+      const { page } = await deck(w, { filters: series.filters });
+      const popular = [...range("tv", 201, 3), lyrics];
+      expect(keysOf(cardsOf(page)).sort()).toEqual([...popular, ...shows].map(formatTitleKey).sort());
+      expect(cardsOf(page).find((c) => c.tmdbId === lyrics.tmdbId)?.source).toBe("popular");
+    });
+
     for (const [what, breakRatings] of [
       ["the ratings read fails", (w: FakeWorld) => void (w.ratingsThrow = true)],
       ["the ratings table is empty", (w: FakeWorld) => w.ratings.clear()],
@@ -821,6 +830,24 @@ describe("getDeck: failures", () => {
         w.ratingsThrow = false;
         for (const [id, r] of loaded) w.ratings.set(id, r);
         const healed = await drain(service, series, down.cursor);
+        expect(healed.cards.sort()).toEqual(shows.map(formatTitleKey).sort());
+      });
+
+      test(`${what}: the blend deals its other pools, unrated series included, and holds deep cuts back until ratings are read`, async () => {
+        const w = seriesWorld();
+        const popular = [...range("tv", 201, 3), lyrics];
+        w.lists["popular:tv"] = [popular];
+        const loaded = new Map(w.ratings);
+        breakRatings(w);
+        const { service } = fakeService(w);
+        const request = { filters: series.filters };
+        const down = await drain(service, request);
+        expect(down.cards.sort()).toEqual(popular.map(formatTitleKey).sort());
+        expect(down.error?.message).toMatch(/IMDb ratings are unavailable/);
+        w.ratingsThrow = false;
+        for (const [id, r] of loaded) w.ratings.set(id, r);
+        const healed = await drain(service, request, down.cursor);
+        expect(healed.error).toBeNull();
         expect(healed.cards.sort()).toEqual(shows.map(formatTitleKey).sort());
       });
     }

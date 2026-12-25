@@ -400,12 +400,29 @@ describe("single modes", () => {
       expect(keys({ pools, mode: "deep_cuts", imdbRatings: "unavailable" }).sort()).toEqual(["movie:3", "tv:1", "tv:2"]);
     });
 
-    test("every other mode deals it, the blend's deep cuts turns included", () => {
+    test("the blend's deep cuts turns leave it out too, and the turn goes to the next title or pool", () => {
+      expect(keys({ pools, mode: "blend" })).toEqual(["tv:2", "movie:3"]);
+      const popular = [cand(11, { popularity: 9 }), cand(12, { popularity: 8 })];
+      expect(keys({ pools: { popular, deep_cuts: [cut] }, mode: "blend" })).toEqual(["movie:11", "movie:12"]);
+      expect(keys({ pools, mode: "blend", imdbRatings: "unavailable" }).sort()).toEqual(["movie:3", "tv:1", "tv:2"]);
+    });
+
+    test("the blend still deals it from any other pool that holds it", () => {
+      const top = tv(VOTE_THRESHOLDS.tmdb.topRatedMin);
+      const from = (p: DeckInput["pools"]) => {
+        const r = run({ pools: { deep_cuts: [cut], ...p }, mode: "blend", ratedCount: FOR_YOU_MIN_RATINGS });
+        return r.kind === "cards" ? r.cards.map((c) => `${c.tmdbId} ${c.source}`) : [];
+      };
+      expect(from({ popular: [cut] })).toEqual(["1 popular"]);
+      expect(from({ top_rated: [top] })).toEqual(["1 top_rated"]);
+      expect(from({ for_you: [cut] })).toEqual(["1 for_you"]);
+    });
+
+    test("every other mode deals it", () => {
       const ratedCount = FOR_YOU_MIN_RATINGS;
       expect(keys({ pools: { popular: [cut] }, mode: "popular" })).toEqual(["tv:1"]);
       expect(keys({ pools: { top_rated: [tv(VOTE_THRESHOLDS.tmdb.topRatedMin)] }, mode: "top_rated" })).toEqual(["tv:1"]);
       expect(keys({ pools: { for_you: [cut] }, mode: "for_you", ratedCount })).toEqual(["tv:1"]);
-      expect(keys({ pools, mode: "blend" }).sort()).toEqual(["movie:3", "tv:1", "tv:2"]);
     });
   });
 
