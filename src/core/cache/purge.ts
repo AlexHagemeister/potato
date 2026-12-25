@@ -8,7 +8,8 @@
 // serves the expired copy when a TMDB call fails (src/core/tmdb/client.ts,
 // "serving stale"). Lists, a friend's lists, and Watch together also show an
 // expired copy of a title's details while it is refreshed (issues 359 and
-// 361). The grace period keeps both for a month after expiry, and the nightly
+// 361), and the "on my services" filter on Lists does so with a title's watch
+// providers for their first three days (issue 206). The grace period keeps both for a month after expiry, and the nightly
 // warm-up (issue 206, core/lists/warm-details) fetches a listed title's details
 // again before then. The other kinds
 // (search, discover, recommendations, genres, the provider list) are read

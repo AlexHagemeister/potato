@@ -5,7 +5,7 @@ import { CACHE_PURGE_GRACE_MS } from "../cache/purge";
 import type { Candidate } from "../types";
 import { currentRefreshDeferrer, withDeferredRefresh } from "./app-client";
 import { createTmdbClient, type DeferWrite } from "./client";
-import { DETAILS_WARM_EXPIRED_MS, TMDB_FANOUT_CONCURRENCY, TMDB_MAX_BACKOFF_MS, TMDB_TTL_MS } from "./constants";
+import { DETAILS_WARM_EXPIRED_MS, LISTS_PROVIDERS_MAX_AGE_MS, TMDB_FANOUT_CONCURRENCY, TMDB_MAX_BACKOFF_MS, TMDB_TTL_MS } from "./constants";
 import { isPermanentTmdbFailure, retryDelayMs, TmdbError } from "./http";
 import { posterUrl, logoUrl } from "./images";
 import { breakingBadDetails, json, matrixDetails, notFound, scriptedFetch, status } from "./test-fixtures";
@@ -867,7 +867,7 @@ describe("lookupTitles with a refresh deferrer (issue 359, the Lists reads)", ()
       const found = await client.lookupTitles(movies(1, 2));
       expect([titleOf(found, 1), titleOf(found, 2)]).toEqual(["T1 v1", "T2 v2"]);
       expect(calls).toEqual(["/movie/2"]);
-      // Where title 1 streams has expired too, so this waits for it, and refreshes its details on the way.
+      // Where title 1 streams has expired too, and this scope doesn't cover it, so this waits for it, and refreshes its details on the way.
       await client.attachProviderIds([...found.values()], "US");
       expect(calls).toEqual(["/movie/2", "/movie/1"]);
     });
@@ -914,6 +914,166 @@ describe("lookupTitles with a refresh deferrer (issue 359, the Lists reads)", ()
     expect(titleOf(await client.lookupTitles(movies(1, 2)), 1)).toBe("T1 v2");
     expect(calls).toHaveLength(0);
   });
+});
+
+describe("attachProviderIds on the Lists tab (issue 206, the \"on my services\" filter)", () => {
+  const DAY = 24 * HOUR;
+  const base = { title: "x", year: 2000, genreIds: [], popularity: 1, tmdbVoteAverage: 7, tmdbVoteCount: 10 };
+  const movies = (from: number, n: number): Candidate[] =>
+    Array.from({ length: n }, (_, i) => ({ ...base, mediaType: "movie" as const, tmdbId: from + i }));
+  const idsOf = (out: Candidate[]) => out.map((c) => c.providerIds);
+
+  /** TMDB streams every title on `tmdb.service` in the US and on 99 in France. Each fetch is counted as it is sent. */
+  function servicesSetup() {
+    const tmdb = { service: 1, failing: false as false | 429 | 503 };
+    const calls: string[] = [];
+    let inFlight = 0;
+    const peak = { requests: 0 };
+    const clock = { now: new Date("2026-11-06T12:00:00Z") };
+    const cache = new MemoryCacheStore();
+    const on = (id: number) => ({ flatrate: [{ provider_id: id, provider_name: `p${id}`, display_priority: 0 }] });
+    const client = createTmdbClient({
+      token: "t",
+      cache,
+      fetch: async (input) => {
+        const path = new URL(input).pathname.replace("/3", "");
+        calls.push(path);
+        peak.requests = Math.max(peak.requests, ++inFlight);
+        await Bun.sleep(1);
+        inFlight--;
+        if (tmdb.failing) return status(tmdb.failing)();
+        const providers = { results: { US: on(tmdb.service), FR: on(99) } };
+        return json(path.endsWith("/watch/providers") ? providers : { ...matrixDetails, id: Number(path.split("/")[2]), "watch/providers": providers })();
+      },
+      now: () => clock.now,
+      sleep: async () => {},
+      deferRefresh: currentRefreshDeferrer,
+    });
+    const deferred: (() => Promise<void>)[] = [];
+    const defer: DeferWrite = (refresh) => void deferred.push(AsyncResource.bind(refresh));
+    const onLists = <T>(work: () => Promise<T>) => withDeferredRefresh(defer, work, ["details", "providers"]);
+    const onFriends = <T>(work: () => Promise<T>) => withDeferredRefresh(defer, work);
+    const afterResponse = () => Promise.all(deferred.splice(0).map((run) => run()));
+    /** Every title fetched, then `age` later, when TMDB lists them on service 2. */
+    const savedFor = async (titles: Candidate[], age: number) => {
+      await client.attachProviderIds(titles, "US");
+      clock.now = new Date(clock.now.getTime() + age);
+      tmdb.service = 2;
+      calls.length = 0;
+      peak.requests = 0;
+    };
+    const advance = (ms: number) => void (clock.now = new Date(clock.now.getTime() + ms));
+    return { client, tmdb, cache, calls, peak, deferred, onLists, onFriends, afterResponse, savedFor, advance };
+  }
+
+  for (const [name, age, answer, before, after] of [
+    ["under 12 hours old: used, and not refreshed", 12 * HOUR - 1, 1, 0, 0],
+    ["12 hours old: used, then refreshed", 12 * HOUR, 1, 0, 1],
+    ["a day old: used, then refreshed", DAY, 1, 0, 1],
+    ["exactly 3 days old: used, then refreshed", 3 * DAY, 1, 0, 1],
+    ["over 3 days old: fetched first", 3 * DAY + 1, 2, 1, 0],
+  ] as const) {
+    test(`a saved answer ${name}`, async () => {
+      const { client, calls, onLists, afterResponse, savedFor } = servicesSetup();
+      await savedFor(movies(1, 1), age);
+      expect(idsOf(await onLists(() => client.attachProviderIds(movies(1, 1), "US")))).toEqual([[answer]]);
+      expect(calls).toHaveLength(before);
+      await afterResponse();
+      expect(calls).toHaveLength(before + after);
+      // The refresh was saved: the next read has the new answer and asks nothing.
+      expect(idsOf(await onLists(() => client.attachProviderIds(movies(1, 1), "US")))).toEqual([[before + after > 0 ? 2 : 1]]);
+      expect(calls).toHaveLength(before + after);
+    });
+  }
+
+  test("a title with nothing saved is fetched first, beside one that is answered from its saved copy", async () => {
+    const { client, calls, onLists, savedFor } = servicesSetup();
+    await savedFor(movies(1, 1), DAY);
+    expect(idsOf(await onLists(() => client.attachProviderIds(movies(1, 2), "US")))).toEqual([[1], [2]]);
+    expect(calls).toEqual(["/movie/2"]);
+  });
+
+  test("40 titles saved a day ago: no request before the answer, on the Lists tab only", async () => {
+    const { client, calls, peak, onLists, onFriends, afterResponse, savedFor } = servicesSetup();
+    const titles = movies(1, 40);
+    await savedFor(titles, DAY);
+    await onLists(async () => client.attachProviderIds([...(await client.lookupTitles(titles)).values()], "US"));
+    expect(calls).toHaveLength(0);
+    await afterResponse();
+    expect(calls).toHaveLength(40);
+    expect(peak.requests).toBe(TMDB_FANOUT_CONCURRENCY);
+
+    // Friends' lists, and any read outside withDeferredRefresh, still wait for each title.
+    for (const read of [onFriends, <T>(work: () => Promise<T>) => work()]) {
+      await savedFor(titles, DAY);
+      expect(idsOf(await read(() => client.attachProviderIds(titles, "US")))).toEqual(titles.map(() => [2]));
+      expect(calls).toHaveLength(40);
+    }
+  });
+
+  test("the card and the deck, even inside the Lists scope, still wait past 12 hours", async () => {
+    const { client, calls, deferred, onLists, savedFor } = servicesSetup();
+    await savedFor(movies(1, 3), 12 * HOUR);
+    const [card, deck, own] = await onLists(() =>
+      Promise.all([client.getTitleDetails("movie", 1), client.getTitleDetailsMany(movies(2, 1), "US", 1), client.getTitleProviders(movies(3, 1)[0])]),
+    );
+    const many = deck.get("movie:2");
+    expect(card?.providersByCountry?.US.flatrate[0].id).toBe(2);
+    expect(many?.ok && many.value?.providersByCountry?.US.flatrate[0].id).toBe(2);
+    expect(own?.US.flatrate[0].id).toBe(2);
+    expect(calls).toHaveLength(3);
+    expect(deferred).toHaveLength(0);
+  });
+
+  test("details that have run out too don't hold the answer up, and one request refreshes both", async () => {
+    const { client, calls, onLists, afterResponse, savedFor, advance } = servicesSetup();
+    await savedFor(movies(1, 1), 6 * DAY);
+    await client.attachProviderIds(movies(1, 1), "US"); // providers alone are fetched again
+    advance(2 * DAY);
+    calls.length = 0;
+    const out = await onLists(async () => client.attachProviderIds([...(await client.lookupTitles(movies(1, 1))).values()], "US"));
+    expect(idsOf(out)).toEqual([[2]]);
+    expect(calls).toHaveLength(0);
+    await afterResponse();
+    expect(calls).toEqual(["/movie/1"]);
+  });
+
+  test("another country is answered from the same saved copy at once, one with no listing as streaming nowhere", async () => {
+    const { client, calls, onLists, savedFor } = servicesSetup();
+    await savedFor(movies(1, 1), DAY);
+    expect(idsOf(await onLists(() => client.attachProviderIds(movies(1, 1), "FR")))).toEqual([[99]]);
+    expect(idsOf(await onLists(() => client.attachProviderIds(movies(1, 1), "JP")))).toEqual([[]]);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("two reads close together ask for each title once", async () => {
+    const { client, calls, onLists, afterResponse, savedFor } = servicesSetup();
+    await savedFor(movies(1, 20), DAY);
+    for (let i = 0; i < 2; i++) await onLists(() => client.attachProviderIds(movies(1, 20), "US"));
+    await afterResponse();
+    expect(calls).toHaveLength(20);
+  });
+
+  for (const failure of [429, 503] as const) {
+    test(`a refresh TMDB answers ${failure} leaves the saved copy answering until it is 3 days old`, async () => {
+      const { client, tmdb, cache, calls, onLists, afterResponse, savedFor, advance } = servicesSetup();
+      await savedFor(movies(1, 1), DAY);
+      const key = "tmdb:v1:providers:/movie/1/watch/providers";
+      const before = await cache.get(key);
+      const read = () => onLists(() => client.attachProviderIds(movies(1, 1), "US"));
+      tmdb.failing = failure;
+      expect(idsOf(await read())).toEqual([[1]]);
+      await quietly(afterResponse);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(await cache.get(key)).toEqual(before);
+
+      tmdb.failing = false;
+      advance(LISTS_PROVIDERS_MAX_AGE_MS - DAY);
+      expect(idsOf(await read())).toEqual([[1]]);
+      advance(1);
+      expect(idsOf(await read())).toEqual([[2]]);
+    });
+  }
 });
 
 describe("refreshOldDetails (issue 206, the nightly warm-up of listed titles)", () => {

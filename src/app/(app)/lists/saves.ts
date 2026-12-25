@@ -39,17 +39,17 @@ export type ActionResult<T> =
   | { ok: false; error: string; stale?: boolean; retry?: boolean; current?: TitleRecord | null };
 
 const SIGNED_OUT = "You're signed out. Sign in again to save.";
-const STALE = "This title changed somewhere else. Your lists are up to date now.";
+const STALE = "This title changed since you opened this. Your lists are up to date now.";
 const NOT_REMOVED_CHANGED = "Not removed: the rating or review changed since you opened this. Open Edit rating to see it.";
-const NOT_REMOVED_GONE = "Not removed: this title changed somewhere else and isn't on your Seen list now.";
+const NOT_REMOVED_GONE = "Not removed: this title changed since you opened this and isn't on your Seen list now.";
 
 /*
- * A rating sheet's save refused because the title changed elsewhere (issues 79 and 103). The sheet stays open with
+ * A rating sheet's save refused because the title changed since it opened (issues 79 and 103). The sheet stays open with
  * what the user typed, so each message says what happened and where the title is now, worded from the row read
  * after the refusal. The title card's Edit rating uses the same action as the Lists tab, so the edit's words hold on
  * both, and Watchlist to Seen shares the card's Seen it words (stale-copy.ts).
  */
-const NOT_SAVED_CHANGED = "Not saved: this title changed somewhere else.";
+const NOT_SAVED_CHANGED = "Not saved: this title changed since you opened this.";
 
 /** Where a title is now, for a message, when it is on no list or a list other than Seen. Skipped counts as no list, as VISION words it. */
 function whereNow(current: TitleRecord | null): string {
@@ -87,7 +87,7 @@ function editRefused(current: TitleRecord | null | undefined, typed: boolean): s
       : "Cancel and open Edit rating again to see the new one.";
     return `Not saved: your rating or review changed since you opened this. ${reopen}`;
   }
-  return withCopy(`Not saved: this title left your Seen list somewhere else. ${whereNow(current)}`, typed);
+  return withCopy(`Not saved: this title left your Seen list since you opened this. ${whereNow(current)}`, typed);
 }
 
 /** Watchlist to Seen, refused: the title is no longer on the Watchlist. */
@@ -95,7 +95,7 @@ function markSeenRefused(current: TitleRecord | null | undefined, typed: boolean
   if (current === undefined || current?.status === "watchlist") return withCopy(NOT_SAVED_CHANGED, typed);
   // The same words as Seen it on a card, refused for the same reason.
   if (current?.status === "seen") return withCopy(STALE_SEEN, typed);
-  return withCopy(`Not saved: this title left your Watchlist somewhere else. ${whereNow(current)}`, typed);
+  return withCopy(`Not saved: this title left your Watchlist since you opened this. ${whereNow(current)}`, typed);
 }
 
 /** Presentation only: the words the screen shows for each core error. */

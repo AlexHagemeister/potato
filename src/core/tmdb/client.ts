@@ -12,6 +12,7 @@ import {
   DETAILS_WARM_EXPIRED_MS,
   DISCOVER_VOTE_FLOORS,
   FACTS_MAX_AGE_MS,
+  LISTS_PROVIDERS_MAX_AGE_MS,
   TMDB_ANSWERING_TIMEOUT_MS,
   TMDB_CACHE_VERSION,
   TMDB_FANOUT_CONCURRENCY,
@@ -71,12 +72,15 @@ export interface TmdbClientOptions {
    */
   defer?: DeferWrite;
   /**
-   * Asked once per lookupTitles call (issue 359): the deferrer for refreshing expired titles, when the work in
-   * progress may show their cached copies meanwhile. Undefined, or no option, means expired titles are refetched
-   * before lookupTitles answers.
+   * Asked once per lookupTitles call ("details", issue 359) and once per attachProviderIds call ("providers", issue
+   * 206): the deferrer for refreshing expired copies, when the work in progress may use them meanwhile. Undefined, or
+   * no option, means expired copies are refetched before the call answers.
    */
-  deferRefresh?: () => DeferWrite | undefined;
+  deferRefresh?: (kind: RefreshKind) => DeferWrite | undefined;
 }
+
+/** What a read may answer with from an expired copy: a title's details, or where it streams. */
+export type RefreshKind = "details" | "providers";
 
 /**
  * Runs a cache write, or a refresh that ends in some, now and resolves when it is done, or hands it on to run later and
@@ -145,10 +149,10 @@ export function createTmdbClient(options: TmdbClientOptions) {
   const cacheKey = (kind: string, pathWithQuery: string) => `tmdb:v${TMDB_CACHE_VERSION}:${kind}:${pathWithQuery}`;
 
   /** The cached entry, fresh or expired, or undefined. A failing cache is treated as a miss, so TMDB still answers. */
-  async function readCacheEntry<T>(key: string): Promise<{ data: T; fresh: boolean } | undefined> {
+  async function readCacheEntry<T>(key: string): Promise<CachedEntry<T> | undefined> {
     try {
       const entry = await cache.get(key);
-      if (entry) return { data: entry.data as T, fresh: entry.expiresAt.getTime() > now().getTime() };
+      if (entry) return { data: entry.data as T, fresh: entry.expiresAt.getTime() > now().getTime(), expiresAt: entry.expiresAt };
     } catch (err) {
       console.warn(`tmdb cache read failed for ${key}:`, err);
     }
@@ -156,7 +160,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
   }
 
   /** A cache entry as a reader sees it: the stored value and whether it is still fresh. */
-  type CachedEntry<T> = { data: T; fresh: boolean };
+  type CachedEntry<T> = { data: T; fresh: boolean; expiresAt: Date };
 
   /**
    * Many entries in one read when the store supports it, keyed by cache key. Missing keys are absent. Null when the
@@ -167,7 +171,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     try {
       const rows = await cache.getMany(keys, pick);
       const at = now().getTime();
-      return new Map([...rows].map(([key, entry]) => [key, { data: entry.data, fresh: entry.expiresAt.getTime() > at }]));
+      return new Map([...rows].map(([key, { data, expiresAt }]) => [key, { data, fresh: expiresAt.getTime() > at, expiresAt }]));
     } catch (err) {
       console.warn(`tmdb cache batch read failed: ${errorText(err)}`);
       return null;
@@ -532,7 +536,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
    * in one deferred run.
    */
   function lookupTitles(ids: readonly TitleId[]): Promise<Map<string, DetailsCore>> {
-    return readTitles(ids, options.deferRefresh?.());
+    return readTitles(ids, options.deferRefresh?.("details"));
   }
 
   async function readTitles(ids: readonly TitleId[], deferRefresh?: DeferWrite): Promise<Map<string, DetailsCore>> {
@@ -616,14 +620,48 @@ export function createTmdbClient(options: TmdbClientOptions) {
    * It reads through the same details path as resolveImdbIds, so on a cold
    * cache one request per title serves both helpers, in either order or in
    * parallel.
+   *
+   * Expired copies are refetched before it answers, except where a deferrer
+   * for providers is in scope (the deferRefresh option: the Lists tab only).
+   * There a copy fetched at most LISTS_PROVIDERS_MAX_AGE_MS ago answers, and
+   * is refreshed in one deferred run. An older copy, or none, is still fetched
+   * first.
    */
-  async function attachProviderIds<T extends Candidate>(candidates: readonly T[], country: string): Promise<T[]> {
+  function attachProviderIds<T extends Candidate>(candidates: readonly T[], country: string): Promise<T[]> {
+    return readProviderIds(candidates, country, options.deferRefresh?.("providers"));
+  }
+
+  /** Titles whose providers a deferred run is refreshing now, by title key, so two reads close together don't both ask. */
+  const refreshingProviders = new Set<string>();
+
+  /** The deferred run: the same read with no deferrer. It reads the cache again first, so a title refetched since costs nothing. */
+  async function refreshProviderIds(candidates: readonly Candidate[], country: string): Promise<void> {
+    const due = candidates.filter((c) => !refreshingProviders.has(formatTitleKey(c)));
+    for (const c of due) refreshingProviders.add(formatTitleKey(c));
+    try {
+      await readProviderIds(due, country);
+    } finally {
+      for (const c of due) refreshingProviders.delete(formatTitleKey(c));
+    }
+  }
+
+  async function readProviderIds<T extends Candidate>(candidates: readonly T[], country: string, deferRefresh?: DeferWrite): Promise<T[]> {
     const region = checkCountry(country);
     // One cache read for the batch, as in getTitleDetailsMany: the lists ask about every title they hold.
     const providerKeys = candidates.map(providersKey);
     const prefetched = await readCacheEntries([...candidates.map(detailsKey), ...providerKeys], { keys: providerKeys, field: region });
+    // The saved copies that may answer: every one fetched recently enough. An entry's fetch time is its expiry less its TTL.
+    const oldestExpiry = now().getTime() - LISTS_PROVIDERS_MAX_AGE_MS + TMDB_TTL_MS.titleProviders;
+    const saved = (c: T) => {
+      const entry = deferRefresh && prefetched?.get(providersKey(c));
+      return entry && entry.expiresAt.getTime() >= oldestExpiry ? (entry as CachedEntry<ProvidersByCountry>) : undefined;
+    };
+    const expired = candidates.filter((c) => saved(c)?.fresh === false);
+    if (deferRefresh && expired.length > 0) await deferRefresh(() => refreshProviderIds(expired, region));
     return mapWithConcurrency(candidates, TMDB_FANOUT_CONCURRENCY, async (c) => {
-      let providers: ProvidersByCountry | undefined;
+      // Not through loadDetails, which would wait for the title's details when those have expired too.
+      let providers = saved(c)?.data;
+      if (providers) return { ...c, providerIds: streamingProviderIds(providers[region]) };
       try {
         const preread = prefetched
           ? {
@@ -872,7 +910,7 @@ export function createTmdbClientFromEnv(
   fetchFn?: FetchFn,
   facts?: TitleFactsStore,
   defer?: DeferWrite,
-  deferRefresh?: () => DeferWrite | undefined,
+  deferRefresh?: (kind: RefreshKind) => DeferWrite | undefined,
 ): TmdbClient {
   const token = process.env.TMDB_API_READ_TOKEN;
   if (!token) throw new Error("TMDB_API_READ_TOKEN is not set");
