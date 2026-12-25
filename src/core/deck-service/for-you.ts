@@ -14,7 +14,7 @@
 // - voters' recommendation lists: FOR_YOU_V2.voterLists (cached a week)
 // - discover and person-credits lookups: FRESH_LOOKUPS (cached three days)
 // - shortlist facts: FOR_YOU_V2.shortlistFacts
-// - card details: FOR_YOU_V2.cardLookups at most
+// - card details: FOR_YOU_V2.cardLookups at most, plus one outage check when most of one or two fail (./outage.ts)
 // So at most 16 + 16 + 8 + 80 + 15 = 135, none of the pool's started after
 // FOR_YOU_V2.gatherMs. Plus one IMDb ratings query for the shortlist and one
 // for the cards.
@@ -43,11 +43,12 @@ import type { ListTitle, TitleDetails, TitleSummary } from "../tmdb/types";
 import { formatTitleKey, parseTitleKey } from "../title-id";
 import type { DeckFilters, ImdbRating, MediaType, TitleId } from "../types";
 import { buildCard, imdbState, toCandidate } from "./card";
-import { DETAILS_CONCURRENCY, DETAILS_OUTAGE_MIN_FAILURES, FOR_YOU_V2 } from "./constants";
+import { DETAILS_CONCURRENCY, FOR_YOU_V2 } from "./constants";
+import { outageCheck } from "./outage";
 import type { DeckPageCard, DeckStats } from "./types";
 
 /** The TMDB calls the ranked deck makes. */
-export type ForYouTmdb = Pick<TmdbClient, "titleFacts" | "recommendationLists" | "discoverLists" | "getTitleDetailsMany">;
+export type ForYouTmdb = Pick<TmdbClient, "titleFacts" | "recommendationLists" | "discoverLists" | "getTitleDetailsMany" | "isAnswering">;
 
 export interface RankedDealInput {
   rows: readonly TasteRow[];
@@ -206,7 +207,8 @@ export async function dealRanked(deps: RankedDealDeps, input: RankedDealInput): 
     if (!isPermanentTmdbFailure(err)) failures++;
     console.warn(`deck: details lookup failed for ${key}, leaving it out of this page:`, err);
   }
-  if (failures >= DETAILS_OUTAGE_MIN_FAILURES && failures * 2 > tried.length) {
+  const isOutage = outageCheck(tmdb);
+  if (await isOutage(failures, tried.length)) {
     throw new Error(`getDeck: ${failures} of ${tried.length} TMDB details lookups failed, so the deck cannot move forward`);
   }
   // "On my services" leaves out a title whose availability is unknown (its providers lookup failed with nothing
@@ -216,7 +218,7 @@ export async function dealRanked(deps: RankedDealDeps, input: RankedDealInput): 
     let unknownProviders = 0;
     for (const d of details.values()) if (d.providersByCountry === null) unknownProviders++;
     const unplaceable = failures + unknownProviders;
-    if (unknownProviders > 0 && unplaceable >= DETAILS_OUTAGE_MIN_FAILURES && unplaceable * 2 > tried.length) {
+    if (unknownProviders > 0 && (await isOutage(unplaceable, tried.length))) {
       throw new Error(
         `getDeck: streaming availability is unknown for ${unknownProviders} of ${tried.length} titles and ${failures} details lookups failed, so "on my services" can't be applied`,
       );

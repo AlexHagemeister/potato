@@ -287,6 +287,18 @@ describe("getDeck, For You by the new ranker", () => {
       await expect(service.getDeck(USER, { mode: "for_you", filters: { onMyServices: true } })).rejects.toThrow("streaming availability is unknown");
     });
 
+    test("a pool of two whose details fail: an outage throws, and titles that always fail are passed over (issue 36)", async () => {
+      const two = () => {
+        const r = rankedWorld();
+        for (const key of Object.keys(r.recs)) r.recs[key] = key === "movie:1" ? range("movie", 101, 2) : [];
+        return world({ ranked: r });
+      };
+      await expect(rankedDeck({ ...two(), tmdbDown: true })).rejects.toThrow(/2 of 2 TMDB details lookups failed/);
+      const { result, calls } = await rankedDeck({ ...two(), failingDetails: new Set(["movie:101", "movie:102"]) });
+      expect(result.ok && result.value).toMatchObject({ kind: "cards", cards: [], nextCursor: null });
+      expect(calls.answering).toBe(1);
+    });
+
     test("a cursor from the other path is refused", async () => {
       const on = await page(world({ ranked: rankedWorld(), shuffleSeed: "seedA" }));
       const rankedCursor = (on.page as Extract<DeckPage, { kind: "cards" }>).nextCursor;
