@@ -971,6 +971,33 @@ describe("getDeck: minimum IMDb rating (issue 52)", () => {
     }
   });
 
+  test("an outage on the last titles of every list never reads as the end of the deck (issue 70)", async () => {
+    // Two lists of thirty share the quota of twenty, so round 3 takes the last ten of each.
+    const movies = range("movie", 1, 30);
+    const series = range("tv", 101, 30);
+    const last = [...movies.slice(20), ...series.slice(20)].map(formatTitleKey);
+    const split = (list: typeof movies) => [list.slice(0, 20), list.slice(20)];
+    const w = world({
+      lists: { "popular:movie": split(movies), "popular:tv": split(series) },
+      ratings: new Map([
+        [tt(1), { rating: 9, votes: 9_000 }],
+        [tt(30), { rating: 9, votes: 9_000 }],
+        [`${tt(130)}9`, { rating: 9, votes: 9_000 }],
+      ]),
+      failingDetails: new Set(last),
+    });
+    const request = { mode: "popular" as const, filters: { minImdbRating: 8 } };
+    const { page, service } = await deck(w, request);
+    expect(keysOf(cardsOf(page))).toEqual(["movie:1"]);
+    const cursor = (page as { nextCursor: string | null }).nextCursor;
+    expect(cursor).toBeTruthy();
+    w.failingDetails = new Set();
+    const healed = await service.getDeck(USER, { ...request, cursor });
+    if (!healed.ok) throw new Error("expected ok");
+    expect(healed.value).toMatchObject({ nextCursor: null });
+    expect(keysOf(cardsOf(healed.value)).sort()).toEqual(["movie:30", "tv:130"]);
+  });
+
   describe("why a page is empty (issue 70)", () => {
     const pages = Array.from({ length: 6 }, (_, p) => range("movie", p * 20 + 1, 20, TOP));
     const rated = (rating: number, votes = 90_000) => new Map(pages.flat().map((s) => [tt(s.tmdbId), { rating, votes }]));
