@@ -130,7 +130,7 @@ function readRefusal(a: Record<string, unknown>): { ok: false; error: string; st
   return { ok: false, error: a.error, ...(a.stale === true ? { stale: true } : {}), ...(current !== undefined ? { current } : {}) };
 }
 
-/** A Discover sort's refusal also says when its Undo came first (`undone`), and an Undo's when it may be tried again (`retry`). */
+/** A Discover sort's refusal also says when its Undo came first (`undone`), and either one's when the server's own fault stopped it (`retry`). */
 export function readDeckResult(answer: unknown): DeckActionResult | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
   const a = answer as Record<string, unknown>;

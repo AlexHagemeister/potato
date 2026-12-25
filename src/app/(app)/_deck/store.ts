@@ -125,7 +125,10 @@ export interface Notice {
  */
 type SortResult =
   | { ok: true; outcome: UndoInput }
-  /** `undone`: its Undo reached the server first, so it wrote nothing (issue 338). `unanswered`: no answer came. */
+  /**
+   * `undone`: its Undo reached the server first, so it wrote nothing (issue 338). `unanswered`: no answer came, or
+   * only the server's own fault, so it may have landed.
+   */
   | { ok: false; error: string; stale?: boolean; undone?: boolean; unanswered?: boolean };
 
 interface LastSort {
@@ -137,15 +140,17 @@ interface LastSort {
   message: string;
   /**
    * The id the sort was sent with, which its Undo names (issue 338). Null for Seen it, whose toast shows only once
-   * its save has answered: its Undo sends that answer's outcome.
+   * its save has answered: its Undo sends that answer's outcome. A sort sent again with a new id takes it here
+   * (sortCard), but never once an Undo has named the old one.
    */
   writeId: string | null;
   pending: Promise<SortResult>;
   /**
    * Shared with an Undo offered again, which is a copy: the sort's result once its save settles, and whether its
-   * Undo was tapped and not refused (then a failure of its save has nothing to say).
+   * Undo was tapped and not refused (then a failure of its save has nothing to say). `undoNamed`: an Undo was sent
+   * at all, whatever became of it, so the sort's write id is never sent with a sort again.
    */
-  live: { settled?: SortResult; undoTapped: boolean };
+  live: { settled?: SortResult; undoTapped: boolean; undoNamed?: boolean };
   /**
    * The sort whose Undo this one's toast replaced while it was still on offer. If this sort's save fails, that
    * Undo is offered again (issue 44). One sort deep: it holds no `displaced` of its own. Null once that sort's own
@@ -827,24 +832,34 @@ function startDeckTitleChange(ref: TitleId): () => void {
 }
 
 /**
+ * The last sort of a card that got no answer, or only a server fault, by the very card put back on top. It may have landed, so the same button
+ * tapped again on that card is the same tap, and sends its write id: core then answers with the sort that landed
+ * instead of refusing it as already on the list, or, for a Skip, skipping again. A title dealt again is another card.
+ */
+const unansweredSorts = new WeakMap<DeckPageCard, { kind: SortKind; writeId: string }>();
+
+/**
  * Pass, Skip, or Watchlist. The next card shows at once and the write runs
  * behind it. If the write fails, the card comes back on top with an error
  * notice, and the Undo of the sort before it is offered again if this tap
  * replaced it (issue 44). If the settings changed meanwhile, the card's
  * streaming data is stale, so the deck starts its deal again, which brings the
  * title back with fresh data if the deck still holds it. If the title was put
- * on a list, or skipped, elsewhere while the card was on screen, core refuses
- * (issues 74 and 83): the card stays gone and a notice says where the title
- * is. Once its Undo is tapped, any other failure says nothing: the card is
- * back, as asked.
+ * on a list elsewhere while the card was on screen, core refuses (issues 74
+ * and 83): the card stays gone and a notice says where the title is. Once its
+ * Undo is tapped, any other failure says nothing: the card is back, as asked.
  */
 export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
   const gen = generation;
   const settingsKey = state.settingsKey;
   const key = formatTitleKey(card);
   // Made at the tap, and never kept past the page, so neither the sort nor its Undo is sent days later (core's
-  // WRITE_ID_TTL_DAYS). A tap made again after a failure is a new tap, with a new id.
-  const writeId = newWriteId();
+  // WRITE_ID_TTL_DAYS). A tap made again after a failure is a new tap, with a new id, unless the first may have
+  // landed and the button is the same (unansweredSorts).
+  const unanswered = unansweredSorts.get(card);
+  unansweredSorts.delete(card);
+  const again = unanswered?.kind === kind;
+  const writeId = again ? unanswered.writeId : newWriteId();
   saving.set(key, (saving.get(key) ?? 0) + 1);
   touch(key);
   set({ queue: removeCard(state.queue, card) });
@@ -854,9 +869,20 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
   const finishChange = startDeckTitleChange(toTitleId(card));
   // Sent now, so a reload or a closed app right after the tap can't drop it (issue 106). It waits only behind
   // another save for this same title (title-saves.ts), which a Discover card almost never has.
-  const pending = deckSort(kind, toTitleId(card), writeId, deckContextOf(card))
-    .send()
-    .then((answer): SortResult => answer ?? { ok: false, error: "Couldn't save. Check your connection.", unanswered: true })
+  const send = (id: string) => deckSort(kind, toTitleId(card), id, deckContextOf(card)).send();
+  const pending = send(writeId)
+    .then((answer) => {
+      // Refused with the id of an earlier tap: that tap is no longer the title's last write, or never was one. So
+      // this one is judged as the new tap it is, with an id of its own. Not once its Undo has named the old id, and
+      // not after a server fault (`retry`): that is no refusal, and this tap may have landed.
+      if (!again || answer === null || answer.ok || answer.retry || mine.live.undoNamed || gen !== generation) return answer;
+      mine.writeId = newWriteId();
+      return send(mine.writeId);
+    })
+    .then((answer): SortResult => {
+      if (answer === null) return { ok: false, error: "Couldn't save. Check your connection.", unanswered: true };
+      return !answer.ok && answer.retry ? { ...answer, unanswered: true } : answer;
+    })
     .then((result) => {
       // Search, and a "You might also like" row kept for Back, read the title again (library-changes).
       finishChange();
@@ -868,7 +894,7 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
       // Saved, or its Undo reached the server first and it wrote nothing, as asked (core's write_undone). If that Undo
       // got no answer and is offered again, the screen catches up: the notice and toast go, and the card is back
       // unless the title's row keeps it out (the deck's check asks, since no Undo answer named the row).
-      if (!result.ok && result.undone && lastSort?.writeId === writeId) {
+      if (!result.ok && result.undone && lastSort?.writeId === mine.writeId) {
         if (lastSort.failedUndoNotice !== undefined) dismissNotice(lastSort.failedUndoNotice);
         dropUndo();
         set({ queue: returnToFront(state.queue, card) });
@@ -879,10 +905,12 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
       // Undo back. If this was the last sort, the Undo its toast replaced is offered again (issue 44), even after
       // a stale refusal: that Undo is for the card before (core's undoAfterFailedSort says why).
       offerAfterFailedSort(mine);
+      if (result.unanswered && mine.writeId !== null && !mine.live.undoNamed) {
+        unansweredSorts.set(card, { kind, writeId: mine.writeId });
+      }
       if (result.stale) {
-        // The title was sorted elsewhere and core left it there (issues 74 and 83). It is on a list or skipped
-        // until later, so the card stays out of the deck (VISION invariant 3), even if an Undo tapped meanwhile
-        // put it back on top.
+        // The title was sorted elsewhere and core left it there (issues 74 and 83). It is on a list,
+        // so the card stays out of the deck (VISION invariant 3), even if an Undo tapped meanwhile put it back on top.
         set({ queue: removeCard(state.queue, card) });
         showNotice(result.error);
         void fill();
@@ -1000,6 +1028,7 @@ export async function undoLastSort() {
   const windowAtTap = undoWindow;
   lastSort = null;
   sort.live.undoTapped = true;
+  sort.live.undoNamed = true;
   clearTimeout(toastTimer);
   const key = formatTitleKey(sort.card);
   touch(key);

@@ -100,9 +100,19 @@ describe("an Undo's retry flag", () => {
     });
   }
 
-  test("a thrown error on a save (not an Undo) gives no retry", async () => {
-    const result = await actions.markSeenAction(ref, 7, null);
-    expect(result).not.toHaveProperty("retry");
+  test("a thrown error on a sort is marked too, so it isn't read as a refusal; a refused sort is not", async () => {
+    passAnswer = async () => {
+      throw new Error("db down");
+    };
+    expect(await actions.sortDeckCardAction("pass", ref, undefined, "w-1")).toEqual({
+      ok: false,
+      error: "Couldn't save. Try again.",
+      retry: true,
+    });
+    for (const error of [{ code: "wrong_state", status: "passed", expected: [] }, { code: "not_found" }]) {
+      passAnswer = refuse(error);
+      expect(await actions.sortDeckCardAction("pass", ref, undefined, "w-1")).not.toHaveProperty("retry");
+    }
   });
 });
 

@@ -1773,3 +1773,158 @@ describe("a page on its way when the sorted-elsewhere check is sent (issue 55)",
     expect(hiddenChecks).toHaveLength(0);
   });
 });
+
+describe("the same button on the same card after a sort got no answer", () => {
+  const SAVED = { ok: true, outcome: { previous: null, current: row(101, { status: "watchlist" }) } } as const;
+  const idOf = (i: number) => sortRequests[i].body.writeId;
+  // The saves for a title leave in order across the page, so one left on its way would hold up the next test's.
+  afterEach(async () => {
+    for (let i = 0; i < sortRequests.length; i++) {
+      answerSort(i, SAVED);
+      await settle();
+    }
+  });
+  /** Sorts the card on top, loses the answer, and returns the card, back on top. */
+  async function lose(kind: "pass" | "skip" | "watchlist") {
+    const card = snapshot().queue.cards[0];
+    store.sortCard(kind, card);
+    sortRequests.at(-1)!.reply.reject(new TypeError("Failed to fetch"));
+    await settle();
+    expect(snapshot().queue.cards[0]).toBe(card);
+    return card;
+  }
+
+  test("sends the same write id, and its Undo names it", async () => {
+    const card = await lose("watchlist");
+    store.sortCard("watchlist", card);
+    expect(idOf(1)).toBe(idOf(0));
+    answerSort(1, SAVED);
+    await settle();
+    expect(queued(101)).toBe(false);
+    expect(snapshot().notice).toBeNull();
+    await store.undoLastSort();
+    expect(undoCalls).toEqual([undoOf(0)]);
+    expect(top()).toBe(101);
+    // That id has had an Undo: the next tap is a new one.
+    store.sortCard("watchlist", card);
+    expect(idOf(2)).not.toBe(idOf(0));
+  });
+
+  test("stays the same tap while no answer comes", async () => {
+    await lose("skip");
+    await lose("skip");
+    store.sortCard("skip", snapshot().queue.cards[0]);
+    expect(idOf(1)).toBe(idOf(0));
+    expect(idOf(2)).toBe(idOf(0));
+  });
+
+  test("another button is a new tap, and so is the first button after it", async () => {
+    const card = await lose("skip");
+    await lose("pass");
+    store.sortCard("skip", card);
+    expect(new Set([idOf(0), idOf(1), idOf(2)]).size).toBe(3);
+  });
+
+  test("a refusal gives the id up", async () => {
+    const card = snapshot().queue.cards[0];
+    store.sortCard("pass", card);
+    answerSort(0, { ok: false, error: "Couldn't save: this title changed just now. Try again." });
+    await settle();
+    store.sortCard("pass", card);
+    expect(idOf(1)).not.toBe(idOf(0));
+  });
+
+  // The server's own fault says nothing about whether the sort landed, so it is no refusal.
+  const FAULT = { ok: false, error: "Couldn't save. Try again.", retry: true } as const;
+
+  test("a server fault keeps the id, on a first tap", async () => {
+    const card = snapshot().queue.cards[0];
+    store.sortCard("skip", card);
+    answerSort(0, FAULT);
+    await settle();
+    expect(top()).toBe(101);
+    expect(snapshot().notice?.message).toBe(FAULT.error);
+    store.sortCard("skip", card);
+    expect(idOf(1)).toBe(idOf(0));
+  });
+
+  test("a server fault on the same tap sent again sends nothing more by itself, and keeps the id", async () => {
+    const card = await lose("skip");
+    store.sortCard("skip", card);
+    answerSort(1, FAULT);
+    await settle();
+    expect(sortRequests).toHaveLength(2);
+    expect(top()).toBe(101);
+    store.sortCard("skip", card);
+    expect(idOf(2)).toBe(idOf(0));
+  });
+
+  test("a sort that failed with a server fault may have landed, so its Undo, failed too, is offered again", async () => {
+    const card = snapshot().queue.cards[0];
+    store.sortCard("skip", card);
+    const answer = deferred<DeckActionResult>();
+    undoAnswer = () => answer.promise as never;
+    const undoing = store.undoLastSort();
+    answerSort(0, FAULT);
+    await settle();
+    answer.resolve({ ok: false, error: "Couldn't undo. Try again.", retry: true });
+    await undoing;
+    await settle();
+    expect(snapshot().toast?.message).toBe("Skipped for now");
+    expect(snapshot().notice?.message).toBe("Couldn't undo. Try again.");
+  });
+
+  test("an id whose Undo was tapped is never sent again, even after the Undo failed", async () => {
+    const card = snapshot().queue.cards[0];
+    undoAnswer = async () => {
+      throw new Error("network down");
+    };
+    store.sortCard("pass", card);
+    const undoing = store.undoLastSort();
+    sortRequests[0].reply.reject(new TypeError("Failed to fetch"));
+    await undoing;
+    await settle();
+    store.sortCard("pass", card);
+    await settle();
+    expect(idOf(1)).not.toBe(idOf(0));
+  });
+
+  test("refused, it goes once more with an id of its own, which its Undo names", async () => {
+    // The first tap landed, and another device skipped the title since: the old id is refused, a new tap goes over it.
+    const card = await lose("watchlist");
+    store.sortCard("watchlist", card);
+    answerSort(1, { ok: false, stale: true, error: "Already skipped. It comes back to Discover later." });
+    await settle();
+    expect(sortRequests).toHaveLength(3);
+    expect(idOf(1)).toBe(idOf(0));
+    expect(idOf(2)).not.toBe(idOf(0));
+    expect(snapshot().notice).toBeNull();
+    const undoing = store.undoLastSort();
+    expect(undoCalls).toEqual([undoOf(2)]);
+    answerSort(2, SAVED);
+    await undoing;
+  });
+
+  test("refused after its Undo was tapped, it is not sent again", async () => {
+    const card = await lose("watchlist");
+    store.sortCard("watchlist", card);
+    const undoing = store.undoLastSort();
+    expect(undoCalls).toEqual([undoOf(1)]);
+    answerSort(1, { ok: false, stale: true, error: "Already on your Passed list." });
+    await undoing;
+    await settle();
+    expect(sortRequests).toHaveLength(2);
+  });
+
+  test("refused twice, the title's place shows and the card stays out", async () => {
+    const card = await lose("watchlist");
+    store.sortCard("watchlist", card);
+    for (const i of [1, 2]) {
+      answerSort(i, { ok: false, stale: true, error: "Already on your Passed list." });
+      await settle();
+    }
+    expect(sortRequests).toHaveLength(3);
+    expect(queued(101)).toBe(false);
+    expect(snapshot().notice?.message).toBe("Already on your Passed list.");
+  });
+});
