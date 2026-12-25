@@ -222,9 +222,9 @@ function addPage(status: ListStatus, page: ListRowsPage, overlapped: boolean): b
   updateLists((prev) => ({ ...prev, [status]: appendPage(prev[status], page) }));
   const list = getShown()?.lists[status];
   if (!list || list.sort !== page.sort || !missedRow(list.rows.length, page)) return false;
-  if (!overlapped) return true;
-  if (page.nextCursor === null) markListsStale();
-  return false;
+  // Stale until a read from the top lands, so one that fails is made again when the connection comes back.
+  if (!overlapped || page.nextCursor === null) markListsStale();
+  return !overlapped;
 }
 interface Toast {
   id: number;
@@ -659,7 +659,9 @@ export function ListsScreen({
         reloadWanted.current = false;
         // A save replayed over the loaded rows couldn't be placed in their order, or a write that overlapped the load
         // may be missing from them (a row past their first page, issue 166): read them again.
-        if (listsStale() || overlapped()) void reload();
+        // Marked stale until that read lands, so one that fails is made again when the connection comes back.
+        if (overlapped()) markListsStale();
+        if (listsStale()) void reload();
         return;
       }
       show(result.error);
