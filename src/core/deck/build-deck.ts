@@ -47,11 +47,6 @@ export interface DeckInput {
   /** Candidates per source. A missing pool counts as empty. "for_you" arrives in taste order, which a ranked deck keeps and a shuffled one does not (see shuffleSeed). */
   pools: Partial<Record<PoolName, readonly Candidate[]>>;
   /**
-   * Whether the candidates' IMDb ratings could be read. "loaded": a candidate without `imdb` has no IMDb rating.
-   * "unavailable": a missing `imdb` says nothing, so the rule that needs a rating (needsImdbRating) does not apply.
-   */
-  imdbRatings: "loaded" | "unavailable";
-  /**
    * The shuffle seed. With one, each pool's titles are dealt in an order that
    * depends only on the seed and the title, so a new seed is a new deal and
    * the same seed is the same deck. Each pool keeps its own gate (the vote
@@ -114,15 +109,13 @@ export function buildDeck(input: DeckInput): DeckResult {
   const hidden = hiddenKeys(input.states, input.now);
   const passes = createFilterMatcher(input.filters, input.userProviderIds);
 
-  const ratingsLoaded = input.imdbRatings === "loaded";
-
   const ordered = (pool: PoolName): Entry[] => {
     const entries: Entry[] = [];
     for (const c of input.pools[pool] ?? []) {
       const key = tryFormatTitleKey(c);
       // A malformed row (bad media type or ID) is skipped, not allowed to sink the whole deck.
       if (key === null || hidden.has(key) || !passes(c)) continue;
-      if (ratingsLoaded && !c.imdb && needsImdbRating(pool, c)) continue;
+      if (!c.imdb && needsImdbRating(pool, c)) continue;
       entries.push(toEntry(c, pool, key));
     }
     const eligible = gatePool(pool, entries);
@@ -352,7 +345,8 @@ export function gatesOnVotes(pool: PoolName): boolean {
 /**
  * Deep cuts deals only series that have an IMDb rating, in its own mode and in the blend's deep cuts turns (Alex's
  * ruling on issue 31). TMDB lists entries that are not shows as series (lyric videos, compilations), and enough votes
- * there let them through the gate below. Movies need no rating, and no other pool asks for one.
+ * there let them through the gate below. Movies need no rating, and no other pool asks for one. A missing rating here
+ * means IMDb has none: the deck service holds deep cuts back while ratings can't be read.
  */
 function needsImdbRating(pool: PoolName, c: Candidate): boolean {
   return pool === "deep_cuts" && c.mediaType === "tv";

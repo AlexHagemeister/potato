@@ -47,7 +47,6 @@ function run(overrides: Partial<DeckInput> = {}): DeckResult {
       now: NOW,
       ratedCount: 0,
       pools: {},
-      imdbRatings: "loaded",
       ...overrides,
     }),
   );
@@ -396,15 +395,10 @@ describe("single modes", () => {
       expect(keys({ pools, mode: "deep_cuts", shuffleSeed: "s" }).sort()).toEqual(["movie:3", "tv:2"]);
     });
 
-    test("deep cuts keeps it while IMDb ratings are unavailable", () => {
-      expect(keys({ pools, mode: "deep_cuts", imdbRatings: "unavailable" }).sort()).toEqual(["movie:3", "tv:1", "tv:2"]);
-    });
-
     test("the blend's deep cuts turns leave it out too, and the turn goes to the next title or pool", () => {
       expect(keys({ pools, mode: "blend" })).toEqual(["tv:2", "movie:3"]);
       const popular = [cand(11, { popularity: 9 }), cand(12, { popularity: 8 })];
       expect(keys({ pools: { popular, deep_cuts: [cut] }, mode: "blend" })).toEqual(["movie:11", "movie:12"]);
-      expect(keys({ pools, mode: "blend", imdbRatings: "unavailable" }).sort()).toEqual(["movie:3", "tv:1", "tv:2"]);
     });
 
     test("the blend still deals it from any other pool that holds it", () => {
@@ -676,7 +670,6 @@ describe("purity", () => {
         top_rated: [cand(5, { imdb: { rating: 8, votes: 30_000 } }), cand(4, { imdb: { rating: 9, votes: 30_000 } })],
         for_you: [cand(6), cand(1)],
       },
-      imdbRatings: "loaded",
     };
     const before = JSON.stringify(input);
     const first = run(input);
