@@ -1,126 +1,112 @@
 // Integration checks for the library core against the real database schema.
 //
-// Runs only against potato_dev, never production:
-//   bun run test:db
-// It reads the URL from .env.development.local alone (Bun's automatic .env
-// loading is off, since .env.local points at production), refuses any URL
-// whose database is not potato_dev, and checks current_database() over the
-// same connection before writing anything. It creates two throwaway users and
-// deletes them at the end (their rows cascade).
+// They run in two places, from the one list libraryChecks() makes:
+//   - `bun run test:db` runs every check, against potato_dev and never
+//     production (main, below).
+//   - `bun run test`, in CI too, runs them on a Postgres inside the test
+//     process, all but the ones that need two statements at the same moment
+//     (library-integration.test.ts).
 //
-// Not a *.test.ts file, so CI's `bun test` (which has no database) skips it.
+// Importing this file reads no environment variable or file, opens no
+// connection, and runs no check.
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { inArray, sql } from "drizzle-orm";
+import { PostgresCacheStore } from "../src/core/cache";
+import { createVisibilityCheck, rowVisible } from "../src/core/deck/build-deck";
+import { SKIP_DAYS } from "../src/core/deck/constants";
+import * as lib from "../src/core/library";
+import * as lists from "../src/core/lists";
+import { getDb, type Db } from "../src/db/client";
+import { users } from "../src/db/schema";
 
-const REQUIRED_DATABASE = "potato_dev";
-const env = parseEnv(readFileSync(".env.development.local", "utf8"));
-const url = env.DATABASE_URL;
-if (!url) throw new Error(".env.development.local has no DATABASE_URL");
-const database = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
-if (database !== REQUIRED_DATABASE) {
-  console.error(`Refusing to run: expected database "${REQUIRED_DATABASE}", found "${database}".`);
-  process.exit(1);
-}
-process.env.DATABASE_URL = url;
-
-const { getDb } = await import("../src/db/client");
-const { users } = await import("../src/db/schema");
-const lib = await import("../src/core/library");
-const lists = await import("../src/core/lists");
-const { PostgresCacheStore } = await import("../src/core/cache");
-const { SKIP_DAYS } = await import("../src/core/deck/constants");
-const { createVisibilityCheck } = await import("../src/core/deck/build-deck");
 type TitleRecord = import("../src/core/library").TitleRecord;
 type TitleId = import("../src/core/types").TitleId;
 type DeckFilters = import("../src/core/types").DeckFilters;
 type ListSort = import("../src/core/library").ListSort;
 
-const db = getDb();
-const [{ current_database: live }] = (await db.execute(sql`select current_database()`)).rows as [{ current_database: string }];
-if (live !== REQUIRED_DATABASE) {
-  console.error(`Refusing to run: connected to "${live}", not "${REQUIRED_DATABASE}".`);
-  process.exit(1);
-}
-console.log(`Connected to ${live}.`);
-
-const runId = randomUUID().slice(0, 8);
-const A = `itest-a-${runId}`;
-const B = `itest-b-${runId}`;
-const GHOST = `itest-ghost-${runId}`; // never inserted
-await db.insert(users).values([
-  { id: A, name: "Integration A", email: `${A}@example.invalid` },
-  { id: B, name: "Integration B", email: `${B}@example.invalid` },
-]);
-
-let t = Date.UTC(2026, 10, 1, 12, 0, 0, 0);
-/** A strictly increasing clock, so every write has a distinct, known time. */
-const tick = () => new Date((t += 1_000));
-
-let titleSeq = 1000;
-const fresh = (mediaType: "movie" | "tv" = "movie"): TitleId => ({ mediaType, tmdbId: ++titleSeq });
-// Stands in for TMDB's country list, so country changes need no TMDB token or network.
-const watchRegions = async () => [
-  { code: "GB", name: "United Kingdom" },
-  { code: "US", name: "United States" },
-];
-
-function unwrap<T>(r: { ok: true; value: T } | { ok: false; error: unknown }): T {
-  if (!r.ok) throw new Error(`expected ok, got ${JSON.stringify(r.error)}`);
-  return r.value;
-}
-const state = async (user: string, ref: TitleId) => unwrap(await lib.getTitleState(user, ref));
-async function rowCount(user: string, ref: TitleId): Promise<number> {
-  const res = await db.execute(
-    sql`select count(*)::int as n from title_status where user_id = ${user} and media_type = ${ref.mediaType} and tmdb_id = ${ref.tmdbId}`,
-  );
-  return (res.rows[0] as { n: number }).n;
+/** One check. Each stands alone: it needs only the list's users, so it passes in any order. */
+export interface Check {
+  section: string;
+  name: string;
+  run: () => Promise<void>;
 }
 
-/** An assert.rejects check that the database refused with this SQLSTATE and constraint, not some other error. */
-function sqlState(code: string, constraint: string) {
-  return (error: unknown) => {
-    for (let e: unknown = error, depth = 0; e && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
-      const { code: c, constraint: k } = e as { code?: unknown; constraint?: unknown };
-      if (c === code && k === constraint) return true;
-    }
-    throw new Error(`expected ${code} on ${constraint}, got: ${error instanceof Error ? error.message : String(error)}`);
+/**
+ * The checks, and the users that must exist before any of them runs. `db` is
+ * the database the checks look at directly. The library reaches it through
+ * getDb(), so the caller makes sure the two are the same.
+ */
+export async function libraryChecks(db: Db): Promise<{ users: (typeof users.$inferInsert)[]; checks: Check[] }> {
+  const checks: Check[] = [];
+  let heading = "";
+  const section = (name: string) => {
+    heading = name;
   };
-}
+  const check = async (name: string, run: () => Promise<void>) => {
+    checks.push({ section: heading, name, run });
+  };
 
-const results: { name: string; error?: unknown }[] = [];
-async function check(name: string, fn: () => Promise<void>) {
-  try {
-    await fn();
-    results.push({ name });
-    console.log(`  pass  ${name}`);
-  } catch (error) {
-    results.push({ name, error });
-    console.log(`  FAIL  ${name}\n        ${error instanceof Error ? error.message : String(error)}`);
+  const runId = randomUUID().slice(0, 8);
+  const A = `itest-a-${runId}`;
+  const B = `itest-b-${runId}`;
+  const GHOST = `itest-ghost-${runId}`; // never inserted
+
+  let t = Date.UTC(2026, 10, 1, 12, 0, 0, 0);
+  /** A strictly increasing clock, so every write has a distinct, known time. */
+  const tick = () => new Date((t += 1_000));
+
+  let titleSeq = 1000;
+  const fresh = (mediaType: "movie" | "tv" = "movie"): TitleId => ({ mediaType, tmdbId: ++titleSeq });
+  // Stands in for TMDB's country list, so country changes need no TMDB token or network.
+  const watchRegions = async () => [
+    { code: "GB", name: "United Kingdom" },
+    { code: "US", name: "United States" },
+  ];
+
+  function unwrap<T>(r: { ok: true; value: T } | { ok: false; error: unknown }): T {
+    if (!r.ok) throw new Error(`expected ok, got ${JSON.stringify(r.error)}`);
+    return r.value;
   }
-}
+  const state = async (user: string, ref: TitleId) => unwrap(await lib.getTitleState(user, ref));
+  async function rowCount(user: string, ref: TitleId): Promise<number> {
+    const res = await db.execute(
+      sql`select count(*)::int as n from title_status where user_id = ${user} and media_type = ${ref.mediaType} and tmdb_id = ${ref.tmdbId}`,
+    );
+    return (res.rows[0] as { n: number }).n;
+  }
 
-/** Runs an action, then undoes it, and checks the row is exactly as before (or gone, if there was none). */
-async function actThenUndo(
-  ref: TitleId,
-  act: () => Promise<{ ok: true; value: { previous: TitleRecord | null; current: TitleRecord | null } } | { ok: false; error: unknown }>,
-) {
-  const before = await state(A, ref);
-  const outcome = unwrap(await act());
-  assert.deepEqual(outcome.previous, before, "previous is the row as it was");
-  assert.deepEqual(await state(A, ref), outcome.current, "current is the row as it is now");
-  // The undo value crosses JSON, as it would through the API.
-  const undo = unwrap(await lib.restoreTitleState(A, ref, JSON.parse(JSON.stringify(outcome))));
-  assert.deepEqual(undo.previous, outcome.current, "undo reports the state it replaced");
-  assert.deepEqual(await state(A, ref), before, "undo restores the row exactly, timestamps included");
-  return outcome;
-}
+  /** An assert.rejects check that the database refused with this SQLSTATE and constraint, not some other error. */
+  function sqlState(code: string, constraint: string) {
+    return (error: unknown) => {
+      for (let e: unknown = error, depth = 0; e && depth < 5; e = (e as { cause?: unknown }).cause, depth++) {
+        const { code: c, constraint: k } = e as { code?: unknown; constraint?: unknown };
+        if (c === code && k === constraint) return true;
+      }
+      throw new Error(`expected ${code} on ${constraint}, got: ${error instanceof Error ? error.message : String(error)}`);
+    };
+  }
 
-try {
-  console.log("Card actions");
+  /** Runs an action, then undoes it, and checks the row is exactly as before (or gone, if there was none). */
+  async function actThenUndo(
+    ref: TitleId,
+    act: () => Promise<{ ok: true; value: { previous: TitleRecord | null; current: TitleRecord | null } } | { ok: false; error: unknown }>,
+  ) {
+    const before = await state(A, ref);
+    const outcome = unwrap(await act());
+    assert.deepEqual(outcome.previous, before, "previous is the row as it was");
+    assert.deepEqual(await state(A, ref), outcome.current, "current is the row as it is now");
+    // The undo value crosses JSON, as it would through the API.
+    const undo = unwrap(await lib.restoreTitleState(A, ref, JSON.parse(JSON.stringify(outcome))));
+    assert.deepEqual(undo.previous, outcome.current, "undo reports the state it replaced");
+    assert.deepEqual(await state(A, ref), before, "undo restores the row exactly, timestamps included");
+    return outcome;
+  }
+
+  section("Card actions");
 
   await check("each card action on a new title creates one row; undo deletes it", async () => {
     for (const act of ["pass", "watchlist", "skip", "seen"] as const) {
@@ -524,6 +510,29 @@ try {
     }
   });
 
+  await check("a deck tap writes on every title the deck shows, and what it refuses the deck hides (issue 100)", async () => {
+    // The deck's hiding rule (rowVisible) is TypeScript and the tap's guard is SQL, so each row is put to both. They
+    // differ on one row, on purpose: a Skip not due back is off the deck, and a stale card's tap still replaces it
+    // (issue 99).
+    const DAY = 86_400_000;
+    for (const on of ["none", "watchlist", "passed", "seen", "skipped"] as const) {
+      // A millisecond before a Skip's return, at it, and after it. The other rows have no return time.
+      for (const late of [-1, 0, 30 * DAY]) {
+        for (const kind of Object.keys(sorts) as (keyof typeof sorts)[]) {
+          const ref = on === "none" ? fresh() : await sortedElsewhere(on);
+          const row = await state(A, ref);
+          const now = new Date((row?.updatedAt ?? tick()).getTime() + SKIP_DAYS * DAY + late);
+          const label = `${on}, ${late} ms after the return time, ${kind}`;
+          const visible = rowVisible(ref, row, now);
+          assert.equal(visible, on === "none" || (on === "skipped" && late >= 0), `${label}: the deck's side`);
+          const tap = await sorts[kind](ref, { ...DECK, now });
+          assert.equal(tap.ok, visible || on === "skipped", `${label}: the tap's side`);
+          if (!tap.ok) assert.deepEqual(await state(A, ref), row, `${label}: the refused tap changed nothing`);
+        }
+      }
+    }
+  });
+
   await check("a Seen title's review can still be cleared on purpose, through the edit path", async () => {
     const ref = fresh();
     unwrap(await lib.markSeen(A, ref, { rating: 4, review: "To clear." }, { now: tick() }));
@@ -531,7 +540,7 @@ try {
     assert.equal(out.current?.review, null);
   });
 
-  console.log("Removing a rating and review (issue 43)");
+  section("Removing a rating and review (issue 43)");
 
   await check("removeRatingReview with the rating and review shown deletes the row; undo restores it exactly", async () => {
     // From markSeen and from a Watchlist move, with and without a review. A shown review left out means none.
@@ -741,7 +750,7 @@ try {
     assert.equal(await rowCount(A, ref), 0);
   });
 
-  console.log("Rating bounds");
+  section("Rating bounds");
 
   await check("every half step from 0.5 to 10 stores exactly", async () => {
     for (let r = 0.5; r <= 10; r += 0.5) {
@@ -777,7 +786,7 @@ try {
     assert.equal(await rowCount(A, ref), 0);
   });
 
-  console.log("Review visibility (issue 229)");
+  section("Review visibility (issue 229)");
 
   const visibility = async (ref: TitleId) => (await state(A, ref))?.reviewVisibility;
   /** A Seen row that holds 'private': what an Undo of a snapshot from before migration 0009 can put back. */
@@ -888,7 +897,7 @@ try {
     assert.equal(await visibility(ref), "friends");
   });
 
-  console.log("One row per title");
+  section("One row per title");
 
   await check("the primary key refuses a second row for the same title", async () => {
     const ref = fresh();
@@ -909,6 +918,25 @@ try {
     assert.equal((await state(A, { mediaType: "tv", tmdbId: id }))?.status, "passed");
   });
 
+  await check("moving, editing, removing, or undoing a movie leaves the series with the same TMDB ID as it was", async () => {
+    const movie = fresh();
+    const tv: TitleId = { mediaType: "tv", tmdbId: movie.tmdbId };
+    unwrap(await lib.watchlistTitle(A, tv, { now: tick() }));
+    const series = await state(A, tv);
+    unwrap(await lib.watchlistTitle(A, movie, { now: tick() }));
+    const shown = { rating: 6, review: "The movie." };
+    await actThenUndo(movie, () => lib.moveTitle(A, movie, { from: "watchlist", to: "seen", ...shown }, { now: tick() }));
+    await actThenUndo(movie, () => lib.removeTitle(A, movie));
+    unwrap(await lib.markSeen(A, movie, shown, { now: tick() }));
+    await actThenUndo(movie, () => lib.updateRatingReview(A, movie, { rating: 7 }, shown, { now: tick() }));
+    unwrap(await lib.removeRatingReview(A, movie, shown));
+    const id = randomUUID();
+    unwrap(await lib.passTitle(A, movie, { now: tick(), writeId: id }));
+    unwrap(await lib.undoWrite(A, movie, id));
+    assert.equal(await rowCount(A, movie), 0);
+    assert.deepEqual(await state(A, tv), series);
+  });
+
   await check("one user's actions never touch another user's row", async () => {
     const ref = fresh();
     unwrap(await lib.watchlistTitle(B, ref, { now: tick() }));
@@ -920,7 +948,7 @@ try {
     assert.deepEqual(await state(B, ref), bBefore);
   });
 
-  console.log("Edits and moves");
+  section("Edits and moves");
 
   await check("updateRatingReview: rating only keeps the review; null clears it; undo restores", async () => {
     const ref = fresh();
@@ -1098,7 +1126,7 @@ try {
     assert.equal(await lib.readChangedElsewhere(A, marked, bad.error), null);
   });
 
-  console.log("Remove and restore");
+  section("Remove and restore");
 
   await check("removeTitle deletes a row that is not Seen, the deck sees it gone, and undo brings it back exactly", async () => {
     for (const kind of Object.keys(sorts) as (keyof typeof sorts)[]) {
@@ -1259,7 +1287,7 @@ try {
     }
   });
 
-  console.log("Stale undo (compare-and-set)");
+  section("Stale undo (compare-and-set)");
 
   await check("undo works with the default clock (no now passed), as the app will call it", async () => {
     const ref = fresh();
@@ -1289,6 +1317,21 @@ try {
     const sameValues = await state(A, ref);
     assert.deepEqual(await lib.restoreTitleState(A, ref, seen), { ok: false, error: { code: "stale_value", status: "seen" } });
     assert.deepEqual(await state(A, ref), sameValues);
+  });
+
+  await check("a stale undo refuses a row that is on the same list again, by a later write", async () => {
+    // Passed, moved off, and passed again: the row says Passed as the first Pass left it, but it is not that Pass.
+    for (const startOn of ["none", "watchlist"] as const) {
+      const ref = fresh();
+      if (startOn === "watchlist") unwrap(await lib.watchlistTitle(A, ref, { now: tick() }));
+      const first = unwrap(await lib.passTitle(A, ref, { now: tick() }));
+      unwrap(await lib.moveTitle(A, ref, { from: "passed", to: "watchlist" }, { now: tick() }));
+      unwrap(await lib.passTitle(A, ref, { now: tick() }));
+      const after = await state(A, ref);
+      const r = await lib.restoreTitleState(A, ref, first);
+      assert.deepEqual(r, { ok: false, error: { code: "wrong_state", status: "passed", expected: ["passed"] } }, startOn);
+      assert.deepEqual(await state(A, ref), after, startOn);
+    }
   });
 
   await check("a stale undo of a first action refuses to delete a row edited since", async () => {
@@ -1356,7 +1399,7 @@ try {
     assert.equal(await rowCount(A, ref), 0);
   });
 
-  console.log("Refusals say where the title is now, not where the statement first saw it (issue 172)");
+  section("Refusals say where the title is now, not where the statement first saw it (issue 172)");
 
   /** Another device's removal, held open like heldMove: it deletes the row at once and commits `seconds` later. */
   const heldDelete = async (ref: TitleId, seconds: number) =>
@@ -1476,7 +1519,7 @@ try {
     });
   });
 
-  console.log("Undo by write id (issue 337)");
+  section("Undo by write id (issue 337)");
 
   const wid = () => randomUUID();
   /** The row's raw write mark, straight from the table. */
@@ -1565,6 +1608,48 @@ try {
       assert.deepEqual(unwrap(await lib.undoWrite(A, ref, id)), { previous: before, current: before });
       assert.deepEqual(await state(A, ref), before);
     }
+  });
+
+  await check("a list move or a rating edit whose Undo reached the server first writes nothing", async () => {
+    const listed = fresh();
+    unwrap(await lib.watchlistTitle(A, listed, { now: tick() }));
+    const watchlist = await state(A, listed);
+    const moveId = wid();
+    unwrap(await lib.undoWrite(A, listed, moveId));
+    const move = await lib.moveTitle(A, listed, { from: "watchlist", to: "seen", rating: 7 }, { now: tick(), writeId: moveId });
+    assert.deepEqual(move, { ok: false, error: { code: "write_undone" } });
+    assert.deepEqual(await state(A, listed), watchlist);
+
+    const seen = fresh();
+    const shown = { rating: 5, review: "Shown." };
+    unwrap(await lib.markSeen(A, seen, shown, { now: tick() }));
+    const before = await state(A, seen);
+    const editId = wid();
+    unwrap(await lib.undoWrite(A, seen, editId));
+    const edit = await lib.updateRatingReview(A, seen, { rating: 9, review: null }, shown, { now: tick(), writeId: editId });
+    assert.deepEqual(edit, { ok: false, error: { code: "write_undone" } });
+    assert.deepEqual(await state(A, seen), before);
+  });
+
+  await check("an Undo by write id of a rating edit puts back the rating, the review, and who may read it", async () => {
+    const ref = await legacySeen(5, "Private words.");
+    const before = await state(A, ref);
+    // Clearing the review and writing another makes it one friends may read.
+    unwrap(await lib.updateRatingReview(A, ref, { review: null }, { rating: 5, review: "Private words." }, { now: tick() }));
+    const cleared = await state(A, ref);
+    const id = wid();
+    unwrap(await lib.updateRatingReview(A, ref, { rating: 9, review: "Open words." }, { rating: 5 }, { now: tick(), writeId: id }));
+    assert.equal(await visibility(ref), "friends");
+    unwrap(await lib.undoWrite(A, ref, id));
+    assert.deepEqual(await state(A, ref), cleared);
+    const id2 = wid();
+    const ref2 = await legacySeen(5, "Private words.");
+    unwrap(await lib.updateRatingReview(A, ref2, { rating: 9, review: null }, { rating: 5, review: "Private words." }, { now: tick(), writeId: id2 }));
+    const undone = unwrap(await lib.undoWrite(A, ref2, id2));
+    assert.deepEqual(
+      [undone.current?.rating, undone.current?.review, undone.current?.reviewVisibility],
+      [before?.rating, before?.review, before?.reviewVisibility],
+    );
   });
 
   await check("an Undo by write id after a later write is refused, and the later write stands", async () => {
@@ -2010,7 +2095,7 @@ try {
     await assert.rejects(insert({ restored: true }), sqlState("23514", "title_writes_restored_after_undone_check"));
   });
 
-  console.log("Queries");
+  section("Queries");
 
   await check("getUserTitleStates and getTitleStatesFor return the deck's fields as selected: skipUntil is null but on skipped rows (issue 26)", async () => {
     const refs = { watchlist: fresh(), passed: fresh(), seen: fresh(), skipped: fresh() };
@@ -2051,12 +2136,93 @@ try {
         assert.deepEqual(await lib.hasAnyTitleRow(C), { ok: true, value: false }, `${act}, removed`);
       }
       // Another user's rows never count, and an unknown or bad user id is not a throw.
+      unwrap(await lib.watchlistTitle(A, fresh(), { now: tick() }));
       assert.equal(unwrap(await lib.hasAnyTitleRow(A)), true);
       assert.deepEqual(await lib.hasAnyTitleRow(C), { ok: true, value: false });
       assert.deepEqual(await lib.hasAnyTitleRow(GHOST), { ok: true, value: false });
       assert.deepEqual(await lib.hasAnyTitleRow(""), { ok: false, error: { code: "invalid_user" } });
     } finally {
       await db.delete(users).where(inArray(users.id, [C]));
+    }
+  });
+
+  await check("nothing one account reads or undoes reaches another account's rows", async () => {
+    // B has every kind of row. A has none, and asks for B's titles by name.
+    const ref = { watchlist: fresh(), passed: fresh(), seen: fresh(), skipped: fresh() };
+    const id = wid();
+    unwrap(await lib.watchlistTitle(B, ref.watchlist, { now: tick() }));
+    const passed = unwrap(await lib.passTitle(B, ref.passed, { now: tick(), writeId: id }));
+    const seen = unwrap(await lib.markSeen(B, ref.seen, { rating: 9, review: "B's words." }, { now: tick() }));
+    unwrap(await lib.skipTitle(B, ref.skipped, { now: tick() }));
+    const refs = Object.values(ref);
+    const rowsOfB = async () => Promise.all(refs.map((r) => state(B, r)));
+    const before = await rowsOfB();
+
+    const N = `itest-none-${runId}`;
+    await db.insert(users).values({ id: N, name: "Integration None", email: `${N}@example.invalid` });
+    try {
+      for (const r of refs) assert.equal(await state(N, r), null);
+      assert.deepEqual(unwrap(await lib.getUserTitleStates(N)), []);
+      assert.deepEqual(unwrap(await lib.getUserTasteRows(N)), []);
+      assert.deepEqual(unwrap(await lib.getTitleStatesFor(N, refs)), []);
+      assert.equal(unwrap(await lib.getRatedCount(N)), 0);
+      assert.deepEqual(unwrap(await lib.getTopRatedSeen(N, ["movie", "tv"], 10)), []);
+      for (const list of ["watchlist", "passed", "seen"] as const) assert.deepEqual(unwrap(await lib.getList(N, list)).entries, [], list);
+
+      // B's own answers and write id, sent by the other account.
+      assert.equal(code(await lib.restoreTitleState(N, ref.passed, passed)), "not_found");
+      assert.equal(code(await lib.restoreTitleState(N, ref.seen, seen)), "not_found");
+      assert.deepEqual(unwrap(await lib.undoWrite(N, ref.passed, id)), { previous: null, current: null });
+      assert.equal(code(await lib.updateRatingReview(N, ref.seen, { rating: 1 }, { rating: 9, review: "B's words." })), "not_found");
+      assert.equal(code(await lib.removeRatingReview(N, ref.seen, { rating: 9, review: "B's words." })), "not_found");
+      assert.equal(code(await lib.moveTitle(N, ref.watchlist, { from: "watchlist", to: "seen", rating: 1 })), "not_found");
+      assert.deepEqual(unwrap(await lib.removeTitle(N, ref.watchlist)), { previous: null, current: null });
+      assert.deepEqual(await rowsOfB(), before);
+      // The write id is still B's to undo.
+      unwrap(await lib.undoWrite(B, ref.passed, id));
+      assert.equal(await rowCount(B, ref.passed), 0);
+    } finally {
+      await db.delete(users).where(inArray(users.id, [N]));
+    }
+  });
+
+  await check("deleting an account deletes its title rows and nobody else's", async () => {
+    const G = `itest-gone-${runId}`;
+    await db.insert(users).values({ id: G, name: "Integration Gone", email: `${G}@example.invalid` });
+    const ref = fresh();
+    for (const user of [G, B]) unwrap(await lib.markSeen(user, ref, { rating: 8, review: "Mine." }, { now: tick() }));
+    unwrap(await lib.skipTitle(G, fresh(), { now: tick() }));
+    const kept = await state(B, ref);
+    await db.delete(users).where(inArray(users.id, [G]));
+    assert.deepEqual(await lib.hasAnyTitleRow(G), { ok: true, value: false });
+    assert.deepEqual(await state(B, ref), kept);
+  });
+
+  await check("getTitleStatesFor tells a movie from the series with the same TMDB ID", async () => {
+    const movie = fresh();
+    unwrap(await lib.passTitle(A, movie, { now: tick() }));
+    assert.deepEqual(unwrap(await lib.getTitleStatesFor(A, [{ mediaType: "tv", tmdbId: movie.tmdbId }])), []);
+  });
+
+  await check("getTopRatedSeen: Seen titles alone, best first, then the latest change, within the types, the limit, and the minimum", async () => {
+    const T = `itest-top-${runId}`;
+    await db.insert(users).values({ id: T, name: "Integration Top", email: `${T}@example.invalid` });
+    try {
+      const [low, high, tiedLater, series] = [fresh(), fresh(), fresh(), fresh("tv")];
+      for (const [ref, rating] of [[low, 3], [high, 9], [tiedLater, 9], [series, 10]] as const) {
+        unwrap(await lib.markSeen(T, ref, { rating }, { now: tick() }));
+      }
+      unwrap(await lib.watchlistTitle(T, fresh(), { now: tick() }));
+      const top = async (...args: [("movie" | "tv")[], number, number?]) => unwrap(await lib.getTopRatedSeen(T, ...args));
+      assert.deepEqual(await top(["movie", "tv"], 10), [series, tiedLater, high, low]);
+      assert.deepEqual(await top(["movie"], 10), [tiedLater, high, low]);
+      assert.deepEqual(await top(["movie", "tv"], 2), [series, tiedLater]);
+      assert.deepEqual(await top(["movie", "tv"], 10, 9), [series, tiedLater, high], "the minimum itself counts");
+      // The For You ranker reads the same rows with their ratings, and the Watchlist one with none.
+      const taste = unwrap(await lib.getUserTasteRows(T));
+      assert.deepEqual(taste.map((r) => r.rating).sort(), [10, 3, 9, 9, null]);
+    } finally {
+      await db.delete(users).where(inArray(users.id, [T]));
     }
   });
 
@@ -2246,7 +2412,7 @@ try {
     }
   });
 
-  console.log("Settings");
+  section("Settings");
 
   await check("getUserSettings creates the default row, update changes only the named fields", async () => {
     const s0 = unwrap(await lib.getUserSettings(A));
@@ -2301,7 +2467,7 @@ try {
     }
   });
 
-  console.log("Lists tab rows");
+  section("Lists tab rows");
 
   await check("getListRows: each list's rows, newest change first, with metadata or null fallbacks", async () => {
     const W = `itest-lists-${runId}`;
@@ -2440,7 +2606,7 @@ try {
     }
   });
 
-  console.log("Unknown users and bad input");
+  section("Unknown users and bad input");
 
   await check("writes for a user id with no users row return unknown_user", async () => {
     assert.deepEqual(await lib.watchlistTitle(GHOST, fresh()), { ok: false, error: { code: "unknown_user" } });
@@ -2483,12 +2649,67 @@ try {
       assert.equal(!r.ok && r.error.code, "invalid_settings", country);
     }
   });
-} finally {
-  await db.delete(users).where(inArray(users.id, [A, B]));
-  const left = await db.execute(sql`select count(*)::int as n from title_status where user_id in (${A}, ${B})`);
-  console.log(`Cleaned up test users (title_status rows left: ${(left.rows[0] as { n: number }).n}).`);
+
+  return {
+    users: [
+      { id: A, name: "Integration A", email: `${A}@example.invalid` },
+      { id: B, name: "Integration B", email: `${B}@example.invalid` },
+    ],
+    checks,
+  };
 }
 
-const failed = results.filter((r) => r.error);
-console.log(`\n${results.length - failed.length} passed, ${failed.length} failed.`);
-process.exit(failed.length ? 1 : 0);
+/**
+ * Runs every check against potato_dev. It reads the URL from
+ * .env.development.local alone (Bun's automatic .env loading is off, since
+ * .env.local points at production), refuses any URL whose database is not
+ * potato_dev, and checks current_database() over the same connection before
+ * writing anything. It creates two throwaway users and deletes them at the
+ * end (their rows cascade).
+ */
+async function main() {
+  const REQUIRED_DATABASE = "potato_dev";
+  const env = parseEnv(readFileSync(".env.development.local", "utf8"));
+  const url = env.DATABASE_URL;
+  if (!url) throw new Error(".env.development.local has no DATABASE_URL");
+  const database = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
+  if (database !== REQUIRED_DATABASE) {
+    console.error(`Refusing to run: expected database "${REQUIRED_DATABASE}", found "${database}".`);
+    process.exit(1);
+  }
+  process.env.DATABASE_URL = url;
+
+  const db = getDb();
+  const [{ current_database: live }] = (await db.execute(sql`select current_database()`)).rows as [{ current_database: string }];
+  if (live !== REQUIRED_DATABASE) {
+    console.error(`Refusing to run: connected to "${live}", not "${REQUIRED_DATABASE}".`);
+    process.exit(1);
+  }
+  console.log(`Connected to ${live}.`);
+
+  const list = await libraryChecks(db);
+  const ids = list.users.map((u) => u.id);
+  let failed = 0;
+  let section = "";
+  await db.insert(users).values(list.users);
+  try {
+    for (const check of list.checks) {
+      if (check.section !== section) console.log((section = check.section));
+      try {
+        await check.run();
+        console.log(`  pass  ${check.name}`);
+      } catch (error) {
+        failed++;
+        console.log(`  FAIL  ${check.name}\n        ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  } finally {
+    await db.delete(users).where(inArray(users.id, ids));
+    const left = await db.execute(sql`select count(*)::int as n from title_status where user_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`);
+    console.log(`Cleaned up test users (title_status rows left: ${(left.rows[0] as { n: number }).n}).`);
+  }
+  console.log(`\n${list.checks.length - failed} passed, ${failed} failed.`);
+  process.exit(failed ? 1 : 0);
+}
+
+if (import.meta.main) await main();
