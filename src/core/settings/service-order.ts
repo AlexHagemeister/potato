@@ -29,11 +29,13 @@ export function channelBaseName(name: string): string | null {
 }
 
 /**
- * A name as compared between a channel and its base service. TMDB writes the same service several ways ("MGM+" and
- * "MGM Plus", "AcornTV" and "Acorn TV"), so case, spaces and punctuation don't count, and "+" reads as "plus".
+ * A name as compared between a channel and its base service, and with a
+ * search. TMDB writes the same service several ways ("MGM+" and "MGM Plus",
+ * "AcornTV" and "Acorn TV"), so case, spaces and punctuation don't count, and
+ * "+" reads as "plus".
  */
 function nameKey(name: string): string {
-  return name.toLowerCase().replaceAll("+", "plus").replace(/[^\p{L}\p{N}]/gu, "");
+  return name.toLowerCase().replaceAll("+", "plus").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 }
 
 /**
@@ -83,10 +85,16 @@ export function popularServices<T extends NamedService>(
   return [...top, ...kept].sort(byRank);
 }
 
-/** Services whose name contains the query, ignoring case and surrounding space. An empty query matches all. */
+/**
+ * Services whose name contains the query, as typed (ignoring case and
+ * surrounding space) or by nameKey, so "disney+" finds "Disney Plus". An empty
+ * query matches all.
+ */
 export function filterServices<T extends NamedService>(services: readonly T[], query: string): T[] {
   const q = query.trim().toLowerCase();
-  return q ? services.filter((s) => s.name.toLowerCase().includes(q)) : [...services];
+  if (!q) return [...services];
+  const key = nameKey(q);
+  return services.filter((s) => s.name.toLowerCase().includes(q) || (key !== "" && nameKey(s.name).includes(key)));
 }
 
 /**

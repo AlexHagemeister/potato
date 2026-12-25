@@ -107,6 +107,17 @@ describe("filterServices", () => {
     expect(names(filterServices(US, "  max "))).toEqual(["HBO Max Amazon Channel", "HBO Max"]);
   });
 
+  test("finds a service however its name is spelled", () => {
+    expect(names(filterServices(US, "disney+"))).toEqual(["Disney Plus"]);
+    expect(names(filterServices(US, "paramount +"))).toEqual(["Paramount Plus Apple TV channel", "Paramount+ Roku Premium Channel"]);
+    expect(names(filterServices(US, "tubitv"))).toEqual(["Tubi TV"]);
+  });
+
+  test("a query of only punctuation matches only names that hold it", () => {
+    expect(filterServices(US, "&")).toEqual([]);
+    expect(names(filterServices([{ id: 1, name: "Arts & Culture" }, { id: 2, name: "Netflix" }], "&"))).toEqual(["Arts & Culture"]);
+  });
+
   test("an empty query matches everything", () => {
     expect(filterServices(US, " ")).toEqual(US);
   });
