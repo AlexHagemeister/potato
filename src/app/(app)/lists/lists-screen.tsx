@@ -70,6 +70,7 @@ import {
   type TitleSave,
 } from "../title-saves";
 import { loadListsAction, loadMoreAction } from "./actions";
+import { catchUpFor, MAX_REREADS, missedRow, refillJobs, type Refill } from "./catch-up";
 import type { ActionResult } from "./saves";
 import { failedUndoToast, settleSave, type WriteResult } from "./settle";
 import { undoAfterFailedUndo } from "@/core/undo-offer";
@@ -100,15 +101,6 @@ const UNDO_FAILED = "Couldn't undo. Check your connection.";
 const LOAD_FAILED = "Couldn't load more. Try again.";
 const FILTER_FAILED = "Couldn't load your lists. Try again.";
 const CATCH_UP_FAILED = "Couldn't load your latest changes. Open Lists again to retry.";
-
-/**
- * After a reload: the pages to fetch again for each list, from the fresh first
- * page's cursor, under the filters the reload used and the sort the page was read in.
- */
-type Refill = {
-  filters: FilterChoice;
-  jobs: Partial<Record<ListStatus, { cursor: string; sort: ListSort; have: number; want: number }>>;
-};
 
 /** What the rows are loaded under: the filters (all three lists) and each list's sort. */
 type View = { filters: FilterChoice; sorts: ListSorts };
@@ -162,8 +154,6 @@ async function writesSettled() {
 
 /** How long a filter load may take before it counts as failed, so a dead connection can't leave it hanging. */
 const FILTER_TIMEOUT_MS = 15_000;
-/** How long a fresh render's server read can take: a title write that settled within it may be missing from its rows. */
-const FRESH_READ_MARGIN_MS = 15_000;
 
 /** The action, or a rejection once FILTER_TIMEOUT_MS passes. */
 function timed<T>(action: () => Promise<T>): () => Promise<T> {
@@ -215,6 +205,27 @@ function appendPage(list: ListState, page: ListRowsPage): ListState {
   const have = new Set(list.rows.map(keyOf));
   return { ...list, rows: [...list.rows, ...page.rows.filter((r) => !have.has(keyOf(r)))], nextCursor: page.nextCursor };
 }
+
+/** Called as a read is sent. The answer says, once the read lands, whether a write from this phone overlapped it. */
+function watchWrites(): () => boolean {
+  const underWay = msSinceTitleWrite() === 0;
+  const startedAt = savesStartedCount();
+  return () => underWay || savesStartedCount() !== startedAt;
+}
+
+/**
+ * Adds the page to the rows on screen. True when they miss a row it says they should hold (issue 205), so the list
+ * is read again. A write that overlapped the page's read (`overlapped`) makes the two counts differ with nothing
+ * missing, so the next page checks instead, or after the last page the next visit to Lists.
+ */
+function addPage(status: ListStatus, page: ListRowsPage, overlapped: boolean): boolean {
+  updateLists((prev) => ({ ...prev, [status]: appendPage(prev[status], page) }));
+  const list = getShown()?.lists[status];
+  if (!list || list.sort !== page.sort || !missedRow(list.rows.length, page)) return false;
+  // Stale until a read from the top lands, so one that fails is made again when the connection comes back.
+  if (!overlapped || page.nextCursor === null) markListsStale();
+  return !overlapped;
+}
 interface Toast {
   id: number;
   message: string;
@@ -263,9 +274,10 @@ export function ListsScreen({
   // A restored copy whose kept rows are stale (a change of the user's own they couldn't take, such as a Discover sort),
   // or that came up while a title write was still on its way (a title card's save, the tab tapped at once), would show
   // the lists without it. So it shows placeholder rows until the writes have settled and the rows have been read again
-  // (the check below). A fresh render reads again behind its rows, as before.
-  const [catchingUp, setCatchingUp] = useState(() => restored && (listsStale() || msSinceTitleWrite() === 0));
-  const [restoredAtMount] = useState(restored);
+  // (the check below). A fresh render reads again behind its rows. Decided on mount, and for each fresh render after (catch-up.ts).
+  const catchUpNow = () => catchUpFor({ restored, stale: listsStale(), msSinceWrite: msSinceTitleWrite() });
+  const [arrival, setArrival] = useState(() => ({ catchUp: catchUpNow() }));
+  const [catchingUp, setCatchingUp] = useState(arrival.catchUp === "placeholders");
   useEffect(() => {
     if (wasShown(renderId) && getShown()?.userId === userId) return;
     seedShown(renderId, fromRender);
@@ -309,6 +321,10 @@ export function ListsScreen({
   // A reload a stale write asked for while a filter load ran. It runs if that load fails.
   const reloadWanted = useRef(false);
   const [refill, setRefill] = useState<Refill | null>(null);
+  const refillRef = useRef(refill);
+  useEffect(() => {
+    refillRef.current = refill;
+  }, [refill]);
   // Counts list loads, so a slower, older load never overwrites a newer one,
   // or the server data a navigation brought in meanwhile. `restarts` counts the times the screen starts over.
   // (Writes are counted in shown.ts, across mounts, so a reload that read before one of them can tell.)
@@ -336,6 +352,11 @@ export function ListsScreen({
   if (renderId !== seen.renderId || addressKey !== seen.address) {
     setSeen({ renderId, address: addressKey });
     const newRender = renderId !== seen.renderId;
+    // A restored copy shows the rows already kept here, so only a fresh render needs its own check.
+    if (newRender && !restored) {
+      setArrival({ catchUp: catchUpNow() });
+      setCatchingUp(false);
+    }
     const sameView = sameFilterChoice(addressFilters, filters) && sameListSorts(addressSorts, sorts);
     // This screen's own writes name the list, filters, and sorts it already shows.
     if (newRender || addressList !== active || !sameView) setActive(addressList);
@@ -354,36 +375,6 @@ export function ListsScreen({
   // until it answers.
   const saving = useSyncExternalStore(subscribeSaving, getSaving, getServerSaving);
   const pending = useMemo(() => titlesSaving(userId, saving), [userId, saving]);
-
-  useEffect(() => {
-    if (!refill) return;
-    let cancelled = false;
-    (async () => {
-      for (const { status } of TABS) {
-        const job = refill.jobs[status];
-        if (!job) continue;
-        // Page by page, until the list shows as many rows as it did before the reload.
-        let cursor: string | null = job.cursor;
-        let have = job.have;
-        while (!cancelled && cursor && have < job.want) {
-          const from: string = cursor;
-          const result: ActionResult<ListRowsPage> = await call(
-            () => loadMoreAction(status, from, refill.filters, job.sort),
-            LOAD_FAILED,
-          );
-          if (cancelled || !result.ok) break;
-          const page: ListRowsPage = result.value;
-          updateLists((prev) => ({ ...prev, [status]: appendPage(prev[status], page) }));
-          have += page.rows.length;
-          cursor = page.nextCursor;
-        }
-      }
-      if (!cancelled) setRefill(null);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [refill]);
 
   useEffect(() => {
     if (!toast) return;
@@ -469,9 +460,9 @@ export function ListsScreen({
    * Loads the first page of every list again under the current filters. Rows
    * past the first page (loaded with Show more) are fetched again, so the
    * reload doesn't drop them. False only when its read failed; true when it
-   * landed, or another load or screen took it over.
+   * landed, or another load or screen took it over. `rereads`: see Refill.
    */
-  async function reload(): Promise<boolean> {
+  async function reload(rereads = 0): Promise<boolean> {
     // A write still under way would land after this read, and the read's rows would undo it on screen.
     await writesSettled();
     const here = mounted.current;
@@ -494,7 +485,6 @@ export function ListsScreen({
     const kept = getShown();
     const using = here ? filtersRef.current : kept?.filters;
     const usingSorts = here ? sortsRef.current : kept && sortsOf(kept.lists);
-    const before = kept?.lists ?? lists;
     if (!using || !usingSorts) return true;
     const result = await call(() => loadListsAction(using, usingSorts), FILTER_FAILED);
     if (seq !== loadSeq.current) return true;
@@ -502,7 +492,7 @@ export function ListsScreen({
     // A write made while the load ran (on this screen or a newer one, or a title card's that the kept rows were given,
     // issue 167) may have landed after the load read: its rows would undo the write. Read again instead, once the
     // Lists writes have answered (writesSettled).
-    if (savesStartedCount() !== writesAt) return reload();
+    if (savesStartedCount() !== writesAt) return reload(rereads);
     // This screen was left during the read, and a newer Lists screen is up: it reloads instead, as above.
     const liveNow = mounted.current ? null : getLiveReload();
     if (liveNow) {
@@ -516,18 +506,11 @@ export function ListsScreen({
       return true;
     }
     const fresh = toLists(result.value);
-    const jobs: Refill["jobs"] = {};
-    for (const { status } of TABS) {
-      const cursor = fresh[status].nextCursor;
-      const want = before[status].rows.length;
-      if (cursor && want > fresh[status].rows.length) {
-        jobs[status] = { cursor, sort: fresh[status].sort, have: fresh[status].rows.length, want };
-      }
-    }
+    const jobs = refillJobs(now.lists, fresh, refillRef.current);
     updateLists(() => fresh);
     clearListsStale();
     // Rows past the first page are fetched again only on screen. After leaving, Back shows the first pages.
-    if (mounted.current) setRefill(Object.keys(jobs).length > 0 ? { filters: using, jobs } : null);
+    if (mounted.current) setRefill(Object.keys(jobs).length > 0 ? { filters: using, jobs, rereads } : null);
     return true;
   }
 
@@ -537,6 +520,40 @@ export function ListsScreen({
     reloadRef.current = reload;
   });
   useEffect(() => setLiveReload(() => void reloadRef.current()), []);
+
+  useEffect(() => {
+    if (!refill) return;
+    let cancelled = false;
+    (async () => {
+      let missed = false;
+      for (const { status } of TABS) {
+        const job = refill.jobs[status];
+        if (!job) continue;
+        // Page by page, until the list shows as many rows as it did before the reload.
+        let cursor: string | null = job.cursor;
+        let have = job.have;
+        while (!cancelled && cursor && have < job.want) {
+          const from: string = cursor;
+          const overlapped = watchWrites();
+          const result: ActionResult<ListRowsPage> = await call(
+            () => loadMoreAction(status, from, refill.filters, job.sort),
+            LOAD_FAILED,
+          );
+          if (cancelled || !result.ok) break;
+          const page: ListRowsPage = result.value;
+          missed = addPage(status, page, overlapped()) || missed;
+          have += page.rows.length;
+          cursor = page.nextCursor;
+        }
+      }
+      if (cancelled) return;
+      setRefill(null);
+      if (missed && refill.rereads < MAX_REREADS) void reloadRef.current(refill.rereads + 1);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refill]);
 
   // The rows are read once more shortly after the screen came up with the page (a reload, or the app starting
   // here): a save the last page sent as it went away (title-saves' hookPageExit) can land after this page's own
@@ -565,14 +582,10 @@ export function ListsScreen({
   }, []);
 
   // A change these rows couldn't take settled while another screen showed (shown.ts, markListsStale): a title card's,
-  // or Discover's (noteTitleChangeElsewhere).
+  // or Discover's (noteTitleChangeElsewhere). Or a fresh render read before a Lists save it can't replay (issue 166).
   useEffect(() => {
-    if (restoredAtMount) {
-      // The kept rows: read again only if they are stale or a title write was on its way (catchingUp).
-      if (!catchingUp) return;
-    } else if (msSinceTitleWrite() > FRESH_READ_MARGIN_MS) {
-      // A fresh render whose server read came after every title write settled already has them: no second read. The
-      // margin covers the render's own request, which was sent before it mounted.
+    if (arrival.catchUp === "none") return;
+    if (arrival.catchUp === "clear") {
       clearListsStale();
       return;
     }
@@ -581,6 +594,7 @@ export function ListsScreen({
     // settled, which holds a sort tapped just before the tab. Restored rows show placeholders meanwhile (catchingUp).
     // If the read fails or gives up, the rows show with a message, and the stale mark stays for the next visit.
     let over = false;
+    let replaced = false;
     const end = (failed: boolean) => {
       if (over) return;
       over = true;
@@ -590,6 +604,8 @@ export function ListsScreen({
     const timer = setTimeout(() => end(true), FILTER_TIMEOUT_MS);
     void whenTitleWritesSettled()
       .then(() => {
+        // A newer render came up on this screen meanwhile, and does its own check.
+        if (replaced && mounted.current) return true;
         markListsStale();
         return reload();
       })
@@ -598,10 +614,15 @@ export function ListsScreen({
         () => end(true),
       )
       .finally(() => clearTimeout(timer));
-    // Once per mount: Back, or the tab tapped within 30 seconds, brings the screen up again, and that is when the rows
-    // may be stale.
+    return () => {
+      over = true;
+      replaced = true;
+      clearTimeout(timer);
+    };
+    // Once per mount (Back, or the tab tapped within 30 seconds, brings the screen up again), and once per fresh render
+    // on a screen already up: that is when the rows may be stale.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [arrival]);
 
   /**
    * The filter load, for a filter change or for an address the rows don't fit. Wherever `due` is set,
@@ -614,6 +635,7 @@ export function ListsScreen({
     if (!due) return;
     let cancelled = false;
     const seq = ++loadSeq.current;
+    const overlapped = watchWrites();
     void (async () => {
       const result = await call(timed(() => loadListsAction(due.filters, due.sorts)), FILTER_FAILED);
       // A newer load, server data that fits the address, or leaving the screen took over.
@@ -635,7 +657,10 @@ export function ListsScreen({
       if (!leaving.current) writeAddress(activeRef.current, settled);
       if (result.ok) {
         reloadWanted.current = false;
-        // A save replayed over the loaded rows couldn't be placed in their order (withSaves): read them again.
+        // A save replayed over the loaded rows couldn't be placed in their order, or a write that overlapped the load
+        // may be missing from them (a row past their first page, issue 166): read them again.
+        // Marked stale until that read lands, so one that fails is made again when the connection comes back.
+        if (overlapped()) markListsStale();
         if (listsStale()) void reload();
         return;
       }
@@ -875,7 +900,7 @@ export function ListsScreen({
     // (write's startSave, issue 156). A failure puts the row back. A fresh render or a filter load that arrives before
     // the save answers shows the move too (write's `showUnderWay`, issues 137 and 168), but only when it shows the title
     // on Passed. One that doesn't read after the save, has filters the title doesn't fit, or holds the row only past
-    // its first page (issue 166).
+    // its first page: then the lists are read again behind it (catch-up.ts, issue 166).
     const move = (prev: Lists) => (prev.passed.rows.some((r) => keyOf(r) === key) ? showMoved(prev, row, "watchlist") : prev);
     updateLists(move);
     const result = await write(ref, listsWatchlist(ref), move);
@@ -898,13 +923,13 @@ export function ListsScreen({
     if (!cursor || loadingMore || filtering) return;
     // A cursor belongs to the filters and the sort that made it. If the lists reload meanwhile, this page is dropped.
     const seq = loadSeq.current;
+    const overlapped = watchWrites();
     setLoadingMore(true);
     const result = await call(() => loadMoreAction(status, cursor, filters, lists[status].sort), LOAD_FAILED);
     setLoadingMore(false);
     if (seq !== loadSeq.current || !mounted.current) return;
     if (!result.ok) return failed(result);
-    const page = result.value;
-    updateLists((prev) => ({ ...prev, [status]: appendPage(prev[status], page) }));
+    if (addPage(status, result.value, overlapped())) void reload(1);
   }
 
   const current = lists[active];
