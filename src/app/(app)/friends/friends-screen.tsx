@@ -8,7 +8,7 @@ import { SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH, suggestUsername } from "@/core/fr
 import { Avatar } from "../_components/avatar";
 import { Screen, ScreenTitle } from "../_shell/screen";
 import { pickFirstUsernameAction } from "../profile/actions";
-import { useNewest, type Answer } from "../profile/saved-answers";
+import { useNewest, type Rendered } from "../profile/saved-answers";
 import { UsernameForm } from "../profile/username-form";
 import { friendAction, reloadFriendsAction, searchPeopleAction } from "./actions";
 import ShareButton from "./share-button";
@@ -31,7 +31,7 @@ const SEARCH_PAUSE_MS = 250;
  * (issue 226), the requests you sent, and the titles on your Watchlist and a
  * friend's, to watch together (issue 285).
  */
-export function FriendsScreen({ initial, me }: { initial: FriendsOverview; me: Answer<FriendSettings> }) {
+export function FriendsScreen({ initial, me }: { initial: FriendsOverview; me: Rendered<FriendSettings> }) {
   // The page keys this screen by the username, so setting one (a refresh from the server) starts it afresh.
   const [overview, setOverview] = useState(initial);
   // The overview it mounts with may be a kept copy from before the name was changed on Profile. Later ones were just read.

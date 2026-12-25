@@ -6,11 +6,11 @@ import { DISPLAY_NAME_MAX_LENGTH, suggestUsername } from "@/core/friends/rule";
 import { setDisplayNameAction, setFindableByNameAction } from "./actions";
 import { displayNameDraftProblem } from "./display-name-copy";
 import { PhotoRow } from "./photo-row";
-import { keepAnswer, useNewest, type Answer } from "./saved-answers";
+import { saveInOrder, useNewest, type Rendered } from "./saved-answers";
 import UsernameRow from "./username-row";
 
 /** The name friends see, at the head of the tab: as rendered, or as saved since. */
-export function ShownName({ rendered }: { rendered: Answer<FriendSettings> }) {
+export function ShownName({ rendered }: { rendered: Rendered<FriendSettings> }) {
   return useNewest("friends", rendered).displayName;
 }
 
@@ -19,7 +19,7 @@ export function ShownName({ rendered }: { rendered: Answer<FriendSettings> }) {
  * the name they see, and whether they can find you by that name. Part of
  * Friends (issue 221).
  */
-export function FriendsRows({ rendered }: { rendered: Answer<FriendSettings> }) {
+export function FriendsRows({ rendered }: { rendered: Rendered<FriendSettings> }) {
   // The name and find-by-name rows go by the newest answer. The photo and the username go by the render: their saves
   // refresh the router.
   const settings = useNewest("friends", rendered);
@@ -52,14 +52,13 @@ function NameRow({ settings }: { settings: FriendSettings }) {
     setError(null);
     let result: Awaited<ReturnType<typeof setDisplayNameAction>>;
     try {
-      result = await setDisplayNameAction(name);
+      result = await saveInOrder("friends", () => setDisplayNameAction(name));
     } catch {
       result = { ok: false, error: "Couldn't save. Try again." };
     }
     inFlight.current = false;
     setSaving(false);
     if (result.ok) {
-      keepAnswer("friends", result.value);
       setEditing(false);
     } else {
       setError(result.error);
@@ -181,9 +180,8 @@ function FindableSwitch({ settings }: { settings: FriendSettings }) {
     setSaving(true);
     setError(null);
     try {
-      const result = await setFindableByNameAction(next);
-      if (result.ok) keepAnswer("friends", result.value);
-      else setError(result.error);
+      const result = await saveInOrder("friends", () => setFindableByNameAction(next));
+      if (!result.ok) setError(result.error);
     } catch {
       setError("Couldn't save. Try again.");
     }

@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { isFlagOn } from "@/core/flags";
 import { getProfileSettings } from "@/core/settings/profile";
@@ -11,6 +12,7 @@ import { FeedbackRow } from "./feedback-row";
 import { FriendsRows, ShownName } from "./friends-rows";
 import { InstallRow } from "./install-row";
 import { NotificationsRow } from "./notifications-row";
+import { SAVE_COUNT_COOKIE, saveCount } from "./save-count";
 import { SettingsForm } from "./settings-form";
 import { SignOutButton } from "./sign-out-button";
 
@@ -24,8 +26,8 @@ export default async function ProfilePage() {
   const user = await getCurrentUserForRequest();
   // Checked here too, not only in the shell layout, which a tab tap does not re-run.
   if (!user) return <SignedOutScreen />;
-  // Before the reads, so a save's answer stamped later than this is newer than what they give (saved-answers.ts).
-  const at = new Date().getTime();
+  // How many of its saves this phone knew of when it asked for this page (saved-answers.ts).
+  const saves = saveCount((await cookies()).get(SAVE_COUNT_COOKIE)?.value);
   // The Friends rows (issues 222 and 224) are optional, and every account's
   // Profile load makes this read. So when it fails (the Friends tables can't
   // be read) the rows are left out and the rest of the tab still opens.
@@ -54,7 +56,7 @@ export default async function ProfilePage() {
   if (friends && !friends.ok) {
     console.error("profile: the friends settings read was refused:", friends.error);
   }
-  const friendSettings = friends?.ok ? { userId: user.id, at, value: friends.value } : null;
+  const friendSettings = friends?.ok ? { userId: user.id, saves, value: friends.value } : null;
 
   return (
     <Screen>
@@ -70,7 +72,7 @@ export default async function ProfilePage() {
       {friendSettings && <FriendsRows rendered={friendSettings} />}
 
       {notifications?.ok && (
-        <NotificationsRow publicKey={vapidPublicKey()} rendered={{ userId: user.id, at, value: notifications.value }} />
+        <NotificationsRow publicKey={vapidPublicKey()} rendered={{ userId: user.id, saves, value: notifications.value }} />
       )}
 
       <SettingsForm

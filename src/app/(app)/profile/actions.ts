@@ -52,11 +52,11 @@ async function run<T>(fn: (userId: string) => Promise<Result<T>>): Promise<Actio
   }
 }
 
-/** run, with who the answer is for and when it was read, for the copy the browser keeps (saved-answers.ts). */
-async function runStamped<T>(fn: (userId: string) => Promise<Result<T>>): Promise<ActionResult<Answer<T>>> {
+/** run, with whose account the answer is for, for the copy the browser keeps (saved-answers.ts). */
+async function runOwned<T>(fn: (userId: string) => Promise<Result<T>>): Promise<ActionResult<Answer<T>>> {
   return run(async (userId) => {
     const result = await fn(userId);
-    return result.ok ? { ok: true, value: { userId, at: Date.now(), value: result.value } } : result;
+    return result.ok ? { ok: true, value: { userId, value: result.value } } : result;
   });
 }
 
@@ -125,15 +125,15 @@ export async function pickFirstUsernameAction(username: string): Promise<ActionR
  * Null goes back to the name on the Google account. Core checks the rule.
  */
 export async function setDisplayNameAction(name: string | null): Promise<ActionResult<Answer<FriendSettings>>> {
-  return runStamped((userId) => setDisplayName(userId, name));
+  return runOwned((userId) => setDisplayName(userId, name));
 }
 
 /** Turns "Let people find me by name" on or off (issue 224) and returns the Friends settings. */
 export async function setFindableByNameAction(findable: boolean): Promise<ActionResult<Answer<FriendSettings>>> {
-  return runStamped((userId) => setFindableByName(userId, findable));
+  return runOwned((userId) => setFindableByName(userId, findable));
 }
 
 /** Turns notifications on or off for the account, on every device (issue 369). */
 export async function setNotificationsEnabledAction(enabled: boolean): Promise<ActionResult<Answer<NotificationSettings>>> {
-  return runStamped((userId) => setNotificationsEnabled(userId, enabled));
+  return runOwned((userId) => setNotificationsEnabled(userId, enabled));
 }

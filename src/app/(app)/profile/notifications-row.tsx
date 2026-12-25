@@ -5,7 +5,7 @@ import type { NotificationSettings } from "@/core/notifications/notifications";
 import { readPermission, syncDevice, turnOnDevice, type Permission } from "../_notifications/device";
 import { useStandalone } from "../_install/store";
 import { setNotificationsEnabledAction } from "./actions";
-import { keepAnswer, useNewest, type Answer } from "./saved-answers";
+import { saveInOrder, useNewest, type Rendered } from "./saved-answers";
 
 /** This device: null when it can't show notifications here, "unknown" on the server. */
 type Device = Permission | null | "unknown";
@@ -21,7 +21,7 @@ function subscribeReturn(listener: () => void) {
  * permission too, which only a tap on it can give. So while the account is on and this device is not, a line under the
  * switch says what is missing and, where a tap can fix it, has the button.
  */
-export function NotificationsRow({ publicKey, rendered }: { publicKey: string | null; rendered: Answer<NotificationSettings> }) {
+export function NotificationsRow({ publicKey, rendered }: { publicKey: string | null; rendered: Rendered<NotificationSettings> }) {
   const { userId } = rendered;
   const { enabled } = useNewest("notifications", rendered);
   // Shown as the tap asks while the save is out, and put back if it fails.
@@ -64,9 +64,8 @@ export function NotificationsRow({ publicKey, rendered }: { publicKey: string | 
     // Turning it on is the tap a device that was never asked needs.
     if (next && device === "default") void turnOnHere();
     try {
-      const result = await setNotificationsEnabledAction(next);
-      if (result.ok) keepAnswer("notifications", result.value);
-      else setError(result.error);
+      const result = await saveInOrder("notifications", () => setNotificationsEnabledAction(next));
+      if (!result.ok) setError(result.error);
     } catch {
       setError("Couldn't save. Try again.");
     }
