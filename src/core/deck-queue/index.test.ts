@@ -358,6 +358,21 @@ describe("forgetTitle", () => {
     q = addPage(q, { cards: [card(1)], nextCursor: null });
     expect(ids(q)).toEqual(["movie:2", "movie:1"]);
   });
+
+  test("starts the same deal again, since the pages may be past the title or at their end", () => {
+    let q = withShuffleSeed(emptyQueue(), () => "seed");
+    q = removeCard(addPage(q, { cards: [card(1), card(2)], nextCursor: null }), card(1));
+    q = forgetTitle(q, card(1));
+    expect(q).toMatchObject({ cursor: null, exhausted: false, shuffleSeed: "seed" });
+    expect(needsMore(q)).toBe(true);
+  });
+
+  test("a streak of pages a minimum IMDb rating emptied is not blamed for the pages after the restart", () => {
+    let q = removeCard(addPage(emptyQueue(), { cards: [card(1)], nextCursor: "c" }), card(1));
+    q = forgetTitle(addPage(q, { cards: [], nextCursor: "c2", emptiedByMinimum: true }), card(1));
+    for (let i = 0; i < MAX_EMPTY_PAGES; i++) q = addPage(q, { cards: [], nextCursor: `d${i}`, emptiedByMinimum: false });
+    expect(queueStop(q, true)).toBe("stalled");
+  });
 });
 
 describe("dropTitles (a queued title sorted elsewhere)", () => {

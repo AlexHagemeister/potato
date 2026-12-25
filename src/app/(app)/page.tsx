@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { deckSettingsKey } from "@/core/deck-queue";
-import { getDeckChoice, getUserSettings } from "@/core/settings/user-settings";
+import { getUserSettings } from "@/core/settings/user-settings";
 import { getCurrentUserForRequest } from "@/lib/current-user";
 import { Deck } from "./_deck/deck";
 import { deckPageUrl, earlyDeckScript } from "./_deck/early-page";
@@ -27,9 +27,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/">) {
   const settings = await getUserSettings(user.id);
   // unknown_user: the session outlived the user row.
   if (!settings.ok) return <SignedOutScreen />;
-  // Read after the settings, so the settings row already exists.
-  const choice = await getDeckChoice(user.id);
-  if (!choice.ok) return <SignedOutScreen />;
+  const { deckChoice } = settings.value;
   const { mode } = await searchParams;
   const askedMode = mode === "for_you" ? "for_you" : null;
   // The first deal's seed, and a script that starts that page's request from the HTML, before the app's JavaScript
@@ -43,13 +41,13 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/">) {
           and never runs it). */}
       {/* Skipped when the address asks for another mode: the deck switches at once, so that page would go unused. */}
       {!askedMode && (
-        <div hidden dangerouslySetInnerHTML={{ __html: `<script>${earlyDeckScript(deckPageUrl(choice.value, null, firstSeed))}</script>` }} />
+        <div hidden dangerouslySetInnerHTML={{ __html: `<script>${earlyDeckScript(deckPageUrl(deckChoice, null, firstSeed))}</script>` }} />
       )}
       <Deck
         userId={user.id}
         settingsKey={deckSettingsKey(settings.value)}
         hasServices={settings.value.providerIds.length > 0}
-        savedChoice={choice.value}
+        savedChoice={deckChoice}
         firstSeed={firstSeed}
         askedMode={askedMode}
       />
