@@ -12,7 +12,8 @@
 // a release shows on the next request, with no deploy.
 //
 // createFlags binds the rule to a list of names and a store. The app binds
-// the real ones in index.ts. Tests bind a test-only name and a fake store.
+// the real ones in index.ts. Tests bind test-only names and the same store on a
+// throwaway database (src/db/test-database.ts).
 
 import { fail, ok, type Result } from "../result";
 

@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { feedback as feedbackTable, feedbackQuota, friendProfiles, usernames, users } from "@/db/schema";
+import { feedback as feedbackTable, feedbackQuota, featureFlagGrants, featureFlagReleases, friendProfiles, usernames, users } from "@/db/schema";
 import { emptyDatabase } from "@/db/test-database";
-import { fail, ok } from "../result";
+import { createFlags, FEATURE_FLAGS } from "../flags";
+import { createPostgresFlagStore } from "../flags/postgres";
 import { createFeedback, INBOX_LIMIT, type FeedbackStore } from "./feedback";
 import { createPostgresFeedbackStore } from "./postgres";
 import { checkFeedbackText, FEEDBACK_PER_DAY, feedbackLength, MAX_FEEDBACK_LENGTH, screenPath } from "./rule";
@@ -68,7 +69,7 @@ describe("screenPath", () => {
 
 // Sending and reading run on the real store (postgres.ts) and a real Postgres in this process (src/db/test-database.ts),
 // since the daily cap and what the inbox shows live in its SQL. Sends at the same moment are checked by
-// scripts/feedback-integration.ts. The inbox flag is a stand-in here: core/flags owns it.
+// scripts/feedback-integration.ts. Who may read the inbox is asked of the real flag store too.
 
 beforeAll(emptyDatabase, 60_000);
 
@@ -79,17 +80,20 @@ const noStore = new Proxy({} as FeedbackStore, {
   },
 });
 
-const deps = {
-  requireInbox: async (userId: unknown) => (userId === "reader" ? ok(null) : fail<null>({ code: "feature_off" })),
-  version: () => "abc123",
+/** What the app binds in index.ts, on this database. */
+const depsOn = (db: Db) => {
+  const flags = createFlags(FEATURE_FLAGS, createPostgresFlagStore(() => db));
+  return { requireInbox: (userId: unknown) => flags.require(userId, "feedback-inbox"), version: () => "abc123" };
 };
 
-/** Accounts u1, u2, and reader, who alone has the inbox flag. */
+/** Accounts u1, u2, and reader, who alone has the inbox flag. `unread`: the same, on a store that must not be reached. */
 async function setup() {
   const db = await emptyDatabase();
   await db.insert(users).values(["u1", "u2", "reader"].map((id) => ({ id, name: `Name ${id}`, email: `${id}@example.com` })));
+  await db.insert(featureFlagGrants).values({ flag: "feedback-inbox", userId: "reader" });
+  const deps = depsOn(db);
   const store = createPostgresFeedbackStore(() => db);
-  return { db, store, feedback: createFeedback({ ...deps, store }) };
+  return { db, deps, store, feedback: createFeedback({ ...deps, store }), unread: createFeedback({ ...deps, store: noStore }) };
 }
 
 /** Moves every report a minute into the past, so the next one is newer. Two sends here can share a millisecond. */
@@ -128,7 +132,7 @@ describe("sendFeedback", () => {
   });
 
   test("refuses a bad user or bad text before the store is asked", async () => {
-    const feedback = createFeedback({ ...deps, store: noStore });
+    const { unread: feedback } = await setup();
     expect(await feedback.sendFeedback("", { text: "x" })).toEqual({ ok: false, error: { code: "invalid_user" } });
     expect(await feedback.sendFeedback("u1", { text: "   " })).toEqual({
       ok: false,
@@ -196,15 +200,21 @@ describe("sendFeedback", () => {
 
 describe("listFeedback", () => {
   test("only the inbox flag reads, and everyone else gets feature_off without a read", async () => {
-    const feedback = createFeedback({ ...deps, store: noStore });
+    const { db, unread: feedback } = await setup();
+    // Another flag, granted or released, opens nothing.
+    await db.insert(featureFlagGrants).values({ flag: "notifications", userId: "u1" });
+    await db.insert(featureFlagReleases).values({ flag: "notifications" });
     expect(await feedback.listFeedback("u1")).toEqual({ ok: false, error: { code: "feature_off" } });
     expect(await feedback.listFeedback(null)).toEqual({ ok: false, error: { code: "invalid_user" } });
     // The flag alone is what lets a read through.
     await expect(feedback.listFeedback("reader")).rejects.toThrow("the store was asked: newest");
+    // And without it any more, the reader is refused like everyone else.
+    await db.delete(featureFlagGrants).where(eq(featureFlagGrants.flag, "feedback-inbox"));
+    expect(await feedback.listFeedback("reader")).toEqual({ ok: false, error: { code: "feature_off" } });
   });
 
   test("the newest reports come first, at most INBOX_LIMIT of them", async () => {
-    const { db, feedback, store } = await setup();
+    const { db, deps, feedback, store } = await setup();
     for (const text of ["first", "second", "third"]) {
       await minutePasses(db);
       await feedback.sendFeedback("u1", { text });

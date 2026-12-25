@@ -1,48 +1,63 @@
-import { describe, expect, test } from "bun:test";
-import { createFlags, type FlagState, type FlagStore } from "./flags";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { featureFlagGrants, featureFlagReleases, users } from "@/db/schema";
+import { emptyDatabase } from "@/db/test-database";
+import { createFlagAdmin } from "./admin";
+import { createFlags, type FlagStore } from "./flags";
 import { flags as appFlags, isFlagOn } from "./index";
+import { createPostgresFlagStore } from "./postgres";
 import { FEATURE_FLAGS, FLAG_NAME_PATTERN } from "./registry";
 
 // A test-only flag. No real flag is named here: each feature adds its own.
 const NAMES = ["test-flag", "other-test-flag"] as const;
 
-/** A store in memory, shaped like the two tables, that counts its reads. */
-function memoryStore() {
-  const released = new Set<string>();
-  const grants = new Set<string>();
+// The decision runs on the real store (postgres.ts), and grants, revokes, and releases are made by the flags tool's own
+// functions (admin.ts), on a real Postgres in this process (src/db/test-database.ts).
+
+beforeAll(emptyDatabase, 60_000);
+
+const email = (userId: string) => `${userId}@example.com`;
+
+/** An empty database with accounts user-a and user-b, the flags tool on it, and a store that counts its reads. */
+async function setup() {
+  const db = await emptyDatabase();
+  await db.insert(users).values(["user-a", "user-b"].map((id) => ({ id, name: id, email: email(id) })));
+  const real = createPostgresFlagStore(() => db);
   let reads = 0;
   const store: FlagStore = {
-    async read(flag, userId): Promise<FlagState> {
+    read(flag, userId) {
       reads += 1;
-      return {
-        released: released.has(flag),
-        granted: userId !== null && grants.has(`${flag}|${userId}`),
-      };
+      return real.read(flag, userId);
     },
   };
+  const tool = createFlagAdmin(() => db);
   return {
-    store,
-    grant: (flag: string, userId: string) => grants.add(`${flag}|${userId}`),
-    revoke: (flag: string, userId: string) => grants.delete(`${flag}|${userId}`),
-    release: (flag: string) => released.add(flag),
-    unrelease: (flag: string) => released.delete(flag),
+    db,
+    tool,
+    flags: createFlags(NAMES, store),
+    grant: (flag: string, userId: string) => tool.grantFlag(NAMES, flag, email(userId)),
+    revoke: (flag: string, userId: string) => tool.revokeFlag(NAMES, flag, email(userId)),
+    release: (flag: string) => tool.releaseFlag(NAMES, flag),
+    unrelease: (flag: string) => tool.unreleaseFlag(NAMES, flag),
     reads: () => reads,
   };
 }
 
+/** The accounts with a grant, as "flag|user". */
+const grantsIn = async (db: Db) => (await db.select().from(featureFlagGrants)).map((g) => `${g.flag}|${g.userId}`).sort();
+
 describe("the flag decision", () => {
   test("a flag with no grant and no release is off for every account and for no account", async () => {
-    const db = memoryStore();
-    const flags = createFlags(NAMES, db.store);
+    const { flags } = await setup();
     expect(await flags.isOn("user-a", "test-flag")).toBe(false);
     expect(await flags.isOn("user-b", "test-flag")).toBe(false);
     expect(await flags.isOn(null, "test-flag")).toBe(false);
   });
 
   test("a grant turns the flag on for that account only, and only that flag", async () => {
-    const db = memoryStore();
-    const flags = createFlags(NAMES, db.store);
-    db.grant("test-flag", "user-a");
+    const { flags, ...db } = await setup();
+    await db.grant("test-flag", "user-a");
     expect(await flags.isOn("user-a", "test-flag")).toBe(true);
     expect(await flags.isOn("user-b", "test-flag")).toBe(false);
     expect(await flags.isOn(null, "test-flag")).toBe(false);
@@ -50,44 +65,43 @@ describe("the flag decision", () => {
   });
 
   test("a grant and a revoke show on the very next call: nothing is remembered", async () => {
-    const db = memoryStore();
-    const flags = createFlags(NAMES, db.store);
+    const { flags, ...db } = await setup();
     expect(await flags.isOn("user-a", "test-flag")).toBe(false);
-    db.grant("test-flag", "user-a");
+    await db.grant("test-flag", "user-a");
     expect(await flags.isOn("user-a", "test-flag")).toBe(true);
-    db.revoke("test-flag", "user-a");
+    await db.revoke("test-flag", "user-a");
     expect(await flags.isOn("user-a", "test-flag")).toBe(false);
     expect(db.reads()).toBe(3);
   });
 
   test("a release turns the flag on for every account, granted or not, and signed out", async () => {
-    const db = memoryStore();
-    const flags = createFlags(NAMES, db.store);
-    db.release("test-flag");
+    const { flags, ...db } = await setup();
+    await db.release("test-flag");
     expect(await flags.isOn("user-a", "test-flag")).toBe(true);
     expect(await flags.isOn("user-b", "test-flag")).toBe(true);
     expect(await flags.isOn(null, "test-flag")).toBe(true);
     expect(await flags.isOn("user-a", "other-test-flag")).toBe(false);
-    db.unrelease("test-flag");
+    await db.unrelease("test-flag");
     expect(await flags.isOn("user-a", "test-flag")).toBe(false);
   });
 
   test("a user id that is not a non-empty string counts as signed out", async () => {
-    const db = memoryStore();
-    const flags = createFlags(NAMES, db.store);
-    // A store that would say yes to anything, to show the id is never passed on.
-    db.grant("test-flag", "");
-    db.grant("test-flag", "undefined");
+    const { flags, ...db } = await setup();
+    // Accounts with these very ids, granted the flag, to show the id is never passed on.
+    for (const id of ["", "undefined", "0"]) {
+      await db.db.insert(users).values({ id, name: "Odd", email: email(id) });
+      await db.grant("test-flag", id);
+    }
+    expect(await grantsIn(db.db)).toHaveLength(3);
     for (const id of [undefined, "", 0, {}, ["user-a"]]) {
       expect(await flags.isOn(id, "test-flag")).toBe(false);
     }
   });
 
   test("a name that is not in code is off, even with a grant and a release in the database", async () => {
-    const db = memoryStore();
-    const flags = createFlags(NAMES, db.store);
-    db.grant("removed-flag", "user-a");
-    db.release("removed-flag");
+    const { flags, ...db } = await setup();
+    await db.db.insert(featureFlagGrants).values({ flag: "removed-flag", userId: "user-a" });
+    await db.db.insert(featureFlagReleases).values({ flag: "removed-flag" });
     // @ts-expect-error a name that is not in the list is a type error
     expect(await flags.isOn("user-a", "removed-flag")).toBe(false);
     // @ts-expect-error the same name is a type error for require
@@ -101,13 +115,49 @@ describe("the flag decision", () => {
   });
 
   test("require refuses with feature_off when the flag is off, and passes when it is on", async () => {
-    const db = memoryStore();
-    const flags = createFlags(NAMES, db.store);
+    const { flags, ...db } = await setup();
     expect(await flags.require("user-a", "test-flag")).toEqual({ ok: false, error: { code: "feature_off" } });
     expect(await flags.require(null, "test-flag")).toEqual({ ok: false, error: { code: "feature_off" } });
-    db.grant("test-flag", "user-a");
+    await db.grant("test-flag", "user-a");
     expect(await flags.require("user-a", "test-flag")).toEqual({ ok: true, value: null });
     expect(await flags.require("user-b", "test-flag")).toEqual({ ok: false, error: { code: "feature_off" } });
+  });
+
+  test("revoking one account's flag leaves its other flags and everyone else's grants", async () => {
+    const { db, grant, revoke } = await setup();
+    await grant("test-flag", "user-a");
+    await grant("other-test-flag", "user-a");
+    await grant("test-flag", "user-b");
+    expect(await revoke("test-flag", "user-a")).toEqual({ ok: true, value: "revoked" });
+    expect(await grantsIn(db)).toEqual(["other-test-flag|user-a", "test-flag|user-b"]);
+  });
+
+  test("taking one release back leaves the other flag released, and the grants as they were", async () => {
+    const { flags, grant, release, unrelease } = await setup();
+    await grant("test-flag", "user-a");
+    await release("test-flag");
+    await release("other-test-flag");
+    expect(await unrelease("test-flag")).toEqual({ ok: true, value: "unreleased" });
+    expect(await flags.isOn("user-a", "test-flag")).toBe(true);
+    expect(await flags.isOn("user-b", "test-flag")).toBe(false);
+    expect(await flags.isOn("user-b", "other-test-flag")).toBe(true);
+  });
+
+  test("a grant goes only to the account whose email is exactly the one given", async () => {
+    const { db, tool } = await setup();
+    for (const miss of ["USER-A@example.com", "user-", "%", "nobody@example.com"]) {
+      expect((await tool.grantFlag(NAMES, "test-flag", miss)).ok).toBe(false);
+    }
+    expect(await grantsIn(db)).toEqual([]);
+  });
+
+  test("deleting an account removes its grants, and no one else's", async () => {
+    const { db, flags, grant } = await setup();
+    await grant("test-flag", "user-a");
+    await grant("test-flag", "user-b");
+    await db.delete(users).where(eq(users.id, "user-a"));
+    expect(await grantsIn(db)).toEqual(["test-flag|user-b"]);
+    expect(await flags.isOn("user-a", "test-flag")).toBe(false);
   });
 
   test("a failed read throws: an outage never turns a flag on", async () => {
