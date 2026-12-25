@@ -60,7 +60,7 @@ import {
   type TitleId,
   type UserTitleState,
 } from "../types";
-import { buildCard, deckUserState, imdbState, toCandidate } from "./card";
+import { buildCard, imdbState, toCandidate } from "./card";
 import {
   DETAILS_CONCURRENCY,
   DETAILS_OUTAGE_MIN_FAILURES,
@@ -104,7 +104,7 @@ export interface DeckLibrary {
   getUserSettings(userId: string): Promise<Result<{ country: string; providerIds: number[] }>>;
   /** The user's row for one title, or null. */
   getTitleState(userId: string, ref: TitleId): Promise<Result<CardUserState | null>>;
-  /** The user's Seen titles of these media types, highest rating first (ties: most recently changed first), at most `limit`. */
+  /** The user's Seen titles of these media types, each once, highest rating first (ties: most recently changed first), at most `limit`. */
   getTopRatedSeen(userId: string, mediaTypes: readonly MediaType[], limit: number): Promise<Result<TitleId[]>>;
   /** The user's rows for these titles only. Titles with no row are absent. */
   getTitleStatesFor(userId: string, refs: readonly TitleId[]): Promise<Result<UserTitleState[]>>;
@@ -193,7 +193,11 @@ export function createDeckService(deps: DeckServiceDeps) {
    * list lookup failing, most of a page's details lookups failing, or, under
    * "on my services", most of a page's titles having unknown availability or
    * failed details (see DETAILS_OUTAGE_MIN_FAILURES). A single title whose
-   * details fail, or whose availability is unknown, is skipped.
+   * details fail, or whose availability is unknown, is skipped. With a minimum
+   * IMDb rating, ratings that can't be read are an outage too. An outage in a
+   * later take round ends the page instead of throwing: the cards already
+   * found are dealt, and the cursor stays where that round began, so the next
+   * call reads its titles again (issue 70).
    */
   async function getDeck(userId: string, request: DeckRequest = {}): Promise<Result<DeckPage>> {
     const u = validateUserId(userId);
@@ -234,7 +238,7 @@ export function createDeckService(deps: DeckServiceDeps) {
 
     if (mode === "for_you" && !isForYouUnlocked(ratedCount)) return ok(forYouLock(ratedCount));
 
-    const seeds = dedupeSeeds(seedRead.value, mediaTypes);
+    const seeds = seedRead.value;
     if (mode === "for_you" && seeds.length === 0) return ok({ kind: "no_seeds", mode, mediaTypes: [...mediaTypes] });
 
     // With no services, "on my services" matches nothing. An empty provider list would also drop TMDB's server-side filter.
@@ -283,8 +287,18 @@ export function createDeckService(deps: DeckServiceDeps) {
     let ratingMap: ReadonlyMap<string, ImdbRating> | "unavailable" = new Map();
     // Round 0 always sets this or throws: maxRounds is at least 1, and only a later round can break early.
     let dealt!: Extract<ReturnType<typeof buildDeck>, { kind: "cards" }>;
+    let emptiedByMinimum = false;
+    /** Where a later round that hit an outage began: the cursor resumes there, so its titles are read again. */
+    let resumeAt: StreamPosition[] | null = null;
 
     for (let round = 0; round < maxRounds; round++) {
+      const roundStart = streams.map((s) => s.position);
+      // Round 0 has no cards to keep, so its outage fails the call. A later round's ends the page (break after this).
+      const outage = (message: string) => {
+        if (round === 0) throw new Error(message);
+        console.warn(`${message}. Dealing the ${dealt.cards.length} cards found before it.`);
+        resumeAt = roundStart;
+      };
       const fresh = await Promise.all(
         active.map(({ pool }, i) =>
           takeFromPool(
@@ -330,32 +344,36 @@ export function createDeckService(deps: DeckServiceDeps) {
         console.warn(`deck: details lookup failed for ${key}, leaving it out of this page:`, err);
       }
       // Most lookups failing is an outage: an empty or thin page with a cursor past these titles would lose them, and
-      // could end the deck. Throw before the cursor moves. A few failures are titles TMDB cannot serve right now: skip
-      // them, so one title that always fails never blocks the deck.
+      // could end the deck. Stop before the cursor moves past them. A few failures are titles TMDB cannot serve right
+      // now: skip them, so one title that always fails never blocks the deck.
       if (detailFailures >= DETAILS_OUTAGE_MIN_FAILURES && detailFailures * 2 > unique.size) {
-        throw new Error(`getDeck: ${detailFailures} of ${unique.size} TMDB details lookups failed, so the deck cannot move forward`);
+        outage(`getDeck: ${detailFailures} of ${unique.size} TMDB details lookups failed, so the deck cannot move forward`);
+        break;
       }
       // "On my services" leaves out a title whose availability is unknown (its providers lookup failed with nothing
       // cached), failing closed. When that is most of the page, together with details failures, it is a providers
-      // outage: the same empty or thin page with a moved cursor would lose these titles (issue 104). Throw before the
-      // cursor moves, as for a details outage. A few unknown titles are skipped, so the rest of the page is dealt.
+      // outage: the same empty or thin page with a moved cursor would lose these titles (issue 104). Stop before the
+      // cursor moves past them, as for a details outage. A few unknown titles are skipped, so the rest of the page is
+      // dealt.
       if (filters.onMyServices) {
         let unknownProviders = 0;
         for (const key of unique.keys()) if (details.get(key)?.providersByCountry === null) unknownProviders++;
         const unplaceable = detailFailures + unknownProviders;
         if (unknownProviders > 0 && unplaceable >= DETAILS_OUTAGE_MIN_FAILURES && unplaceable * 2 > unique.size) {
-          throw new Error(
+          outage(
             `getDeck: streaming availability is unknown for ${unknownProviders} of ${unique.size} titles and ${detailFailures} details lookups failed, so "on my services" can't be applied`,
           );
+          break;
         }
       }
       const imdbIds = [...details].flatMap(([key, d]) => (!before.has(key) && d.imdbId !== null ? [d.imdbId] : []));
       const found = await lookupRatings(imdbIds);
       if (found === "unavailable") {
         // With a minimum IMDb rating, ratings that can't be read would drop every title while the cursor moves past
-        // them, and the deck would read as empty. That is an outage: throw before the cursor moves, as for TMDB.
+        // them, and the deck would read as empty. That is an outage: stop before the cursor moves past them, as for TMDB.
         if (typeof filters.minImdbRating === "number") {
-          throw new Error("getDeck: IMDb ratings are unavailable, so a minimum IMDb rating can't be applied");
+          outage("getDeck: IMDb ratings are unavailable, so a minimum IMDb rating can't be applied");
+          break;
         }
         console.warn("deck: IMDb ratings are unavailable, cards show the rating as unavailable");
         ratingMap = "unavailable";
@@ -370,26 +388,33 @@ export function createDeckService(deps: DeckServiceDeps) {
           return d ? [toCandidate(s, d, ratingMap, country)] : [];
         });
       });
-      const built = buildDeck({
-        states: states.value,
-        userProviderIds: providerIds,
-        filters,
-        mode,
-        now,
-        ratedCount,
-        pools: candidatePools,
-        shuffleSeed,
-      });
-      if (built.kind !== "cards") throw new Error("getDeck: the engine locked a deck the service had unlocked");
-      dealt = built;
-      if (built.cards.length >= MIN_RATING_PAGE_TARGET) break;
+      const deal = (f: DeckFilters) => {
+        const built = buildDeck({
+          states: states.value,
+          userProviderIds: providerIds,
+          filters: f,
+          mode,
+          now,
+          ratedCount,
+          pools: candidatePools,
+          shuffleSeed,
+        });
+        if (built.kind !== "cards") throw new Error("getDeck: the engine locked a deck the service had unlocked");
+        return built;
+      };
+      dealt = deal(filters);
+      // Still no card: would the same titles have dealt one without the minimum?
+      emptiedByMinimum =
+        dealt.cards.length === 0 &&
+        typeof filters.minImdbRating === "number" &&
+        deal({ ...filters, minImdbRating: undefined }).cards.length > 0;
+      if (dealt.cards.length >= MIN_RATING_PAGE_TARGET) break;
     }
     pools.forEach((pool, i) => {
       const enriched = taken[i].filter((s) => details.has(tryFormatTitleKey(s)!)).length;
       stats.pools[pool] = { taken: taken[i].length, enriched, dealt: 0 };
     });
 
-    const stateByKey = new Map(states.value.map((s) => [tryFormatTitleKey(s), s]));
     const cards = dealt.cards.map((c): DeckPageCard => {
       const key = tryFormatTitleKey(c)!;
       const d = details.get(key)!;
@@ -399,12 +424,14 @@ export function createDeckService(deps: DeckServiceDeps) {
         imdb: imdbState(d.imdbId, ratingMap),
         country,
         userProviderIds: providerIds,
-        userState: deckUserState(stateByKey.get(key)),
+        // A dealt title is unsorted or a Skip that has run out, and both show as untouched (shownStatus).
+        userState: null,
       });
       return { ...card, source: c.source };
     });
 
-    const positions = specs.map(({ spec }, i) => ({ spec, position: streams[i].position }));
+    const reached = resumeAt ?? streams.map((s) => s.position);
+    const positions = specs.map(({ spec }, i) => ({ spec, position: reached[i] }));
     const nextCursor = positions.every((p) => p.position.page === 0)
       ? null
       : encodeCursor({
@@ -416,7 +443,7 @@ export function createDeckService(deps: DeckServiceDeps) {
         });
 
     deps.onStats?.(stats);
-    return ok({ kind: "cards", cards, nextCursor });
+    return ok({ kind: "cards", cards, nextCursor, emptiedByMinimum });
   }
 
   /**
@@ -482,7 +509,7 @@ export function createDeckService(deps: DeckServiceDeps) {
           },
         });
     deps.onStats?.(stats);
-    return ok({ kind: "cards", cards: deal.cards, nextCursor });
+    return ok({ kind: "cards", cards: deal.cards, nextCursor, emptiedByMinimum: deal.emptiedByMinimum });
   }
 
   /**
@@ -601,20 +628,6 @@ function parseRequest(request: unknown): Result<ParsedRequest> {
     state = decoded;
   }
   return ok({ mode: mode as DiscoveryMode, filters: f.value, cursor: state, shuffleSeed });
-}
-
-/** The seeds in order, of the wanted media types, each once, at most FOR_YOU_SEED_COUNT. */
-function dedupeSeeds(seeds: readonly TitleId[], mediaTypes: readonly MediaType[]): TitleId[] {
-  const seen = new Set<string>();
-  const out: TitleId[] = [];
-  for (const { mediaType, tmdbId } of seeds) {
-    const key = tryFormatTitleKey({ mediaType, tmdbId });
-    if (key === null || seen.has(key) || !mediaTypes.includes(mediaType)) continue;
-    seen.add(key);
-    out.push({ mediaType, tmdbId });
-    if (out.length === FOR_YOU_SEED_COUNT) break;
-  }
-  return out;
 }
 
 /** The streams a request reads: each discover pool per media type, then one per "for you" seed, in seed order. */

@@ -214,6 +214,24 @@ describe("getDeck, For You by the new ranker", () => {
     expect(calls.stats[0].detailLookups).toBeLessThanOrEqual(FOR_YOU_V2.cardLookups);
   });
 
+  test("an empty page says whether the minimum IMDb rating emptied it (issue 70)", async () => {
+    const make = () => {
+      const w = world({ ranked: rankedWorld() });
+      for (const s of [...range("movie", 101, 40), ...range("movie", 201, 40)]) {
+        w.details[formatTitleKey(s)] = detailsFor(s, { imdbId: `tt${s.tmdbId}` });
+        w.ratings.set(`tt${s.tmdbId}`, { rating: 6, votes: 5000 });
+      }
+      return w;
+    };
+    const filters = { minImdbRating: 7.5 };
+    expect((await page(make(), { filters })).page).toMatchObject({ cards: [], emptiedByMinimum: true });
+    expect((await page(make())).page).toMatchObject({ emptiedByMinimum: false });
+    // None streams on the user's service, so a lower minimum would deal nothing either.
+    const w = make();
+    w.settings = { country: "US", providerIds: [8] };
+    expect((await page(w, { filters: { ...filters, onMyServices: true } })).page).toMatchObject({ cards: [], emptiedByMinimum: false });
+  });
+
   test("an expired Skip comes back into the deal; one not yet expired stays hidden", async () => {
     const make = (skipUntil: Date) => () => {
       const rw = rankedWorld();

@@ -124,7 +124,9 @@ function readCards(page: Obj): DeckRead {
   if (page.cards.length > 0 && cards.length === 0) {
     return { kind: "malformed", reason: `all ${dropped.length} cards malformed (first: ${dropped[0].reason})` };
   }
-  return { kind: "page", page: { kind: "cards", cards, nextCursor }, dropped };
+  // Passed on only when true: it picks the words of an end state, so anything else reads as "not the minimum".
+  const reason = page.emptiedByMinimum === true ? { emptiedByMinimum: true } : {};
+  return { kind: "page", page: { kind: "cards", cards, nextCursor, ...reason }, dropped };
 }
 
 /**
