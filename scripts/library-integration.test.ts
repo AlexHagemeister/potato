@@ -11,15 +11,24 @@ import { libraryChecks } from "./library-integration";
 // here too.
 //
 // The library calls getDb() itself, so these tests swap getDb for one that returns the test database, and each test
-// first makes sure it did. Nothing here opens a connection or reads an env file.
+// first makes sure it did. The real one can't connect meanwhile, for code that took hold of it before the swap: the
+// database variables are unset.
 
 const db = await emptyDatabase();
 
-let getDb: { mockRestore: () => void };
+const realGetDb = client.getDb;
+const DATABASE_VARIABLES = ["DATABASE_URL", "DATABASE_URL_UNPOOLED"] as const;
+const shell = DATABASE_VARIABLES.map((name) => [name, process.env[name]] as const);
+let swapped: { mockRestore: () => void } | undefined;
 beforeAll(() => {
-  getDb = spyOn(client, "getDb").mockReturnValue(db);
+  for (const name of DATABASE_VARIABLES) delete process.env[name];
+  expect(realGetDb).toThrow("DATABASE_URL is not set");
+  swapped = spyOn(client, "getDb").mockReturnValue(db);
 });
-afterAll(() => getDb.mockRestore());
+afterAll(() => {
+  swapped?.mockRestore();
+  for (const [name, value] of shell) if (value !== undefined) process.env[name] = value;
+});
 
 /**
  * The checks that need two statements at the same moment. This Postgres runs statements one after the other, so here
