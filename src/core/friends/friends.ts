@@ -56,7 +56,7 @@
 //     neither asked for.
 //
 // createFriends binds the rules to a store. The app binds the real one in
-// index.ts. Tests bind a store in memory.
+// index.ts. Tests bind the same store to a throwaway database (src/db/test-database.ts).
 import type { NotificationEvent } from "../notifications/rule";
 import { fail, ok, validateUserId, type Result } from "../result";
 import { readPeopleQuery, RECENT_FRIENDS_MAX, SEARCH_MAX_RESULTS, validateDisplayName, type PeopleQuery } from "./rule";

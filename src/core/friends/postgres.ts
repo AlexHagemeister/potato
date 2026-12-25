@@ -6,7 +6,7 @@
 // friendships_order_check constraint holds, so both people's statements land
 // on the same row whoever acts first.
 import { sql, type SQL } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { getDb, type Db } from "@/db/client";
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from "../pg-error";
 import type { FriendStore, PairAction, PairRow } from "./friends";
 import type { FriendRatingRow, FriendRatingStore } from "./on-title";
@@ -129,9 +129,10 @@ function writeFor(me: string, action: PairAction): SQL {
   }
 }
 
-export const postgresFriendStore: FriendStore = {
+/** The Friends store on the database `db` gives. Tests give their own (src/db/test-database.ts). */
+export const createPostgresFriendStore = (db: () => Db): FriendStore => ({
   async readSettings(userId) {
-    const result = await getDb().execute(sql`
+    const result = await db().execute(sql`
       select u.name as google_name, un.username, p.display_name, coalesce(p.findable_by_name, true) as findable, ${PHOTO} as photo
       from users u
       left join usernames un on un.user_id = u.id
@@ -153,7 +154,7 @@ export const postgresFriendStore: FriendStore = {
 
   async writeDisplayName(userId, name) {
     return guardUser(() =>
-      getDb().execute(sql`
+      db().execute(sql`
         insert into friend_profiles (user_id, display_name) values (${userId}, ${name})
         on conflict (user_id) do update set display_name = excluded.display_name, updated_at = now()`),
     );
@@ -161,7 +162,7 @@ export const postgresFriendStore: FriendStore = {
 
   async writeFindable(userId, findable) {
     return guardUser(() =>
-      getDb().execute(sql`
+      db().execute(sql`
         insert into friend_profiles (user_id, findable_by_name) values (${userId}, ${findable})
         on conflict (user_id) do update set findable_by_name = excluded.findable_by_name, updated_at = now()`),
     );
@@ -178,7 +179,7 @@ export const postgresFriendStore: FriendStore = {
     const lowerName = sql`lower(${NAME})`;
     const words = sql`(' ' || ${lowerName})`;
     const wordsSplit = sql`(' ' || regexp_replace(${lowerName}, '[^[:alnum:]]+', ' ', 'g'))`;
-    const result = await getDb().execute(sql`
+    const result = await db().execute(sql`
       select un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, ${PHOTO} as photo, f.status, f.requested_by
       from usernames un
       join users u on u.id = un.user_id
@@ -213,7 +214,7 @@ export const postgresFriendStore: FriendStore = {
   },
 
   async list(userId) {
-    const result = await getDb().execute(sql`
+    const result = await db().execute(sql`
       select un.username, ${keyOf(sql`un.user_id`)} as key, ${NAME} as name, ${PHOTO} as photo, f.status, f.requested_by, f.updated_at
       from friendships f
       join usernames un on un.user_id = case when f.user_low = ${userId} then f.user_high else f.user_low end
@@ -235,7 +236,7 @@ export const postgresFriendStore: FriendStore = {
   },
 
   async findFriend(userId, username) {
-    const result = await getDb().execute(sql`
+    const result = await db().execute(sql`
       select fr.id, fr.username, fr.key, fr.name, fr.photo
       from (${friendsOf(userId)}) fr
       where fr.username = ${username}`);
@@ -246,7 +247,7 @@ export const postgresFriendStore: FriendStore = {
   async act(userId, target, action) {
     // The username and the key must name the same account, so a username
     // freed by a rename and claimed by someone else is never acted on.
-    const result = await getDb().execute(sql`
+    const result = await db().execute(sql`
       with t as (
         select un.user_id as id from usernames un
         where un.username = ${target.username} and ${keyOf(sql`un.user_id`)} = ${target.key}
@@ -264,7 +265,9 @@ export const postgresFriendStore: FriendStore = {
     const after = row.changed > 0 ? (row.after?.status ? row.after : null) : row.before;
     return { row: seenBy(userId, after), before: seenBy(userId, row.before), otherId: row.other_id };
   },
-};
+});
+
+export const postgresFriendStore = createPostgresFriendStore(getDb);
 
 /**
  * The store behind friends' ratings on a title (on-title.ts). One statement:
