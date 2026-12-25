@@ -29,8 +29,8 @@
 // own first step). That ask is not counted here: it is the person's own move.
 //
 // createUsernameAsk binds the rules to a store and two reads from other parts
-// of core. The app binds the real ones in index.ts. Tests bind
-// fakes.
+// of core. The app binds the real ones in index.ts. Tests bind the same store
+// to a throwaway database (src/db/test-database.ts), and fake the two reads.
 
 import { suggestUsername } from "../friends/rule";
 import { fail, ok, validateUserId, type Result } from "../result";

@@ -29,7 +29,8 @@
 //     back by it (VISION invariant 8).
 //
 // createFeedbackAsk binds the rules to a store. The app binds the real one in
-// index.ts. Tests bind fakes.
+// index.ts. Tests bind the same store to a throwaway database
+// (src/db/test-database.ts).
 
 import { isNewAccount } from "../onboarding/rules";
 import { fail, ok, validateUserId, type Result } from "../result";

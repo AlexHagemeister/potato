@@ -23,7 +23,8 @@
 //   - At most PHOTO_UPLOADS_PER_DAY uploads a day per account (rule.ts).
 //
 // createPhotos binds the rules to a store and a blob store.
-// The app binds the real ones in index.ts. Tests bind them in memory.
+// The app binds the real ones in index.ts. Tests bind the same store to a
+// throwaway database (src/db/test-database.ts), and a blob store in memory.
 import { BlobUnavailableError, type BlobRead, type BlobStore } from "../blob";
 import { fail, ok, validateUserId, type Result } from "../result";
 import { PHOTO_CONTENT_TYPE, PHOTO_ID, PHOTO_UPLOADS_PER_DAY } from "./rule";

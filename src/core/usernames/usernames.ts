@@ -18,7 +18,8 @@
 //     refuses: no read before it.
 //
 // createUsernames binds the rules to a store. The app binds the real one in
-// index.ts. Tests bind a store in memory.
+// index.ts. Tests bind the same store to a throwaway database
+// (src/db/test-database.ts).
 
 import { fail, ok, validateUserId, type Result } from "../result";
 import { validateUsername } from "./rule";

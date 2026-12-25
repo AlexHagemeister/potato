@@ -1,15 +1,16 @@
 // The username-ask store on Postgres: the one owner of the username_asks table.
 
 import { eq } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { getDb, type Db } from "@/db/client";
 import { usernameAsks, usernames, users } from "@/db/schema";
 import { FOREIGN_KEY_VIOLATION, pgErrorCode } from "../pg-error";
 import type { UsernameAskStore } from "./ask";
 
-export const postgresUsernameAskStore: UsernameAskStore = {
+/** The username-ask store on the database `db` gives. Tests give their own (src/db/test-database.ts). */
+export const createPostgresUsernameAskStore = (db: () => Db): UsernameAskStore => ({
   async read(userId) {
     // One statement: the account's creation time, whether it has a username, and when it was last asked.
-    const [row] = await getDb()
+    const [row] = await db()
       .select({ createdAt: users.createdAt, username: usernames.username, askedAt: usernameAsks.askedAt })
       .from(users)
       .leftJoin(usernames, eq(usernames.userId, users.id))
@@ -23,7 +24,7 @@ export const postgresUsernameAskStore: UsernameAskStore = {
   async markAsked(userId, at) {
     try {
       // One statement, so two devices recording at the same moment both succeed and the later write stands.
-      await getDb()
+      await db()
         .insert(usernameAsks)
         .values({ userId, askedAt: at })
         .onConflictDoUpdate({ target: usernameAsks.userId, set: { askedAt: at } });
@@ -33,4 +34,6 @@ export const postgresUsernameAskStore: UsernameAskStore = {
       throw error;
     }
   },
-};
+});
+
+export const postgresUsernameAskStore = createPostgresUsernameAskStore(getDb);

@@ -1,14 +1,15 @@
 // The username store on Postgres: the one owner of the usernames table.
 
 import { eq, sql } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { getDb, type Db } from "@/db/client";
 import { usernames } from "@/db/schema";
 import { DEADLOCK_DETECTED, FOREIGN_KEY_VIOLATION, pgErrorCode, UNIQUE_VIOLATION } from "../pg-error";
 import type { UsernameStore } from "./usernames";
 
-export const postgresUsernameStore: UsernameStore = {
+/** The username store on the database `db` gives. Tests give their own (src/db/test-database.ts). */
+export const createPostgresUsernameStore = (db: () => Db): UsernameStore => ({
   async read(userId) {
-    const [row] = await getDb()
+    const [row] = await db()
       .select({ username: usernames.username })
       .from(usernames)
       .where(eq(usernames.userId, userId))
@@ -22,7 +23,7 @@ export const postgresUsernameStore: UsernameStore = {
       // updates it in place and the old name is free the moment this commits.
       // A name another user holds hits the unique index instead, in the insert
       // or in the update, and nothing is written.
-      await getDb()
+      await db()
         .insert(usernames)
         .values({ userId, username })
         .onConflictDoUpdate({
@@ -50,7 +51,7 @@ export const postgresUsernameStore: UsernameStore = {
       // One statement. The conflict target is the user's own row: a user who
       // has one keeps it and nothing is written. A name another user holds
       // hits the unique index on the name instead, and nothing is written.
-      const written = await getDb()
+      const written = await db()
         .insert(usernames)
         .values({ userId, username })
         .onConflictDoNothing({ target: usernames.userId })
@@ -63,4 +64,6 @@ export const postgresUsernameStore: UsernameStore = {
       throw error;
     }
   },
-};
+});
+
+export const postgresUsernameStore = createPostgresUsernameStore(getDb);

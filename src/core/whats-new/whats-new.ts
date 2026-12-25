@@ -27,7 +27,8 @@
 //
 // createWhatsNew binds the rules to a list of notes, a flag read, and a
 // store. The app binds the real ones in index.ts. Tests bind test-only notes
-// and flags and a store in memory.
+// and flags, and the same store on a throwaway database
+// (src/db/test-database.ts).
 
 import { fail, ok, validateUserId, type Result } from "../result";
 import { noteDate, noteListProblems, type NoteButton, type ReleaseNote } from "./notes";
