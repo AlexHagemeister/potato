@@ -49,9 +49,9 @@ export function UndoPill({ message, onUndo, onDismiss }: { message: string; onUn
       {onDismiss && (
         <button
           type="button"
-          aria-label="Dismiss"
+          aria-label="Dismiss undo"
           onClick={onDismiss}
-          className="-ml-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted"
+          className="-ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted"
         >
           <svg aria-hidden width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
             <path d="M6 6l12 12M18 6L6 18" />

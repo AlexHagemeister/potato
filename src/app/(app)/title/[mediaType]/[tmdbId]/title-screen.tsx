@@ -203,11 +203,6 @@ function showsAsOpened(state: CardUserState | null, shown: EditShown): boolean {
   return state?.status === "seen" && state.rating === shown.rating && state.review === shown.review;
 }
 
-/** Runs `then` once, when the connection next comes back. */
-function whenOnline(then: () => void) {
-  window.addEventListener("online", then, { once: true });
-}
-
 const onLists = () => window.location.pathname === "/lists";
 
 /**
@@ -343,7 +338,8 @@ export function TitleScreen({ card }: { card: Card }) {
   /**
    * What the card shows may not be what the server holds: a save ended with no answer after its wait ran out (it
    * may have landed), an older save's answer was passed over because a newer save had been made, or a refusal
-   * couldn't read where the title is now (showTrueState). Until a save lands or the title is read again.
+   * couldn't read where the title is now (showTrueState), or the read of a card brought back failed. Until a save
+   * lands or the title is read again, which is tried when the connection comes back and when the notice is dismissed.
    */
   const unsure = useRef(false);
   /**
@@ -363,8 +359,8 @@ export function TitleScreen({ card }: { card: Card }) {
    * failed.
    */
   async function readAgain(offer: boolean, orElse?: () => void) {
-    // A save on its way says where the title is when it answers.
-    if (unanswered.current > 0) return;
+    // A save on its way says where the title is when it answers. A card that has left shows nothing.
+    if (gone.current || unanswered.current > 0) return;
     const at = writes.current;
     let read: Awaited<ReturnType<typeof readTitleRow>>;
     try {
@@ -384,7 +380,19 @@ export function TitleScreen({ card }: { card: Card }) {
     }
     const kept = offer ? saved.current.toast : null;
     const again = kept && sameRow(kept.outcome.current, row) ? { ...kept, id: ++seq.current } : null;
-    setToast((t) => (t ? (sameRow(t.outcome.current, row) ? t : null) : again));
+    dropStaleUndos(row);
+    if (again) setToast((t) => t ?? again);
+  }
+
+  /**
+   * The title's row is known: an Undo for another row goes, both the one on offer and the one kept from before a
+   * failed tap. Core would refuse it now. But an Undo of a removal matches any "no row", so if kept, it would match
+   * again after a later removal, and put back the older rating and review in place of the ones just removed.
+   */
+  function dropStaleUndos(row: TitleRecord | null) {
+    setToast((t) => (t && sameRow(t.outcome.current, row) ? t : null));
+    const kept = saved.current.toast;
+    if (kept && !sameRow(kept.outcome.current, row)) saved.current.toast = null;
   }
 
   // The latest readAgain and the state now shown, for a read that answers after a later render.
@@ -402,18 +410,25 @@ export function TitleScreen({ card }: { card: Card }) {
     };
     document.addEventListener("visibilitychange", onShown);
     const timer = openedWithPage() ? setTimeout(() => void readAgainRef.current(false), READ_AFTER_LOAD_MS) : undefined;
+    // The connection is back: an unsure card's last read failed.
+    const onOnline = () => {
+      if (unsure.current) void readAgainRef.current(true);
+    };
+    window.addEventListener("online", onOnline);
     return () => {
       document.removeEventListener("visibilitychange", onShown);
+      window.removeEventListener("online", onOnline);
       clearTimeout(timer);
     };
   }, []);
   // The router brought this card back from its copy after a card for the title saw a write land (readOnReturn): read
-  // the row again (issue 265), since the title may have changed elsewhere since the row it started from. With no
-  // connection the read fails: read again once the connection is back, if the card is still up (readAgain does
-  // nothing once it has left).
+  // the row again (issue 265), since the title may have changed elsewhere since the row it started from. If the read
+  // fails, the card is unsure, and reads again as any unsure card does (below).
   useEffect(() => {
     if (!restored || !readOnReturn.has(titleKey)) return;
-    void readAgainRef.current(false, () => whenOnline(() => void readAgainRef.current(false)));
+    void readAgainRef.current(false, () => {
+      unsure.current = true;
+    });
   }, [restored, titleKey]);
   /** Saves from the rating sheet whose answer it is still waiting for. */
   const sheetWaits = useRef(0);
@@ -447,19 +462,15 @@ export function TitleScreen({ card }: { card: Card }) {
           const lost = result === null && wait.slow;
           if (!latest || lost) unsure.current = true;
           else if (landedOk(result)) unsure.current = false;
+          // A write landed, so an Undo kept from before it is older than the title's row (dropStaleUndos).
+          if (landedOk(result)) saved.current.toast = null;
           const handled = handle(result, latest, wait.slow);
           // No answer at all, after the card said so: the save may have landed. Or this save failed after an older
           // one's answer was passed over, or was refused with no row. Read the title again. If that read fails too,
-          // the screens kept for Back are told the title may have changed, and this card reads again once the
-          // connection is back. Never a router refresh: with no connection it becomes a full page load, which lands
-          // on the browser's own offline page (issue 265).
-          if (latest && unsure.current) {
-            void readAgain(true, () => {
-              missed();
-              // Unless a save or another read has settled it by then.
-              whenOnline(() => void (unsure.current && readAgainRef.current(true)));
-            });
-          }
+          // the screens kept for Back are told the title may have changed, and the card, still unsure, reads again
+          // when the connection comes back or the notice is dismissed. Never a router refresh: with no connection it
+          // becomes a full page load, which lands on the browser's own offline page (issue 265).
+          if (latest && unsure.current) void readAgain(true, missed);
           return handled;
         }),
       onLate,
@@ -579,6 +590,7 @@ export function TitleScreen({ card }: { card: Card }) {
     }
     landed(result.current);
     setState(cardUserState(ref, result.current, new Date()));
+    dropStaleUndos(result.current);
   }
 
   function editSeen(opened: SheetFor, shown: EditShown, rating: number, review: string): Promise<string | null> {
@@ -666,6 +678,13 @@ export function TitleScreen({ card }: { card: Card }) {
     }
   }
 
+  function dismissNotice() {
+    setNotice(null);
+    // The read that followed the failure failed too, and the phone may never have read as offline (a server error,
+    // Wi-Fi with no internet), so no `online` event would come.
+    if (unsure.current) void readAgain(true);
+  }
+
   function back() {
     if (canGoBackInApp()) router.back();
     // Opened by a direct link, with nothing in the app to go back to: Discover, since no tab leads to the Search page.
@@ -708,7 +727,7 @@ export function TitleScreen({ card }: { card: Card }) {
         </div>
         {!seenOpen && notice && (
           <div className="mt-3 flex justify-end">
-            <NoticePill key={notice.id} message={notice.message} onDismiss={() => setNotice(null)} />
+            <NoticePill key={notice.id} message={notice.message} onDismiss={dismissNotice} />
           </div>
         )}
       </div>
