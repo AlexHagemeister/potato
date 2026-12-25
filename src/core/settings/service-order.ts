@@ -87,14 +87,19 @@ export function popularServices<T extends NamedService>(
 
 /**
  * Services whose name contains the query, as typed (ignoring case and
- * surrounding space) or by nameKey, so "disney+" finds "Disney Plus". An empty
- * query matches all.
+ * surrounding space) or by nameKey from the start of a word, so "disney+" finds
+ * "Disney Plus" and "usa" doesn't find "MGM Plus Amazon Channel". An empty query
+ * matches all.
  */
 export function filterServices<T extends NamedService>(services: readonly T[], query: string): T[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...services];
   const key = nameKey(q);
-  return services.filter((s) => s.name.toLowerCase().includes(q) || (key !== "" && nameKey(s.name).includes(key)));
+  const fromAWord = (name: string) => {
+    const words = name.trim().split(/\s+/);
+    return words.some((_, i) => nameKey(words.slice(i).join(" ")).startsWith(key));
+  };
+  return services.filter((s) => s.name.toLowerCase().includes(q) || (key !== "" && fromAWord(s.name)));
 }
 
 /**

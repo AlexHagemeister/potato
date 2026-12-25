@@ -113,6 +113,15 @@ describe("filterServices", () => {
     expect(names(filterServices(US, "tubitv"))).toEqual(["Tubi TV"]);
   });
 
+  test("a respelled match starts at a word, so short queries stay narrow", () => {
+    const list = [
+      { id: 1, name: "MGM+ Amazon Channel" },
+      { id: 2, name: "MGM Plus Amazon Channel" },
+      { id: 3, name: "USA Network" },
+    ];
+    expect(names(filterServices(list, "usa"))).toEqual(["USA Network"]);
+  });
+
   test("a query of only punctuation matches only names that hold it", () => {
     expect(filterServices(US, "&")).toEqual([]);
     expect(names(filterServices([{ id: 1, name: "Arts & Culture" }, { id: 2, name: "Netflix" }], "&"))).toEqual(["Arts & Culture"]);
