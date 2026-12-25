@@ -4,8 +4,9 @@
 import type { ListSort } from "@/core/library/types";
 // Not from "@/core/lists": that index also exports the server reads, which
 // would put the database schema in the client bundle.
-import type { ListRowsPage } from "@/core/lists";
+import type { ListRow, ListRowsPage } from "@/core/lists";
 import type { FilterChoice } from "@/core/filters";
+import { formatTitleKey } from "@/core/title-id";
 import { LIST_STATUSES, type ListStatus } from "@/core/types";
 import type { Lists } from "./shown";
 
@@ -40,7 +41,7 @@ export function catchUpFor(at: { restored: boolean; stale: boolean; msSinceWrite
 export type Refill = {
   filters: FilterChoice;
   jobs: Partial<Record<ListStatus, { cursor: string; sort: ListSort; have: number; want: number }>>;
-  /** How many reloads in a row were for a row a refill missed (missedRow). */
+  /** How many reloads in a row, this one included, were for a missed row (missedRow). */
   rereads: number;
 };
 
@@ -65,5 +66,29 @@ export function refillJobs(shown: Lists, fresh: Lists, running: Refill | null): 
  */
 export const missedRow = (held: number, page: Pick<ListRowsPage, "through">) => page.through !== undefined && held < page.through;
 
-/** The most reloads in a row for missed rows. Each one follows a changed read, so more than one is already rare. */
+/** The most times in a row a list is read again for a missed row. Each follows a changed read, so two are already rare. */
 export const MAX_REREADS = 3;
+
+/**
+ * Reads a list from its top until it holds `want` rows, after a page showed a row was missed (missedRow), and again
+ * from the top, at most MAX_REREADS times, while a read misses one too. For a friend's lists, which have no saves to
+ * keep. Stops at the first read that fails, with its answer.
+ */
+export async function readFromTop<E extends { ok: false }>(
+  want: number,
+  read: (cursor: string | null) => Promise<{ ok: true; value: ListRowsPage } | E>,
+): Promise<{ ok: true; rows: ListRow[]; nextCursor: string | null } | E> {
+  for (let reads = 1; ; reads++) {
+    const rows = new Map<string, ListRow>();
+    let cursor: string | null = null;
+    let missed = false;
+    do {
+      const page = await read(cursor);
+      if (!page.ok) return page;
+      for (const row of page.value.rows) rows.set(formatTitleKey(row), row);
+      missed ||= missedRow(rows.size, page.value);
+      cursor = page.value.nextCursor;
+    } while (cursor !== null && rows.size < want);
+    if (!missed || reads === MAX_REREADS) return { ok: true, rows: [...rows.values()], nextCursor: cursor };
+  }
+}

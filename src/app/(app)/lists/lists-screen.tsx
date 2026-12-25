@@ -206,11 +206,25 @@ function appendPage(list: ListState, page: ListRowsPage): ListState {
   return { ...list, rows: [...list.rows, ...page.rows.filter((r) => !have.has(keyOf(r)))], nextCursor: page.nextCursor };
 }
 
-/** Adds the page to the rows on screen. True when they miss a row it says they should hold (issue 205). */
-function addPage(status: ListStatus, page: ListRowsPage): boolean {
+/** Called as a read is sent. The answer says, once the read lands, whether a write from this phone overlapped it. */
+function watchWrites(): () => boolean {
+  const underWay = msSinceTitleWrite() === 0;
+  const startedAt = savesStartedCount();
+  return () => underWay || savesStartedCount() !== startedAt;
+}
+
+/**
+ * Adds the page to the rows on screen. True when they miss a row it says they should hold (issue 205), so the list
+ * is read again. A write that overlapped the page's read (`overlapped`) makes the two counts differ with nothing
+ * missing, so the next page checks instead, or after the last page the next visit to Lists.
+ */
+function addPage(status: ListStatus, page: ListRowsPage, overlapped: boolean): boolean {
   updateLists((prev) => ({ ...prev, [status]: appendPage(prev[status], page) }));
   const list = getShown()?.lists[status];
-  return list !== undefined && list.sort === page.sort && missedRow(list.rows.length, page);
+  if (!list || list.sort !== page.sort || !missedRow(list.rows.length, page)) return false;
+  if (!overlapped) return true;
+  if (page.nextCursor === null) markListsStale();
+  return false;
 }
 interface Toast {
   id: number;
@@ -520,13 +534,14 @@ export function ListsScreen({
         let have = job.have;
         while (!cancelled && cursor && have < job.want) {
           const from: string = cursor;
+          const overlapped = watchWrites();
           const result: ActionResult<ListRowsPage> = await call(
             () => loadMoreAction(status, from, refill.filters, job.sort),
             LOAD_FAILED,
           );
           if (cancelled || !result.ok) break;
           const page: ListRowsPage = result.value;
-          missed = addPage(status, page) || missed;
+          missed = addPage(status, page, overlapped()) || missed;
           have += page.rows.length;
           cursor = page.nextCursor;
         }
@@ -620,7 +635,7 @@ export function ListsScreen({
     if (!due) return;
     let cancelled = false;
     const seq = ++loadSeq.current;
-    const duringWrite = msSinceTitleWrite() === 0;
+    const overlapped = watchWrites();
     void (async () => {
       const result = await call(timed(() => loadListsAction(due.filters, due.sorts)), FILTER_FAILED);
       // A newer load, server data that fits the address, or leaving the screen took over.
@@ -642,9 +657,9 @@ export function ListsScreen({
       if (!leaving.current) writeAddress(activeRef.current, settled);
       if (result.ok) {
         reloadWanted.current = false;
-        // A save replayed over the loaded rows couldn't be placed in their order, or a save under way when the load was
-        // sent may be missing from them (a row past their first page, issue 166): read them again.
-        if (listsStale() || duringWrite) void reload();
+        // A save replayed over the loaded rows couldn't be placed in their order, or a write that overlapped the load
+        // may be missing from them (a row past their first page, issue 166): read them again.
+        if (listsStale() || overlapped()) void reload();
         return;
       }
       show(result.error);
@@ -906,12 +921,13 @@ export function ListsScreen({
     if (!cursor || loadingMore || filtering) return;
     // A cursor belongs to the filters and the sort that made it. If the lists reload meanwhile, this page is dropped.
     const seq = loadSeq.current;
+    const overlapped = watchWrites();
     setLoadingMore(true);
     const result = await call(() => loadMoreAction(status, cursor, filters, lists[status].sort), LOAD_FAILED);
     setLoadingMore(false);
     if (seq !== loadSeq.current || !mounted.current) return;
     if (!result.ok) return failed(result);
-    if (addPage(status, result.value)) void reload();
+    if (addPage(status, result.value, overlapped())) void reload(1);
   }
 
   const current = lists[active];

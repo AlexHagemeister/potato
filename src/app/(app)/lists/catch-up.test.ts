@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_FILTER_CHOICE } from "@/core/filters";
-import type { ListRow } from "@/core/lists";
-import { catchUpFor, FRESH_READ_MARGIN_MS, missedRow, refillJobs, type Refill } from "./catch-up";
+import type { ListRow, ListRowsPage } from "@/core/lists";
+import { catchUpFor, FRESH_READ_MARGIN_MS, MAX_REREADS, missedRow, readFromTop, refillJobs, type Refill } from "./catch-up";
 import type { Lists } from "./shown";
 
 describe("catchUpFor", () => {
@@ -55,5 +55,40 @@ describe("missedRow", () => {
     expect(missedRow(101, { through: 100 })).toBe(false);
     // A page whose order and filters read no details never says.
     expect(missedRow(10, {})).toBe(false);
+  });
+});
+
+describe("readFromTop", () => {
+  const page = (ids: number[], nextCursor: string | null, through: number) => ({
+    ok: true as const,
+    value: { status: "passed", sort: "title_asc", rows: ids.map((tmdbId) => ({ mediaType: "movie", tmdbId })), nextCursor, through } as ListRowsPage,
+  });
+  const ids = (rows: ListRow[]) => rows.map((r) => r.tmdbId);
+
+  test("reads pages from the top until it holds the rows wanted, and no further", async () => {
+    const asked: (string | null)[] = [];
+    const got = await readFromTop(3, async (cursor) => (asked.push(cursor), cursor === null ? page([1, 2], "a", 2) : page([3, 4], "b", 4)));
+    expect(asked).toEqual([null, "a"]);
+    expect(got.ok && [ids(got.rows), got.nextCursor]).toEqual([[1, 2, 3, 4], "b"]);
+  });
+
+  test("a read that misses a row too starts again, and gives up after MAX_REREADS", async () => {
+    let tops = 0;
+    const flaky = (until: number) => async (cursor: string | null) => {
+      if (cursor === null) tops++;
+      if (cursor === null) return page([1, 2], "a", 2);
+      return tops < until ? page([4], null, 4) : page([3, 4], null, 4);
+    };
+    const got = await readFromTop(4, flaky(2));
+    expect(tops).toBe(2);
+    expect(got.ok && ids(got.rows)).toEqual([1, 2, 3, 4]);
+    tops = 0;
+    expect((await readFromTop(4, flaky(Infinity))).ok).toBe(true);
+    expect(tops).toBe(MAX_REREADS);
+  });
+
+  test("a failed read is the answer", async () => {
+    const failed = { ok: false as const, error: "no", gone: true as const };
+    expect(await readFromTop(3, async (cursor) => (cursor === null ? page([1], "a", 1) : failed))).toEqual(failed);
   });
 });
