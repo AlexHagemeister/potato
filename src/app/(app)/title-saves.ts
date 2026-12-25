@@ -332,9 +332,11 @@ function ratingSheet<R>(
         answer = await post(editRequest(title, rating, review, { rating: row.rating, review: row.review }));
       }
     }
-    // With no answer the save may still land, so what it asked for stays known. A refusal wrote nothing.
+    // With no answer the save may still land, so what it asked for stays known. A refusal wrote nothing. A save that
+    // landed settles the ones before it too: the title's row is past them, so the same rating seen later is another
+    // device's. Only here, not in `spend`: until the follow-up edit above has its answer, they are still needed.
     if (!mayHaveLanded(answer)) {
-      const left = (askedHere.get(key) ?? []).filter((a) => a !== asked);
+      const left = (askedHere.get(key) ?? []).filter((a) => a !== asked && !(answer?.ok && earlier.includes(a)));
       if (left.length > 0) askedHere.set(key, left);
       else askedHere.delete(key);
     }

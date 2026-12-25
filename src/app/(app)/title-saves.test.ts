@@ -745,6 +745,26 @@ describe("sending", () => {
       });
     });
 
+    test("after a Save that faulted without landing and one that landed, another device's rating equal to the faulted one is not written over", async () => {
+      const sent = stubFetch();
+      const title = { mediaType: "movie", tmdbId: 9140 } as const;
+      const sheet = seenSheet(title);
+      const faulted = sheet.save(7, "").send();
+      await sent[0].answer(FAULT);
+      await faulted;
+      const SEEN_8 = row("seen", "2026-10-04T00:00:01.000Z", 8, null);
+      const landed = sheet.save(8, "").send();
+      await sent[1].answer({ ok: true, outcome: { previous: null, current: SEEN_8 } });
+      expect((await landed)?.ok).toBe(true);
+      // Another device sets 7. This page's Edit rating sheet is still open on 8.
+      const elsewhere = row("seen", "2026-10-04T00:00:02.000Z", 7, null);
+      const refusal = { ok: false as const, error: "Changed.", stale: true, current: elsewhere };
+      const edit = editSheet(title, { rating: 8, review: null }).save(9, "").send();
+      await sent[2].answer(refusal);
+      expect(sent).toHaveLength(3);
+      expect(await edit).toEqual(refusal);
+    });
+
     test("isRowAsked: a Seen row with the rating asked and the review as core stores it", () => {
       expect(isRowAsked(SEEN_7, { rating: 7, review: "" })).toBe(true);
       expect(isRowAsked(SEEN_7, { rating: 7, review: "   " })).toBe(true);
