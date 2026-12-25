@@ -3,7 +3,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { PostgresCacheStore } from "../cache/postgres-cache-store";
-import { createTmdbClientFromEnv, type DeferWrite, type TmdbClient } from "./client";
+import { createTmdbClientFromEnv, type DeferWrite, type RefreshKind, type TmdbClient } from "./client";
 import { PostgresTitleFactsStore } from "./postgres-facts-store";
 import { DEV_UNKNOWN_PROVIDERS_VAR, devUnknownProviderTitles, withUnknownProviders } from "./dev-unknown-providers";
 
@@ -27,7 +27,7 @@ const deferWrite: DeferWrite = (write) => {
 };
 
 /** The refresh deferrer for the work in progress, set by withDeferredRefresh. */
-const refreshDeferrers = new AsyncLocalStorage<DeferWrite>();
+const refreshDeferrers = new AsyncLocalStorage<{ defer: DeferWrite; kinds: readonly RefreshKind[] }>();
 
 /**
  * Runs `work` with lookupTitles answering from expired copies and `defer` running their refresh (issue 359): the
@@ -35,16 +35,26 @@ const refreshDeferrers = new AsyncLocalStorage<DeferWrite>();
  * opened after a week away shows at once. Only that refresh is deferred. A title with no copy is still fetched and
  * written before lookupTitles answers, since the lists read it back in the same request (attachProviderIds).
  *
+ * `kinds` says which expired copies may answer. The Lists tab adds "providers", so its "on my services" filter answers
+ * from where titles streamed up to three days ago (issue 206, LISTS_PROVIDERS_MAX_AGE_MS). Nothing else does.
+ *
  * The refreshes run one after another, because after() starts its callbacks all at once and the three lists are three
- * lookups: together they stay within one lookup's fan-out (TMDB_FANOUT_CONCURRENCY).
+ * lookups (six under the services filter): together they stay within one lookup's fan-out (TMDB_FANOUT_CONCURRENCY).
  */
-export function withDeferredRefresh<T>(defer: DeferWrite, work: () => Promise<T>): Promise<T> {
+export function withDeferredRefresh<T>(
+  defer: DeferWrite,
+  work: () => Promise<T>,
+  kinds: readonly RefreshKind[] = ["details"],
+): Promise<T> {
   let last = Promise.resolve();
-  return refreshDeferrers.run((refresh) => defer(() => (last = last.then(refresh))), work);
+  return refreshDeferrers.run({ defer: (refresh) => defer(() => (last = last.then(refresh))), kinds }, work);
 }
 
 /** The app client's deferRefresh option. Exported for the tests. */
-export const currentRefreshDeferrer = (): DeferWrite | undefined => refreshDeferrers.getStore();
+export const currentRefreshDeferrer = (kind: RefreshKind): DeferWrite | undefined => {
+  const scope = refreshDeferrers.getStore();
+  return scope?.kinds.includes(kind) ? scope.defer : undefined;
+};
 
 /**
  * The app's TMDB client: environment token, Postgres cache (tmdb_cache), titles' facts in title_facts.

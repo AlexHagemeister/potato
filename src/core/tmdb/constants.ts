@@ -60,6 +60,12 @@ export const TMDB_TTL_MS = {
 export const DETAILS_WARM_EXPIRED_MS = 15 * DAY_MS;
 
 /**
+ * How old a saved copy of where a title streams may be and still answer the "on my services" filter on Lists, which
+ * refreshes it after the response (Alex's call, issue 206). Everywhere else, TMDB_TTL_MS.titleProviders is the limit.
+ */
+export const LISTS_PROVIDERS_MAX_AGE_MS = 3 * DAY_MS;
+
+/**
  * A title's facts (title_facts, src/core/tmdb/facts.ts) older than this are never read: TMDB's terms cap caching at
  * six months, so a row this old is treated as missing and fetched again. The daily cron refreshes or deletes rows
  * well before (FACTS_REFRESH_AGE_MS) and deletes any row this old.

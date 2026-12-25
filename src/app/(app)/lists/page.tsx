@@ -24,8 +24,13 @@ export default async function ListsPage({ searchParams }: PageProps<"/lists">) {
   const sorts = listSortsFromParams(params);
 
   const [result, settings] = await Promise.all([
-    // Titles with expired details show their cached copy, and are refreshed after the response (issue 359).
-    withDeferredRefresh(deferAfterResponse, () => getAllLists(user.id, { filters: toDeckFilters(filters, new Date()), sorts })),
+    // Expired details, and where titles streamed up to three days ago, answer at once and are refreshed after the
+    // response (issues 359 and 206).
+    withDeferredRefresh(
+      deferAfterResponse,
+      () => getAllLists(user.id, { filters: toDeckFilters(filters, new Date()), sorts }),
+      ["details", "providers"],
+    ),
     getUserSettings(user.id),
   ]);
   // unknown_user: the session outlived the user row, as on Discover.
