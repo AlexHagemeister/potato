@@ -338,11 +338,10 @@ export function TitleScreen({ card }: { card: Card }) {
   /** This card's saves that have not ended yet. */
   const unanswered = useRef(0);
   /**
-   * What the card shows may not be what the server holds: a save ended with no answer after its wait ran out (it
-   * may have landed), an older save's answer was passed over because a newer save had been made, or a refusal
-   * couldn't read where the title is now (showTrueState), a removal may have landed (removeSeen), or the read of a card
-   * brought back failed. Until a save lands or the title is read again, which is tried when the connection comes back
-   * and when the notice or the sheet is dismissed.
+   * What the card shows may not be what the server holds: a save's answer leaves open that it landed (mayHaveLanded),
+   * an older save's answer was passed over because a newer save had been made, a refusal couldn't read where the title
+   * is now (showTrueState), or the read of a card brought back failed. Until a save lands or the title is read again,
+   * which is tried when the connection comes back and when the notice or the sheet is dismissed.
    */
   const unsure = useRef(false);
   /**
@@ -351,8 +350,11 @@ export function TitleScreen({ card }: { card: Card }) {
    * and no save confirmed), and the Undo last on offer at a tap, until a write lands.
    */
   const saved = useRef<{ state: CardUserState | null; toast: Toast | null }>({ state: opened, toast: null });
-  /** The last Pass, Skip, or Watchlist, while it may have landed: the same button tapped again is the same tap (core's sort-tap.ts). */
-  const lastTap = useRef<SortTap<Exclude<SortKind, "seen">> | null>(null);
+  /**
+   * The last Pass, Skip, or Watchlist, while it may have landed: the same button tapped again is the same tap (core's
+   * sort-tap.ts). Its button can be tapped again even once the card shows that it landed, since that brings its Undo.
+   */
+  const [lastTap, setLastTap] = useState<SortTap<Exclude<SortKind, "seen">> | null>(null);
   /** This card's own number, in the name its saves are waited on by (send). */
   const [scope] = useState(() => ++cards);
 
@@ -467,14 +469,13 @@ export function TitleScreen({ card }: { card: Card }) {
           const result = await save.send();
           unanswered.current--;
           const latest = mine === writes.current;
-          const lost = result === null && wait.slow;
-          if (!latest || lost) unsure.current = true;
+          if (!latest || mayHaveLanded(result as { ok: boolean } | null)) unsure.current = true;
           else if (landedOk(result)) unsure.current = false;
           // A write landed, so an Undo kept from before it is older than the title's row (rowKnown).
           if (landedOk(result)) saved.current.toast = null;
           const handled = handle(result, latest, wait.slow);
-          // No answer at all, after the card said so: the save may have landed. Or this save failed after an older
-          // one's answer was passed over, or was refused with no row. Read the title again. If that read fails too,
+          // The save may have landed. Or it failed after an older one's answer was passed over, or was refused with no
+          // row. Read the title again, so the card doesn't go on showing a status or rating that is gone. If that read fails too,
           // the screens kept for Back are told the title may have changed, and the card, still unsure, reads again
           // when the connection comes back or the notice is dismissed. Never a router refresh: with no connection it
           // becomes a full page load, which lands on the browser's own offline page (issue 265).
@@ -534,10 +535,10 @@ export function TitleScreen({ card }: { card: Card }) {
     setBusy(true);
     // A Seen title's card shows no sort buttons, and core refuses to move a Seen title (issue 43). A refusal
     // means the title was marked Seen elsewhere while this card was open.
-    const tap = sortTap(lastTap.current, kind);
-    lastTap.current = tap;
+    const tap = sortTap(lastTap, kind);
+    setLastTap(tap);
     const waited = await send(cardSort(tap, ref), (answer, latest, slow) => {
-      if (lastTap.current === tap && !mayHaveLanded(answer)) lastTap.current = null;
+      if (!mayHaveLanded(answer)) setLastTap((kept) => (kept === tap ? null : kept));
       // An older save's answer: the card already shows a newer tap, and that save's answer settles it.
       if (!latest) return;
       setBusy(false);
@@ -629,8 +630,6 @@ export function TitleScreen({ card }: { card: Card }) {
    */
   function removeSeen(shown: EditShown): Promise<string | null> {
     return sendFromSheet(ratingRemove(ref, shown.rating, shown.review), NO_ANSWER_REMOVE, (result, latest, slow) => {
-      // It may have landed: the title is read again (send), so the card doesn't go on showing a rating that is gone.
-      if (mayHaveLanded(result)) unsure.current = true;
       if (result === null) return slow ? NO_ANSWER_REMOVE : "Couldn't remove. Check your connection.";
       if (result.ok) {
         if (!latest) return null;
@@ -726,7 +725,12 @@ export function TitleScreen({ card }: { card: Card }) {
         state?.status === "seen" ? (
           <EditRatingButton disabled={busy || seenOpen} onTap={() => void onTap("seen")} />
         ) : (
-          <DeckButtons disabled={busy || seenOpen} current={state ? KIND_OF[state.status] : null} onTap={(k) => void onTap(k)} />
+          <DeckButtons
+            disabled={busy || seenOpen}
+            current={state ? KIND_OF[state.status] : null}
+            again={lastTap?.kind}
+            onTap={(k) => void onTap(k)}
+          />
         )
       }
     >
