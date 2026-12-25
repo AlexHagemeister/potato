@@ -56,6 +56,8 @@ export function RatingSheet(props: RatingSheetProps) {
   const [error, setError] = useState<string | null>(null);
   // The removal's confirmation is up.
   const [confirming, setConfirming] = useState(false);
+  // The caller took the removal away with the confirmation up (the title's rating turned out to be gone): it closes.
+  if (confirming && !props.onRemove) setConfirming(false);
   // When the confirmation opened (performance.now()), for the REMOVE_ARM_MS gate.
   const confirmOpenedAt = useRef(0);
   const keepRef = useRef<HTMLButtonElement>(null);
@@ -83,11 +85,12 @@ export function RatingSheet(props: RatingSheetProps) {
   }
 
   // Keep, the safe answer, takes focus when the confirmation opens, so VoiceOver reads the question and Enter keeps.
-  // When it closes, focus goes back to the trigger, once the sheet behind is no longer inert.
+  // When it closes, focus goes back to the trigger, once the sheet behind is no longer inert, or to the sheet when the
+  // trigger is gone.
   const wasConfirming = useRef(false);
   useEffect(() => {
     if (confirming) keepRef.current?.focus();
-    else if (wasConfirming.current) triggerRef.current?.focus();
+    else if (wasConfirming.current) (triggerRef.current ?? dialogRef.current)?.focus();
     wasConfirming.current = confirming;
   }, [confirming]);
 

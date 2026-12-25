@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { TitleRecord } from "@/core/library";
+import { sortTap } from "@/core/sort-tap";
 import type { TitleId } from "@/core/types";
 import {
   cardSort,
@@ -25,6 +26,10 @@ const ROW: TitleRecord = {
   updatedAt: new Date("2026-10-03T08:30:15.123Z"),
 };
 const OUTCOME = { previous: null, current: ROW };
+/** A title card's button, tapped with nothing kept from an earlier tap. */
+const card = (kind: "pass" | "skip" | "watchlist", title: TitleId) => cardSort(sortTap(null, kind), title);
+/** The server's own fault: the save may have landed or not. */
+const FAULT = { ok: false, error: "Couldn't save. Try again.", retry: true } as const;
 const overJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 describe("readDeckResult", () => {
@@ -129,7 +134,7 @@ describe("sending", () => {
   test("two saves for one title leave in the order made, the second when the first has an answer", async () => {
     const sent = stubFetch();
     const title = { mediaType: "movie", tmdbId: 9001 } as const;
-    const first = cardSort("pass", title).send();
+    const first = card("pass", title).send();
     const second = seenSheet(title).save(8, "").send();
     await ticks();
     expect(sent.map((s) => s.url)).toEqual(["/api/title/sort"]);
@@ -173,8 +178,8 @@ describe("sending", () => {
     expect(edit.save(8, "Good.").signature).not.toBe(edit.save(8, "Good!").signature);
     expect(edit.save(8, "Good.").signature).not.toBe(edit.save(8.5, "Good.").signature);
     expect(edit.save(8, "Good.").signature).not.toBe(editSheet(title, { rating: 6, review: null }).save(8, "Good.").signature);
-    expect(cardSort("pass", title).signature).not.toBe(cardSort("skip", title).signature);
-    expect(cardSort("pass", title).key).toBe("movie:9004");
+    expect(card("pass", title).signature).not.toBe(card("skip", title).signature);
+    expect(card("pass", title).key).toBe("movie:9004");
   });
 
   const at = (iso: string) => new Date(iso);
@@ -195,11 +200,12 @@ describe("sending", () => {
     const WATCHLIST = row("watchlist", "2026-10-03T00:00:01.000Z");
     const PASSED = row("passed", "2026-10-03T00:00:02.000Z");
     const PASSED_AGAIN = row("passed", "2026-10-03T00:00:04.000Z");
+    const idOf = (request: { body: unknown }) => (request.body as { writeId: string }).writeId;
 
     test("is sent again once the older one has ended, and its Undo goes back to the row from before the tap", async () => {
       const sent = stubFetch();
-      const watchlist = cardSort("watchlist", title).send();
-      const pass = cardSort("pass", title).send();
+      const watchlist = card("watchlist", title).send();
+      const pass = card("pass", title).send();
       await ticks();
       expect(sent).toHaveLength(1);
       sendWaitingSaves();
@@ -210,36 +216,42 @@ describe("sending", () => {
       await sent[0].answer({ ok: true, outcome: { previous: PASSED, current: late } });
       expect(await watchlist).toEqual({ ok: true, outcome: { previous: PASSED, current: late } });
       expect(sent.map((s) => (s.body as { kind: string }).kind)).toEqual(["watchlist", "pass", "pass"]);
-      // The second Pass found the Watchlist row, not its own: its answer stands as it is.
-      await sent[2].answer({ ok: true, outcome: { previous: late, current: PASSED_AGAIN } });
+      // The id it left with is spent: core finds the Watchlist row, not the Pass's own, so the Pass goes with a new id.
+      expect(idOf(sent[2])).toBe(idOf(sent[1]));
+      await sent[2].answer({ ok: false, error: "Changed.", stale: true, current: late });
+      expect(idOf(sent[3])).not.toBe(idOf(sent[1]));
+      await sent[3].answer({ ok: true, outcome: { previous: late, current: PASSED_AGAIN } });
       expect(await pass).toEqual({ ok: true, outcome: { previous: late, current: PASSED_AGAIN } });
     });
 
     test("when the second send found its own first row, the answer keeps the first one's previous row", async () => {
       const sent = stubFetch();
-      const watchlist = cardSort("watchlist", title).send();
-      const pass = cardSort("pass", title).send();
+      const watchlist = card("watchlist", title).send();
+      const pass = card("pass", title).send();
       sendWaitingSaves();
       // In order after all: Watchlist, then Pass.
       await sent[0].answer({ ok: true, outcome: { previous: NONE, current: WATCHLIST } });
       await sent[1].answer({ ok: true, outcome: { previous: WATCHLIST, current: PASSED } });
-      await sent[2].answer({ ok: true, outcome: { previous: PASSED, current: PASSED_AGAIN } });
+      // The same id: core answers with the first Pass, and writes nothing.
+      expect(idOf(sent[2])).toBe(idOf(sent[1]));
+      await sent[2].answer({ ok: true, outcome: { previous: WATCHLIST, current: PASSED } });
       await watchlist;
-      expect(await pass).toEqual({ ok: true, outcome: { previous: WATCHLIST, current: PASSED_AGAIN } });
+      expect(await pass).toEqual({ ok: true, outcome: { previous: WATCHLIST, current: PASSED } });
+      expect(sent).toHaveLength(3);
     });
 
     test("is not sent again when it was refused, or when the page was never hidden", async () => {
       const sent = stubFetch();
-      const watchlist = cardSort("watchlist", title).send();
-      const pass = cardSort("pass", title).send();
+      const watchlist = card("watchlist", title).send();
+      const pass = card("pass", title).send();
       sendWaitingSaves();
       await sent[1].answer({ ok: false, error: "Changed.", stale: true, current: null });
       await sent[0].answer({ ok: true, outcome: { previous: NONE, current: WATCHLIST } });
       await Promise.all([watchlist, pass]);
       expect(sent).toHaveLength(2);
 
-      const first = cardSort("watchlist", title).send();
-      const second = cardSort("pass", title).send();
+      const first = card("watchlist", title).send();
+      const second = card("pass", title).send();
       await sent[2].answer({ ok: true, outcome: { previous: NONE, current: WATCHLIST } });
       await sent[3].answer({ ok: true, outcome: { previous: WATCHLIST, current: PASSED } });
       await Promise.all([first, second]);
@@ -247,9 +259,29 @@ describe("sending", () => {
     });
   });
 
+  test("a title card's button tapped again names the same tap: same signature, same write id", async () => {
+    const sent = stubFetch();
+    const title = { mediaType: "movie", tmdbId: 9109 } as const;
+    const tap = sortTap(null, "skip" as const);
+    const first = cardSort(tap, title);
+    expect(cardSort(sortTap(tap, "skip"), title).signature).toBe(first.signature);
+    const lost = first.send();
+    await sent[0].answer(FAULT);
+    expect(await lost).toEqual(FAULT);
+    void cardSort(sortTap(tap, "skip"), title).send();
+    expect(sent[1].body).toEqual(sent[0].body);
+    expect(sent[0].body).toEqual({ kind: "skip", title, writeId: expect.any(String) });
+    await sent[1].answer({ ok: true, outcome: OUTCOME });
+  });
+
   // A rating sheet gives its Save button back when a save has no answer in time (issue 41), so one sheet can save
   // twice. The second save is judged against what the first one left, not the title as the sheet opened on it.
   describe("a rating sheet's second Save", () => {
+    /** The ways a Save that landed can go unanswered: its answer lost, or the server's own fault after the write. */
+    const LOST = [
+      ["answer lost", "drop"],
+      ["server fault", "fault"],
+    ] as const;
     const SEEN_7 = row("seen", "2026-10-03T00:00:01.000Z", 7, null);
     const SEEN_9 = row("seen", "2026-10-03T00:00:02.000Z", 9, "Better on a second look.");
     const WATCHLIST = row("watchlist", "2026-10-02T00:00:00.000Z");
@@ -392,10 +424,10 @@ describe("sending", () => {
         let seq = 0;
         const seen = (rating: number, review: string | null) => row("seen", `2026-10-04T00:00:${String(++seq).padStart(2, "0")}.000Z`, rating, review);
         const stored = (review: string | null) => (review === null || review.trim() === "" ? null : review);
-        const respond = async (i: number, how: "answer" | "drop" | "release fails" = "answer") => {
+        const respond = async (i: number, how: "answer" | "drop" | "fault" | "release fails" = "answer") => {
           const { url, body } = sent[i];
           const b = body as { rating: number; review: string | null; writeId?: string; shown?: { rating: number; review: string | null } };
-          type Answer = { ok: true; outcome: { previous: TitleRecord | null; current: TitleRecord | null } } | { ok: false; error: string; stale?: true; current?: TitleRecord | null };
+          type Answer = { ok: true; outcome: { previous: TitleRecord | null; current: TitleRecord | null } } | { ok: false; error: string; stale?: true; retry?: true; current?: TitleRecord | null };
           let answer: Answer;
           if (url === path && b.writeId && claimed.has(b.writeId)) {
             // writeIdTaken: the first send's answer while the row is still its own, else a refusal.
@@ -409,7 +441,7 @@ describe("sending", () => {
           } else if (url === path) {
             // Refused by the guard: the claim is given back, unless that release fails (the route's outage answer).
             if (how === "release fails" && b.writeId) claimed.add(b.writeId);
-            answer = how === "release fails" ? { ok: false, error: "Couldn't save. Try again." } : { ok: false, error: "Already Seen.", stale: true, current: now };
+            answer = how === "release fails" ? FAULT : { ok: false, error: "Already Seen.", stale: true, current: now };
           } else if (now?.status === "seen" && b.shown?.rating === now.rating && b.shown.review === now.review) {
             const previous = now;
             if (b.rating !== now.rating || stored(b.review) !== now.review) {
@@ -421,6 +453,7 @@ describe("sending", () => {
             answer = { ok: false, error: "Changed.", stale: true, current: now };
           }
           if (how === "drop") return sent[i].drop();
+          if (how === "fault") return sent[i].answer(FAULT);
           return sent[i].answer(path === "/api/lists/seen" || url !== path ? toLists(answer) : answer);
         };
         return Object.assign(respond, {
@@ -442,14 +475,14 @@ describe("sending", () => {
         return a.outcome ?? a.value;
       };
 
-      test("the second Save, with the same rating, gets the first one's answer, and its Undo goes back to before the sheet", async () => {
+      test.each(LOST)("the second Save, with the same rating, gets the first one's answer, and its Undo goes back to before the sheet (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: path === "/api/lists/seen" ? 9110 : 9111 } as const;
+        const title = { mediaType: "movie", tmdbId: (path === "/api/lists/seen" ? 9110 : 9111) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const sheet = open(title);
         const first = sheet.save(7, "").send();
-        await core(0, "drop");
-        expect(await first).toBeNull();
+        await core(0, lost);
+        expect((await first)?.ok ?? false).toBe(false);
         const second = sheet.save(7, "").send();
         await core(1);
         expect(sent).toHaveLength(2);
@@ -458,13 +491,13 @@ describe("sending", () => {
         expect(outcome?.current).toMatchObject({ status: "seen", rating: 7 });
       });
 
-      test("the second Save, with another rating, is an edit of what the first left, and its Undo goes back to before the sheet", async () => {
+      test.each(LOST)("the second Save, with another rating, is an edit of what the first left, and its Undo goes back to before the sheet (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: path === "/api/lists/seen" ? 9112 : 9113 } as const;
+        const title = { mediaType: "movie", tmdbId: (path === "/api/lists/seen" ? 9112 : 9113) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const sheet = open(title);
         const first = sheet.save(7, "").send();
-        await core(0, "drop");
+        await core(0, lost);
         await first;
         const second = sheet.save(9, "Better on a second look.").send();
         await core(1);
@@ -476,12 +509,12 @@ describe("sending", () => {
         expect(outcome?.current).toMatchObject({ status: "seen", rating: 9, review: "Better on a second look." });
       });
 
-      test("a sheet opened again sends the unanswered Save's write id, so its Undo goes back to before the first sheet", async () => {
+      test.each(LOST)("a sheet opened again sends the unanswered Save's write id, so its Undo goes back to before the first sheet (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: path === "/api/lists/seen" ? 9116 : 9117 } as const;
+        const title = { mediaType: "movie", tmdbId: (path === "/api/lists/seen" ? 9116 : 9117) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const first = open(title).save(7, "").send();
-        await core(0, "drop");
+        await core(0, lost);
         await first;
         const again = open(title).save(7, "").send();
         expect((sent[1].body as { writeId: string }).writeId).toBe((sent[0].body as { writeId: string }).writeId);
@@ -490,13 +523,13 @@ describe("sending", () => {
         expect(outcomeOf(await again)?.previous).toEqual(opened);
       });
 
-      test("after a lost answer, Save again, and Undo, a new sheet on the title saves with a write id of its own", async () => {
+      test.each(LOST)("after a lost answer, Save again, and Undo, a new sheet on the title saves with a write id of its own (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: path === "/api/lists/seen" ? 9120 : 9121 } as const;
+        const title = { mediaType: "movie", tmdbId: (path === "/api/lists/seen" ? 9120 : 9121) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const sheet = open(title);
         const first = sheet.save(7, "").send();
-        await core(0, "drop");
+        await core(0, lost);
         await first;
         const second = sheet.save(7, "").send();
         await core(1);
@@ -511,12 +544,12 @@ describe("sending", () => {
         expect(outcome?.current).toMatchObject({ status: "seen", rating: 5 });
       });
 
-      test("a lost Save whose row another write has changed since: a new sheet's Save still saves", async () => {
+      test.each(LOST)("a lost Save whose row another write has changed since: a new sheet's Save still saves (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: path === "/api/lists/seen" ? 9122 : 9123 } as const;
+        const title = { mediaType: "movie", tmdbId: (path === "/api/lists/seen" ? 9122 : 9123) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const first = open(title).save(7, "").send();
-        await core(0, "drop");
+        await core(0, lost);
         await first;
         // The rating removed (or the title moved back) elsewhere on the page: the row is as it was, with no mark.
         core.write(opened);
@@ -529,7 +562,7 @@ describe("sending", () => {
         expect(outcome?.current).toMatchObject({ status: "seen", rating: 5 });
       });
 
-      test("a refused Save whose write id the server could not give back: the next Save takes a new one", async () => {
+      test("a refused Save whose write id the server could not give back: the next is refused, and the one after takes a new id", async () => {
         const sent = stubFetch();
         const title = { mediaType: "movie", tmdbId: path === "/api/lists/seen" ? 9124 : 9125 } as const;
         const core = fakeCore(sent);
@@ -538,28 +571,33 @@ describe("sending", () => {
         const first = sheet.save(7, "").send();
         await core(0, "release fails");
         expect((await first)?.ok).toBe(false);
-        // The title is allowed again (the other rating removed).
+        // The title is allowed again (the other rating removed). The fault may have followed a write, so the next Save
+        // names it, and only its refusal shows it did not.
         core.write(opened);
         const second = sheet.save(7, "").send();
-        await ticks();
-        expect((sent[1].body as { writeId: string }).writeId).not.toBe((sent[0].body as { writeId: string }).writeId);
         await core(1);
-        expect(outcomeOf(await second)?.current).toMatchObject({ status: "seen", rating: 7 });
+        expect((await second)?.ok).toBe(false);
+        expect(sent).toHaveLength(2);
+        const third = sheet.save(7, "").send();
+        await ticks();
+        expect((sent[2].body as { writeId: string }).writeId).not.toBe((sent[0].body as { writeId: string }).writeId);
+        await core(2);
+        expect(outcomeOf(await third)?.current).toMatchObject({ status: "seen", rating: 7 });
       });
 
-      test("a first Save that reaches core after a later one the hidden page sent ahead of it never writes over it", async () => {
+      test.each(LOST)("a first Save that reaches core after a later one the hidden page sent ahead of it never writes over it (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: path === "/api/lists/seen" ? 9114 : 9115 } as const;
+        const title = { mediaType: "movie", tmdbId: (path === "/api/lists/seen" ? 9114 : 9115) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const sheet = open(title);
         const first = sheet.save(7, "").send();
         const second = sheet.save(9, "").send();
         sendWaitingSaves();
         // The later Save lands first, and its answer is lost. The first gets the later one's answer, and stops there.
-        await core(1, "drop");
+        await core(1, lost);
         await core(0);
         expect(sent).toHaveLength(2);
-        expect(await second).toBeNull();
+        expect((await second)?.ok ?? false).toBe(false);
         const outcome = outcomeOf(await first);
         expect(outcome?.previous).toEqual(opened);
         expect(outcome?.current).toMatchObject({ rating: 9 });
@@ -578,7 +616,7 @@ describe("sending", () => {
         const claimed = new Set<string>();
         let seq = 0;
         const stored = (review: string | null) => (review === null || review.trim() === "" ? null : review);
-        return async (i: number, how: "answer" | "drop" = "answer") => {
+        return async (i: number, how: "answer" | "drop" | "fault" = "answer") => {
           const b = sent[i].body as { rating: number; review: string; shown: { rating: number; review: string | null }; writeId?: string };
           expect(sent[i].url).toBe("/api/lists/rating");
           const asShown = b.shown.rating === now.rating && b.shown.review === now.review;
@@ -600,19 +638,19 @@ describe("sending", () => {
           } else {
             answer = stale;
           }
-          return how === "drop" ? sent[i].drop() : sent[i].answer(answer);
+          return how === "drop" ? sent[i].drop() : sent[i].answer(how === "fault" ? FAULT : answer);
         };
       }
       const valueOf = (r: unknown) => (r as { value?: { previous: unknown; current: unknown } } | null)?.value;
 
-      test("the second Save, with another rating: its Undo goes back to the rating the sheet opened with", async () => {
+      test.each(LOST)("the second Save, with another rating: its Undo goes back to the rating the sheet opened with (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: 9130 } as const;
+        const title = { mediaType: "movie", tmdbId: (9130) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const sheet = editSheet(title, { rating: 5, review: "Fine." });
         const first = sheet.save(7, "Fine.").send();
-        await core(0, "drop");
-        expect(await first).toBeNull();
+        await core(0, lost);
+        expect((await first)?.ok ?? false).toBe(false);
         const second = sheet.save(9, "Fine.").send();
         await core(1);
         expect((sent[1].body as { writeId?: string }).writeId).toBe((sent[0].body as { writeId: string }).writeId);
@@ -622,13 +660,13 @@ describe("sending", () => {
         expect(valueOf(await second)?.current).toMatchObject({ rating: 9, review: "Fine." });
       });
 
-      test("the second Save, with the same rating, gets the first one's answer", async () => {
+      test.each(LOST)("the second Save, with the same rating, gets the first one's answer (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: 9131 } as const;
+        const title = { mediaType: "movie", tmdbId: (9131) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const sheet = editSheet(title, { rating: 5, review: "Fine." });
         const first = sheet.save(7, "Fine.").send();
-        await core(0, "drop");
+        await core(0, lost);
         await first;
         const second = sheet.save(7, "Fine.").send();
         await core(1);
@@ -637,13 +675,13 @@ describe("sending", () => {
         expect(valueOf(await second)?.current).toMatchObject({ rating: 7 });
       });
 
-      test("the second Save, back to the rating the sheet opened with, goes back to it, and so does its Undo", async () => {
+      test.each(LOST)("the second Save, back to the rating the sheet opened with, goes back to it, and so does its Undo (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: 9132 } as const;
+        const title = { mediaType: "movie", tmdbId: (9132) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const sheet = editSheet(title, { rating: 5, review: "Fine." });
         const first = sheet.save(7, "Fine.").send();
-        await core(0, "drop");
+        await core(0, lost);
         await first;
         const second = sheet.save(5, "Fine.").send();
         await core(1);
@@ -652,12 +690,12 @@ describe("sending", () => {
         expect(valueOf(await second)?.current).toMatchObject({ rating: 5, review: "Fine." });
       });
 
-      test("a sheet opened again with the rating it showed before sends the lost Save's write id, and its Undo goes back to that rating", async () => {
+      test.each(LOST)("a sheet opened again with the rating it showed before sends the lost Save's write id, and its Undo goes back to that rating (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: 9133 } as const;
+        const title = { mediaType: "movie", tmdbId: (9133) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const first = editSheet(title, { rating: 5, review: "Fine." }).save(7, "Fine.").send();
-        await core(0, "drop");
+        await core(0, lost);
         await first;
         const again = editSheet(title, { rating: 5, review: "Fine." }).save(9, "Fine.").send();
         await core(1);
@@ -667,19 +705,19 @@ describe("sending", () => {
         expect(valueOf(await again)?.current).toMatchObject({ rating: 9 });
       });
 
-      test("a sheet opened again on the row the lost Save left saves on its own id: its Undo goes back to that row, even after a lost answer of its own", async () => {
+      test.each(LOST)("a sheet opened again on the row the lost Save left saves on its own id: its Undo goes back to that row, even after a lost answer of its own (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: 9134 } as const;
+        const title = { mediaType: "movie", tmdbId: (9134) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const first = editSheet(title, { rating: 5, review: "Fine." }).save(7, "Fine.").send();
-        await core(0, "drop");
+        await core(0, lost);
         await first;
         const sheet = editSheet(title, { rating: 7, review: "Fine." });
-        const lost = sheet.save(9, "Fine.").send();
+        const lostSave = sheet.save(9, "Fine.").send();
         await ticks();
         expect((sent[1].body as { writeId: string }).writeId).not.toBe((sent[0].body as { writeId: string }).writeId);
-        await core(1, "drop");
-        await lost;
+        await core(1, lost);
+        await lostSave;
         const again = sheet.save(9, "Fine.").send();
         await core(2);
         expect(sent).toHaveLength(3);
@@ -687,24 +725,44 @@ describe("sending", () => {
         expect(valueOf(await again)?.current).toMatchObject({ rating: 9 });
       });
 
-      test("the edit after the first one's own answer, lost too: the next Save still goes back to the rating the sheet opened with", async () => {
+      test.each(LOST)("the edit after the first one's own answer, lost too: the next Save still goes back to the rating the sheet opened with (%s)", async (_how, lost) => {
         const sent = stubFetch();
-        const title = { mediaType: "movie", tmdbId: 9135 } as const;
+        const title = { mediaType: "movie", tmdbId: (9135) + (lost === "fault" ? 100 : 0) } as const;
         const core = fakeCore(sent);
         const sheet = editSheet(title, { rating: 5, review: "Fine." });
         const first = sheet.save(7, "Fine.").send();
-        await core(0, "drop");
+        await core(0, lost);
         await first;
         const second = sheet.save(8, "Fine.").send();
         await core(1);
         // The edit of the row at 7 lands, and its answer is lost.
-        await core(2, "drop");
-        expect(await second).toBeNull();
+        await core(2, lost);
+        expect((await second)?.ok ?? false).toBe(false);
         const third = sheet.save(9, "Fine.").send();
         for (let i = 3; i < 5 && sent.length > i; i++) await core(i);
         expect(valueOf(await third)?.previous).toEqual(OPENED);
         expect(valueOf(await third)?.current).toMatchObject({ rating: 9 });
       });
+    });
+
+    test("after a Save that faulted without landing and one that landed, another device's rating equal to the faulted one is not written over", async () => {
+      const sent = stubFetch();
+      const title = { mediaType: "movie", tmdbId: 9140 } as const;
+      const sheet = seenSheet(title);
+      const faulted = sheet.save(7, "").send();
+      await sent[0].answer(FAULT);
+      await faulted;
+      const SEEN_8 = row("seen", "2026-10-04T00:00:01.000Z", 8, null);
+      const landed = sheet.save(8, "").send();
+      await sent[1].answer({ ok: true, outcome: { previous: null, current: SEEN_8 } });
+      expect((await landed)?.ok).toBe(true);
+      // Another device sets 7. This page's Edit rating sheet is still open on 8.
+      const elsewhere = row("seen", "2026-10-04T00:00:02.000Z", 7, null);
+      const refusal = { ok: false as const, error: "Changed.", stale: true, current: elsewhere };
+      const edit = editSheet(title, { rating: 8, review: null }).save(9, "").send();
+      await sent[2].answer(refusal);
+      expect(sent).toHaveLength(3);
+      expect(await edit).toEqual(refusal);
     });
 
     test("isRowAsked: a Seen row with the rating asked and the review as core stores it", () => {

@@ -31,6 +31,7 @@ import type { ActionOutcome, DeckSortContext, TitleRecord, UndoInput } from "@/c
 import { readActionOutcome, readTitleRecordOrNull } from "@/core/library/wire";
 import { boundedSaves } from "@/core/bounded-saves";
 import { orderedSaves, type SendAgain } from "@/core/ordered-saves";
+import { mayHaveLanded, sendSortTap, type SortTap } from "@/core/sort-tap";
 import { formatTitleKey } from "@/core/title-id";
 import type { TitleId } from "@/core/types";
 import { newWriteId } from "@/core/write-id";
@@ -87,9 +88,11 @@ export interface TitleSave<R> {
 function save<R>(
   path: string,
   ref: TitleId,
-  body: unknown,
+  body: object,
   read: (answer: unknown) => R | undefined,
   again?: SendAgain<R | null> | "at_once",
+  /** Sends the body as a sort's tap, with its write id. The signature leaves the id out. */
+  asTap?: (send: (writeId: string) => Promise<R | null>) => Promise<R | null>,
 ): TitleSave<R> {
   const key = formatTitleKey(ref);
   return {
@@ -97,7 +100,8 @@ function save<R>(
     key,
     send() {
       hookPageExit();
-      const request = async () => read(await postSave(path, body)) ?? null;
+      const post = async (sent: object) => read(await postSave(path, sent)) ?? null;
+      const request = () => (asTap ? asTap((writeId) => post({ ...body, writeId })) : post(body));
       return again === "at_once" ? lane.sendAtOnce(key, request) : lane.send(key, request, again);
     },
   };
@@ -113,7 +117,9 @@ export function sameRow(a: TitleRecord | null, b: TitleRecord | null): boolean {
  * A title card's Pass, Skip, or Watchlist that a hidden page sent ahead of an older save still on its way is sent
  * once more when that one has ended (ordered-saves), so the last tap is the last to land. If the second send found
  * the first one's own row, nothing had landed on top of it, and the answer keeps the first's `previous`: Undo then
- * goes back to the row from before the tap, not to the tap's own.
+ * goes back to the row from before the tap, not to the tap's own. The second send names the tap's write id again
+ * (core's sendSortTap): if nothing landed on top, core answers with the first and writes nothing, and if something
+ * did, it refuses the id and the tap goes with a new one.
  */
 const SORT_AGAIN: SendAgain<DeckActionResult | null> = {
   landed: (first) => first?.ok === true,
@@ -172,9 +178,9 @@ export const deckUndoWrite = (title: TitleId, writeId: string): DeckSave =>
 /** Undo on Discover of Seen it, which sends the sort's answer. Seen it's Undo is offered only once that answer is in. */
 export const deckUndo = (title: TitleId, outcome: UndoInput): DeckSave =>
   save("/api/deck/undo", title, { title, outcome }, readDeckResult);
-/** Pass, Skip, or Watchlist on a title card. */
-export const cardSort = (kind: Exclude<SortKind, "seen">, title: TitleId): DeckSave =>
-  save("/api/title/sort", title, { kind, title }, readDeckResult, SORT_AGAIN);
+/** Pass, Skip, or Watchlist on a title card. `tap` holds its write id, the same when the button is tapped again (core's sort-tap.ts). */
+export const cardSort = (tap: SortTap<Exclude<SortKind, "seen">>, title: TitleId): DeckSave =>
+  save("/api/title/sort", title, { kind: tap.kind, title }, readDeckResult, SORT_AGAIN, (send) => sendSortTap(tap, send));
 /** Undo on a title card. */
 export const cardUndo = (title: TitleId, outcome: UndoInput): DeckSave =>
   save("/api/title/undo", title, { title, outcome }, readDeckResult);
@@ -200,7 +206,9 @@ export interface SheetSaves<R> {
 }
 
 /** A rating sheet's answer, whichever route gave it. */
-type SheetAnswer = { ok: true; outcome: ActionOutcome } | { ok: false; error: string; stale?: boolean; current?: TitleRecord | null };
+type SheetAnswer =
+  | { ok: true; outcome: ActionOutcome }
+  | { ok: false; error: string; stale?: boolean; retry?: boolean; current?: TitleRecord | null };
 
 interface SheetRequest {
   path: string;
@@ -228,7 +236,8 @@ export function isRowAsked(row: TitleRecord | null | undefined, asked: RatingRev
 }
 
 /**
- * What this page's rating sheets asked for each title, for every Save whose answer is not in yet, or never came. A
+ * What this page's rating sheets asked for each title, for every Save whose answer is not in yet, never came, or was
+ * the server's own fault, after which it may have landed (core's mayHaveLanded, "no answer" from here on). A
  * later Save refused because the title is Seen with exactly one of these was beaten by this page's own save, not by
  * a change made somewhere else. Each carries its sheet's write id while no Save sent with it has had an answer: a
  * sheet opened later on the title sends that id too.
@@ -298,12 +307,12 @@ function ratingSheet<R>(
     askedHere.set(key, [...earlier, asked]);
     const sentId = landed ? undefined : writeId;
     let answer = await post(landed ? editRequest(title, rating, review, landed) : first(rating, review, writeId));
-    if (sentId !== undefined && answer !== null) {
+    if (sentId !== undefined && !mayHaveLanded(answer)) {
       spend(sentId);
-      if (!answer.ok && sentId === inherited) {
+      if (!answer?.ok && sentId === inherited) {
         writeId = asked.writeId = newWriteId();
         answer = await post(first(rating, review, writeId));
-        if (answer !== null) spend(writeId);
+        if (!mayHaveLanded(answer)) spend(writeId);
       }
     }
     if (!landed && answer?.ok) {
@@ -314,7 +323,7 @@ function ratingSheet<R>(
         landed = { rating: row.rating, review: row.review };
         answer = await post(editRequest(title, rating, review, landed));
         // With no answer the edit may have landed or not: the next Save goes as `first` again, and core's answer says.
-        if (answer === null) landed = null;
+        if (mayHaveLanded(answer)) landed = null;
       }
     }
     if (!landed && answer && !answer.ok && answer.stale) {
@@ -323,9 +332,11 @@ function ratingSheet<R>(
         answer = await post(editRequest(title, rating, review, { rating: row.rating, review: row.review }));
       }
     }
-    // With no answer the save may still land, so what it asked for stays known. A refusal wrote nothing.
-    if (answer !== null) {
-      const left = (askedHere.get(key) ?? []).filter((a) => a !== asked);
+    // With no answer the save may still land, so what it asked for stays known. A refusal wrote nothing. A save that
+    // landed settles the ones before it too: the title's row is past them, so the same rating seen later is another
+    // device's. Only here, not in `spend`: until the follow-up edit above has its answer, they are still needed.
+    if (!mayHaveLanded(answer)) {
+      const left = (askedHere.get(key) ?? []).filter((a) => a !== asked && !(answer?.ok && earlier.includes(a)));
       if (left.length > 0) askedHere.set(key, left);
       else askedHere.delete(key);
     }

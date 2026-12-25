@@ -1,6 +1,6 @@
 // The server half of an Undo's `retry` flag (issue 211): only the server's own fault (a thrown error) sets it.
 // A core refusal, answered by its code, comes out the same on every try and never does. And the Discover sort's
-// write id (issue 338): passed to core, and a sort its Undo beat to the server answered as expected, not a failure.
+// write id (issue 338), and a title card sort's: passed to core, and a sort its Undo beat to the server answered as expected, not a failure.
 
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 
@@ -113,6 +113,16 @@ describe("an Undo's retry flag", () => {
       passAnswer = refuse(error);
       expect(await actions.sortDeckCardAction("pass", ref, undefined, "w-1")).not.toHaveProperty("retry");
     }
+  });
+});
+
+describe("a title card sort's write id", () => {
+  test("is passed to core, and a page from before it sends none and saves as it did", async () => {
+    passAnswer = async () => ({ ok: true, value: { previous: null, current: null } });
+    await actions.sortCardAction("pass", ref, "w-1");
+    expect(passOptions).toEqual({ shownOnNoList: false, deck: undefined, writeId: "w-1" });
+    await actions.sortCardAction("pass", ref);
+    expect(passOptions).toEqual({ shownOnNoList: false, deck: undefined });
   });
 });
 

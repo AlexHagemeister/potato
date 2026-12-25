@@ -76,7 +76,9 @@ function card(tmdbId: number): DeckPageCard {
   };
 }
 
-const CARDS = [101, 102, 103, 104, 105, 106, 107, 108].map(card);
+const dealCards = () => [101, 102, 103, 104, 105, 106, 107, 108].map(card);
+/** New objects for each test, as each page the app fetches has: the store keeps an unanswered sort by its card object. */
+let CARDS = dealCards();
 
 /** A row as it crosses JSON from the sort route: every date an ISO string. */
 function row(tmdbId: number, fields: Partial<Record<string, unknown>>) {
@@ -191,6 +193,7 @@ function answerSort(i: number, result: DeckActionResult | { ok: true; outcome: U
 let userSeq = 0;
 
 beforeEach(async () => {
+  CARDS = dealCards();
   undoCalls = [];
   sortRequests = [];
   seenBodies = [];

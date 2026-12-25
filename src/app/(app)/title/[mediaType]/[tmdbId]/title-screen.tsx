@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import type { Card, CardUserState } from "@/core/deck-service/types";
 import { cardUserState } from "@/core/deck-service/user-state";
 import type { ActionOutcome, TitleRecord } from "@/core/library/types";
+import { mayHaveLanded, sortTap, type SortTap } from "@/core/sort-tap";
 import { formatTitleKey, toTitleId } from "@/core/title-id";
 import type { TitleStatus } from "@/core/types";
 import { RatingSheet } from "../../../_components/rating-sheet";
@@ -339,8 +340,9 @@ export function TitleScreen({ card }: { card: Card }) {
   /**
    * What the card shows may not be what the server holds: a save ended with no answer after its wait ran out (it
    * may have landed), an older save's answer was passed over because a newer save had been made, or a refusal
-   * couldn't read where the title is now (showTrueState), or the read of a card brought back failed. Until a save
-   * lands or the title is read again, which is tried when the connection comes back and when the notice is dismissed.
+   * couldn't read where the title is now (showTrueState), a removal may have landed (removeSeen), or the read of a card
+   * brought back failed. Until a save lands or the title is read again, which is tried when the connection comes back
+   * and when the notice or the sheet is dismissed.
    */
   const unsure = useRef(false);
   /**
@@ -349,6 +351,8 @@ export function TitleScreen({ card }: { card: Card }) {
    * and no save confirmed), and the Undo last on offer at a tap, until a write lands.
    */
   const saved = useRef<{ state: CardUserState | null; toast: Toast | null }>({ state: opened, toast: null });
+  /** The last Pass, Skip, or Watchlist, while it may have landed: the same button tapped again is the same tap (core's sort-tap.ts). */
+  const lastTap = useRef<SortTap<Exclude<SortKind, "seen">> | null>(null);
   /** This card's own number, in the name its saves are waited on by (send). */
   const [scope] = useState(() => ++cards);
 
@@ -530,7 +534,10 @@ export function TitleScreen({ card }: { card: Card }) {
     setBusy(true);
     // A Seen title's card shows no sort buttons, and core refuses to move a Seen title (issue 43). A refusal
     // means the title was marked Seen elsewhere while this card was open.
-    const waited = await send(cardSort(kind, ref), (answer, latest, slow) => {
+    const tap = sortTap(lastTap.current, kind);
+    lastTap.current = tap;
+    const waited = await send(cardSort(tap, ref), (answer, latest, slow) => {
+      if (lastTap.current === tap && !mayHaveLanded(answer)) lastTap.current = null;
       // An older save's answer: the card already shows a newer tap, and that save's answer settles it.
       if (!latest) return;
       setBusy(false);
@@ -622,6 +629,8 @@ export function TitleScreen({ card }: { card: Card }) {
    */
   function removeSeen(shown: EditShown): Promise<string | null> {
     return sendFromSheet(ratingRemove(ref, shown.rating, shown.review), NO_ANSWER_REMOVE, (result, latest, slow) => {
+      // It may have landed: the title is read again (send), so the card doesn't go on showing a rating that is gone.
+      if (mayHaveLanded(result)) unsure.current = true;
       if (result === null) return slow ? NO_ANSWER_REMOVE : "Couldn't remove. Check your connection.";
       if (result.ok) {
         if (!latest) return null;
@@ -687,6 +696,12 @@ export function TitleScreen({ card }: { card: Card }) {
     setToast(null);
     // Not to be offered again by a later read.
     saved.current.toast = null;
+  }
+
+  function cancelSheet() {
+    setSheet(null);
+    // As when the notice is dismissed (below): the read that followed a failed removal may have failed too.
+    if (unsure.current) void readAgain(true);
   }
 
   function dismissNotice() {
@@ -765,7 +780,7 @@ export function TitleScreen({ card }: { card: Card }) {
           posterUrl={card.posterUrl}
           initialRating={sheet.mode === "edit" ? sheet.shown.rating : null}
           initialReview={sheet.mode === "edit" ? sheet.shown.review : null}
-          onCancel={() => setSheet(null)}
+          onCancel={cancelSheet}
           onSave={saveSeen}
           onEdit={() => sheetEdits.current++}
           note={<ReviewNote />}
