@@ -574,6 +574,8 @@ describe("fan-out helpers", () => {
       { mediaType: "tv" as const, tmdbId: 1396 },
     ];
     await client.lookupTitles(ids); // cold: fills the cache
+    // The batch read already said nothing is cached, so no title is read again.
+    expect(reads).toEqual({ get: 0, getMany: 1 });
     reads.get = 0;
     reads.getMany = 0;
     const warm = await client.lookupTitles(ids);
@@ -705,6 +707,26 @@ describe("fan-out helpers", () => {
     expect(calls.map((c) => c.path).sort()).toEqual(["/movie/603", "/tv/1396"]);
     expect(withProviders.map((c) => c.providerIds)).toEqual([[2528], [8]]);
     expect(Object.fromEntries(imdbIds)).toEqual({ "movie:603": "tt0133093", "tv:1396": "tt0903747" });
+  });
+
+  test("attachProviderIds reads the cache once for the whole batch", async () => {
+    const store = new MemoryCacheStore();
+    const reads = { get: 0, getMany: 0 };
+    const counting: CacheStore = {
+      get: (key) => (reads.get++, store.get(key)),
+      getMany: (keys, pick) => (reads.getMany++, store.getMany(keys, pick)),
+      set: (key, data, expiresAt) => store.set(key, data, expiresAt),
+    };
+    const { client, calls } = setup({ "/movie/603": json(matrixDetails), "/tv/1396": json(breakingBadDetails) }, counting);
+    const found = await client.lookupTitles([
+      { mediaType: "movie", tmdbId: 603 },
+      { mediaType: "tv", tmdbId: 1396 },
+    ]);
+    reads.getMany = 0;
+    const out = await client.attachProviderIds([...found.values()], "US");
+    expect(out.map((c) => c.providerIds)).toEqual([[2528], [8]]);
+    expect(reads).toEqual({ get: 0, getMany: 1 });
+    expect(calls).toHaveLength(2);
   });
 
   test("attachProviderIds serves expired providers when their refresh fails", async () => {

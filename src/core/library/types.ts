@@ -244,4 +244,11 @@ export interface ListPage {
   entries: ListEntry[];
   /** Pass back as `cursor` for the next page. Null on the last page. */
   nextCursor: string | null;
+  /**
+   * How many rows the list holds from its top through this page. Set when the filters or the sort read looked-up
+   * details, which can differ between two page reads (a lookup that failed on one, the daily IMDb refresh) and move
+   * a row to before the cursor. A reader holding fewer rows after adding the page missed one, and reads again from
+   * the top.
+   */
+  through?: number;
 }

@@ -346,7 +346,8 @@ export function decodeCursor(cursor: unknown): CursorKey | null {
 /**
  * Sorts the rows and returns one page, starting strictly after the cursor.
  * The cursor holds sort values, not an offset, so a row added or removed
- * between pages neither repeats nor skips the rows around it.
+ * between pages neither repeats nor skips the rows around it. `through` counts
+ * the rows from the list's top to this page's end.
  */
 export function pageRows(
   rows: readonly TitleRecord[],
@@ -355,17 +356,18 @@ export function pageRows(
   limit: number,
   /** The whole list's details, which the IMDb, year, and title sorts read. A row missing from it sorts last. */
   details: ReadonlyMap<string, Candidate> | null = null,
-): { rows: TitleRecord[]; nextCursor: string | null } {
+): { rows: TitleRecord[]; nextCursor: string | null; through: number } {
   const keyed = rows.map((row) => ({ row, key: sortKey(row, sort, details?.get(formatTitleKey(row))) }));
   keyed.sort((a, b) => compareKeys(a.key, b.key, sort));
   const start = cursor ? keyed.findIndex((k) => compareKeys(k.key, cursor.values, sort) > 0) : 0;
-  if (start === -1) return { rows: [], nextCursor: null };
+  if (start === -1) return { rows: [], nextCursor: null, through: keyed.length };
   const page = keyed.slice(start, start + limit);
   const hasMore = start + limit < keyed.length;
   const last = page[page.length - 1];
   return {
     rows: page.map((k) => k.row),
     nextCursor: hasMore && last ? encodeCursor({ sort, values: last.key }) : null,
+    through: start + page.length,
   };
 }
 

@@ -211,7 +211,8 @@ export async function getTopRatedSeen(
  * user with no services gets an empty page with no lookup. The lookup runs once per call, over
  * the whole list when a filter needs it, or over the page's titles otherwise.
  * With a metadata filter, each page looks up the whole list again. That relies
- * on the TMDB module's cache to keep repeat lookups cheap.
+ * on the TMDB module's cache to keep repeat lookups cheap. Two lookups can still
+ * differ, so such a page also says how many rows it reaches through (ListPage).
  *
  * The IMDb, year, and title sorts read the same metadata, so they also look up
  * the whole list, in the same one lookup as any filter. The IMDb sort asks the
@@ -270,5 +271,10 @@ export async function getList(
   if (!details && lookup && page.rows.length > 0) {
     details = await lookup(page.rows.map(({ mediaType, tmdbId }) => ({ mediaType, tmdbId })));
   }
-  return ok({ status: query.value.status, entries: withDetails(page.rows, details), nextCursor: page.nextCursor });
+  return ok({
+    status: query.value.status,
+    entries: withDetails(page.rows, details),
+    nextCursor: page.nextCursor,
+    ...(needsDetails && { through: page.through }),
+  });
 }
