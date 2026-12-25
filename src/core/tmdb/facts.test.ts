@@ -191,6 +191,17 @@ describe("titleFacts", () => {
     expect(calls).toHaveLength(2);
   });
 
+  test("when the notes can't be read in one go, the upkeep asks TMDB and reads none one at a time", async () => {
+    const { client, calls, cache } = setup({ "/movie/1": notFound, "/movie/2": notFound });
+    let single = 0;
+    cache.getMany = () => Promise.reject(new Error("db down"));
+    cache.get = async () => (single++, null);
+    const ids = [1, 2].map((tmdbId) => ({ mediaType: "movie" as const, tmdbId }));
+    await quietly(() => client.refreshTitleFacts(ids, WIDE));
+    expect(calls).toHaveLength(2);
+    expect(single).toBe(0);
+  });
+
   test("refreshTitleFacts fetches again whatever is stored", async () => {
     const { client, calls } = setup({ "/movie/603": json(movieRaw(603)) });
     const id = [{ mediaType: "movie" as const, tmdbId: 603 }];
