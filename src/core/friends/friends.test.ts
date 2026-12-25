@@ -2,11 +2,12 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { friendProfiles, friendships, profilePhotos, usernames, users } from "@/db/schema";
+import { friendProfiles, friendships, profilePhotos, titleStatus, usernames, users } from "@/db/schema";
 import { emptyDatabase } from "@/db/test-database";
 import type { NotificationEvent } from "../notifications/rule";
 import { createFriends, friendEvent, type FriendStore, type PairRow, type Person } from "./friends";
-import { createPostgresFriendStore } from "./postgres";
+import { createFriendsOnTitles } from "./on-title";
+import { createPostgresFriendRatingStore, createPostgresFriendStore } from "./postgres";
 import { RECENT_FRIENDS_MAX } from "./rule";
 
 // The rules run on the real store (postgres.ts) and a real Postgres in this process (src/db/test-database.ts), since
@@ -127,6 +128,12 @@ describe("search", () => {
     expect(names(await friends.searchPeople("a", "c_sey"))).toEqual([]);
     expect(names(await friends.searchPeople("a", "bla%"))).toEqual([]);
   });
+  test("the store returns no more people than asked for", async () => {
+    const { db } = await setup();
+    // Asked directly: core cuts the answer to SEARCH_MAX_RESULTS again.
+    const found = await createPostgresFriendStore(() => db).search("b", { text: "alex", exactUsername: "alex", usernameLike: true }, 1);
+    expect(found.map((p) => p.username)).toEqual(["alex"]);
+  });
   test("shows each person's relation to you", async () => {
     const { friends } = await setup();
     await friends.act("a", to("potato_lord"), "send");
@@ -195,6 +202,9 @@ describe("requests", () => {
     expect(await friends.act("a", to("potato_lord"), "cancel")).toEqual({ ok: true, value: "none" });
     // Withdrawn: nobody sees anything.
     expect(await statuses(db)).toEqual(["withdrawn"]);
+    // Nor can either read the other's lists.
+    expect((await friends.findFriend("a", "potato_lord")).ok).toBe(false);
+    expect((await friends.findFriend("b", "alex")).ok).toBe(false);
     const a = await friends.getFriends("a");
     expect(a.ok && [a.value.incoming, a.value.outgoing, a.value.friends]).toEqual([[], [], []]);
     const b = await friends.getFriends("b");
@@ -250,6 +260,25 @@ describe("requests", () => {
     // Sending to a friend keeps you friends.
     await friends.act("b", to("alex"), "accept");
     expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "friends" });
+  });
+  test("a request is answered only by the one who got it, and only while it waits", async () => {
+    const { friends, db } = await setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("a", to("potato_lord"), "decline");
+    expect(await statuses(db)).toEqual(["pending"]);
+    await friends.act("b", to("alex"), "decline");
+    // Once declined, the one who declined can neither accept it nor take it back.
+    for (const action of ["accept", "cancel"] as const) {
+      await friends.act("b", to("alex"), action);
+      expect(await statuses(db)).toEqual(["declined"]);
+    }
+  });
+  test("declining a friend changes nothing", async () => {
+    const { friends, db } = await setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "accept");
+    await friends.act("b", to("alex"), "decline");
+    expect(await statuses(db)).toEqual(["friends"]);
   });
   test("nobody, yourself, or a malformed target is person_not_found", async () => {
     const { friends } = await setup();
@@ -445,6 +474,20 @@ describe("the strip of newest friends (issue 227)", () => {
     expect(o.friends).toHaveLength(8);
     for (const p of o.recent) expect(o.friends).toContainEqual(p);
   });
+  test.each(["accept", "send"] as const)("a friendship is as new as the %s that made it, not the request", async (answer) => {
+    const { friends, db } = await crowd(2);
+    const me = { username: "me_myself", key: keyFor("me") };
+    for (const id of ["p0", "p1"]) {
+      await friends.act(id, me, "send");
+      await minutePasses(db);
+    }
+    // Answered in the other order.
+    for (const i of [1, 0]) {
+      await friends.act("me", { username: `pal_${i}`, key: keyFor(`p${i}`) }, answer);
+      await minutePasses(db);
+    }
+    expect((await recentOf(friends)).recent.map((p) => p.username)).toEqual(["pal_0", "pal_1"]);
+  });
   test("friendships made in the same moment go by name, the same on every read", async () => {
     const { friends, befriend, db } = await crowd(3);
     for (const i of [0, 1, 2]) await befriend(i);
@@ -584,6 +627,25 @@ describe("findByLink (a shared link, issue 226)", () => {
   test("you need a username of your own, as for a search", async () => {
     const { friends } = await setup();
     expect(await friends.findByLink("e", "alex")).toEqual({ ok: false, error: { code: "username_required" } });
+  });
+});
+
+describe("a friend's review on a title (issue 229)", () => {
+  test("a private review's text is never returned, a friends one is, and the rating shows either way", async () => {
+    const { db, friends } = await setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "accept");
+    const seen = { userId: "b", mediaType: "movie", status: "seen", rating: 9 } as const;
+    await db.insert(titleStatus).values([
+      { ...seen, tmdbId: 603, review: "Just for me.", reviewVisibility: "private" },
+      { ...seen, tmdbId: 604, review: "For friends.", reviewVisibility: "friends" },
+    ]);
+    const { getFriendsOnTitles } = createFriendsOnTitles({ store: createPostgresFriendRatingStore(() => db) });
+    const got = await getFriendsOnTitles("a", [603, 604].map((tmdbId) => ({ mediaType: "movie", tmdbId })));
+    expect(got.ok && got.value.map((t) => [t.tmdbId, ...t.friends.map((f) => [f.username, f.rating, f.review])])).toEqual([
+      [603, ["potato_lord", 9, null]],
+      [604, ["potato_lord", 9, "For friends."]],
+    ]);
   });
 });
 

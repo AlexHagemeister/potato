@@ -276,14 +276,14 @@ export const postgresFriendStore = createPostgresFriendStore(getDb);
  * private one's text never leaves the database. The friend's id is used for
  * the join and not selected.
  */
-export const postgresFriendRatingStore: FriendRatingStore = {
+export const createPostgresFriendRatingStore = (db: () => Db): FriendRatingStore => ({
   async ratingsOnTitles(userId, refs) {
     if (refs.length === 0) return [];
     const titles = sql.join(
       refs.map((r) => sql`(${r.mediaType}, ${r.tmdbId}::int)`),
       sql`, `,
     );
-    const result = await getDb().execute(sql`
+    const result = await db().execute(sql`
       select ts.media_type, ts.tmdb_id, fr.username, fr.name, fr.photo, ts.rating,
              case when ts.review_visibility = 'friends' then ts.review end as review
       from (${friendsOf(userId)}) fr
@@ -310,7 +310,9 @@ export const postgresFriendRatingStore: FriendRatingStore = {
       review: r.review,
     }));
   },
-};
+});
+
+export const postgresFriendRatingStore = createPostgresFriendRatingStore(getDb);
 
 /**
  * The store behind Watch together (together.ts, issue 285). One statement: the user's friends (friendsOf), joined to

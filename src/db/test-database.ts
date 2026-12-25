@@ -4,8 +4,8 @@
 // too, where there is no database (issue 249).
 //
 // It can't reach a real database: it opens no connection, takes no URL, and
-// reads no environment variable or env file. Tests only: nothing the app runs
-// imports it, and PGlite is a dev dependency.
+// reads no environment variable or env file. Tests only: a lint rule
+// refuses an import from any other file, and PGlite is a dev dependency.
 //
 // What it can't show: two statements at the same moment. It is one connection,
 // so they run one after the other. The scripts/*-integration.ts checks on

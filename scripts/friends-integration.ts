@@ -124,11 +124,11 @@ try {
   assert.ok(!(await found(A.id, `${tag} alpha`)).length, "the old Google name no longer matches");
   check("search matches name word starts and username starts in any case, and skips self and no username");
 
-  // 3b. A word can start after a hyphen or a bracket.
-  await friends.setDisplayName(C.id, `${tag}-Charlie (Chazz)`);
-  assert.deepEqual(await found(A.id, "CHARLIE"), [handle("c")]);
-  assert.deepEqual(await found(A.id, "chazz"), [handle("c")]);
-  assert.deepEqual(await found(A.id, "harlie"), []);
+  // 3b. A word can start after a hyphen or a bracket. Each word carries the run id, so another run's users never match.
+  await friends.setDisplayName(C.id, `${tag}-Char${runId} (Chaz${runId})`);
+  assert.deepEqual(await found(A.id, `CHAR${runId.toUpperCase()}`), [handle("c")]);
+  assert.deepEqual(await found(A.id, `chaz${runId}`), [handle("c")]);
+  assert.deepEqual(await found(A.id, `har${runId}`), []);
   await friends.setDisplayName(C.id, null);
   check("a name word can start after a hyphen or bracket, and only at a word start");
 
