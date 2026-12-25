@@ -17,8 +17,9 @@ import { ensureUserSettings } from "@/core/settings/user-settings";
  * True on a Vercel preview, where nobody is ever signed in (issue 320).
  * Previews share the production database, so they have no auth secret, and
  * this holds even if one is set there by mistake. A preview reads as signed
- * out and its auth endpoints answer 404. It matches the one value and nothing
- * looser: production, a local run, and CI without a secret still throw below.
+ * out, its auth endpoints answer 404, and the nightly job's route refuses. It
+ * matches the one value and nothing looser: production, a local run, and CI
+ * without a secret still throw below.
  */
 export function isPreviewDeployment(): boolean {
   return process.env.VERCEL_ENV === "preview";
