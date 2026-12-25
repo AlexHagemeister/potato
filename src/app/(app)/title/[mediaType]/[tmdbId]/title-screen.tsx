@@ -219,16 +219,16 @@ function listsMissed(key: string) {
 }
 
 /**
- * Titles whose card saw a write land, by title key, with the row the write left (undefined when a refusal couldn't
- * read it): a card for the title that the router brings back from its copy starts from that row and reads it again
- * to confirm (issue 265). A card kept for Back (or the browser's Forward) mounts from the router's copy, which holds the title as it
- * was when that copy was read, older than the write. The card that left doesn't refresh the router to fix that: a
+ * Titles whose card saw a write land, or couldn't tell whether one did, by title key, with the status the card last
+ * knew the server to hold: a card for the title that the router brings back from its copy starts from that and reads
+ * the row again to confirm (issue 265). A card kept for Back (or the browser's Forward) mounts from the router's copy,
+ * which holds the title as it was when that copy was read, older than the write. The card that left doesn't refresh the router to fix that: a
  * refresh also empties the router's cache of every screen kept for Back, and with no connection the next Back then
  * lands on the browser's own offline page (issues 198, 265, 269). Each kept screen reads for itself instead: a card
  * here, Lists when marked stale (lists/shown.ts), Search and a "You might also like" row when a write settles
  * (library-changes), Discover's deck when it comes back.
  */
-const readOnReturn = new Map<string, TitleRecord | null | undefined>();
+const readOnReturn = new Map<string, CardUserState | null>();
 
 /**
  * The cards already shown on this page, by the server render's own object. The router hands Back and Forward the
@@ -244,7 +244,7 @@ export function TitleScreen({ card }: { card: Card }) {
   const [restored] = useState(() => cardsShown.has(card));
   const [opened] = useState<CardUserState | null>(() => {
     const kept = readOnReturn.get(formatTitleKey(ref));
-    return restored && kept !== undefined ? cardUserState(ref, kept, new Date()) : card.userState;
+    return restored && kept !== undefined ? kept : card.userState;
   });
   useEffect(() => {
     cardsShown.add(card);
@@ -274,6 +274,13 @@ export function TitleScreen({ card }: { card: Card }) {
   }, []);
 
   /**
+   * What a failed tap rolls back to: the title as the server last held it, as far as this card knows (rowKnown, or
+   * taken at a tap made while no save is unanswered and nothing is unsure, so never a status that a tap only showed
+   * and no save confirmed), and the Undo last on offer at a tap, until a write lands.
+   */
+  const saved = useRef<{ state: CardUserState | null; toast: Toast | null }>({ state: opened, toast: null });
+
+  /**
    * A write landed, or a refusal read where the title is now: `record` is the title's row as the server holds it.
    * The Lists rows kept for Back take it at once (issues 93 and 110), whether or not this card is still on screen, so
    * Back to Lists shows the title where it is now, and an Edit tapped there opens on what this card saved. A title
@@ -286,18 +293,18 @@ export function TitleScreen({ card }: { card: Card }) {
     // A "You might also like" row on screen, and Search, read again when the write's mark is finished (write), which
     // notes the change: the row drops this title if it is now on a list, and Search shows its new status.
     if (!applyTitleChange(ref, record)) listsMissed(titleKey);
-    readOnReturn.set(titleKey, record);
+    readOnReturn.set(titleKey, cardUserState(ref, record, new Date()));
     rowKnown(record);
   }
 
   /**
    * The title may have changed, and nothing says to what. The write's finish notes the change (write), so Search reads
    * the title again. Lists, which can't tell where the title is either, is marked to, and so is the next card for
-   * this title (readOnReturn).
+   * this title (readOnReturn), which shows the last status known here until its read answers.
    */
   function missed() {
     listsMissed(titleKey);
-    readOnReturn.set(titleKey, undefined);
+    readOnReturn.set(titleKey, saved.current.state);
   }
 
   useEffect(() => {
@@ -344,12 +351,6 @@ export function TitleScreen({ card }: { card: Card }) {
    * which is tried when the connection comes back and when the notice or the sheet is dismissed.
    */
   const unsure = useRef(false);
-  /**
-   * What a failed tap rolls back to: the title as the server last held it, as far as this card knows (rowKnown, or
-   * taken at a tap made while no save is unanswered and nothing is unsure, so never a status that a tap only showed
-   * and no save confirmed), and the Undo last on offer at a tap, until a write lands.
-   */
-  const saved = useRef<{ state: CardUserState | null; toast: Toast | null }>({ state: opened, toast: null });
   /**
    * The last Pass, Skip, or Watchlist, while it may have landed: the same button tapped again is the same tap (core's
    * sort-tap.ts). Its button can be tapped again even once the card shows that it landed, since that brings its Undo.
