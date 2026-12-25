@@ -301,6 +301,31 @@ try {
   }
   check("a returned Skip sorted again logs a second row, and its Undo deletes only that one");
 
+  // 9b. A stale Discover card's tap over a Skip made elsewhere that isn't due back (issue 99): the same, by outcome
+  //     and by write id. Skip over Skip included.
+  {
+    for (const [i, sort] of [library.passTitle, library.watchlistTitle, library.skipTitle].entries()) {
+      for (const byId of [false, true]) {
+        const ref = title();
+        const earlier = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        must(await library.skipTitle(U.id, ref, { ...deckCard(), now: earlier }));
+        const skipped = await rowOf(U.id, ref);
+        const writeId = `over-skip-${i}-${ref.tmdbId}`;
+        const out = must(await sort(U.id, ref, { ...deckCard(BLEND_POPULAR), ...(byId ? { writeId } : {}) }));
+        assert.deepEqual(
+          (await eventsOf(U.id, ref)).map((e) => e.status),
+          ["skipped", out.current!.status],
+        );
+        must(byId ? await library.undoWrite(U.id, ref, writeId) : await library.restoreTitleState(U.id, ref, out));
+        const left = await eventsOf(U.id, ref);
+        assert.equal(left.length, 1);
+        assert.equal(left[0].sortedAt.getTime(), earlier.getTime());
+        assert.deepEqual(await rowOf(U.id, ref), skipped);
+      }
+    }
+  }
+  check("a stale card's tap over a Skip not due back logs a second row, and its Undo deletes only that one and puts the Skip back");
+
   // 10. Undoing a Lists action on a title the deck sorted keeps the deck's row. So does removing it from a list.
   {
     const ref = title();

@@ -48,6 +48,7 @@ export type DeckActionResult =
    * `retry` marks an Undo that the server's own fault (a thrown error, never an answered core error) stopped with
    * nothing written: it can be offered again (core's undoAfterFailedUndo, issue 211). Core's refusals are decided by their code
    * (invalid_snapshot, invalid_title, invalid_move, ...), come out the same on every try, and never carry it.
+   * On a save it marks the same fault, after which the save may have landed or not: the deck reads it as no answer.
    * `undone` marks a Discover sort that reached the server after its own Undo (core's write_undone, issue 338): it
    * wrote nothing, as the user asked. Expected, not a failure: the screen shows nothing for it.
    */
@@ -65,8 +66,9 @@ const STALE_SORT: Record<Exclude<SortKind, "seen">, string> = {
 const STALE_SEEN_TYPED = `${STALE_SEEN} ${COPY_REVIEW}`;
 
 /**
- * A Discover card's tap refused because the title was put on a list, or skipped, elsewhere while the card was on
- * screen (issue 83). The notice says where it is. A Seen title keeps the button's own message above.
+ * A Discover card's tap refused because the title was put on a list elsewhere while the card was on screen (issue
+ * 83). The notice says where it is. A Seen title keeps the button's own message above. "Skipped" is only for a tap
+ * that landed and is sent again after a Skip elsewhere replaced it: a new tap goes over a Skip (issue 99).
  */
 const ALREADY_ON: Record<Exclude<TitleStatus, "seen">, string> = {
   watchlist: "Already on your Watchlist.",
@@ -78,7 +80,7 @@ const SIGNED_OUT = "You're signed out. Sign in again to save.";
 
 /**
  * A Discover card's tap refused because the title changed again while the tap was saving: core's not_found from
- * a guard that locked a row which was gone, or showable again, by the time it looked (issue 100). Nothing was
+ * a guard that locked a row on a list, which was on none by the time it looked (issue 100). Nothing was
  * saved and the title is on no list, so the card comes back and the tap can be made again.
  */
 const CHANGED_MEANWHILE = "Couldn't save: this title changed just now. Try again.";
@@ -133,7 +135,7 @@ interface UndoRefusal {
 
 /**
  * Runs one write as the signed-in user. For a card write, core's wrong_state means the card was stale: the title
- * is Seen already, or, for a Discover card, on any list or skipped (issue 83). `card.stale` words it, and the
+ * is Seen already, or, for a Discover card, on any list (issue 83). `card.stale` words it, and the
  * result can carry the title's row as it is now. Undo passes no `card` but `undoOf`: its wrong_state, stale_value,
  * or not_found means its own compare-and-set refused because the title changed since, which is stale too.
  */
@@ -176,7 +178,7 @@ async function run(
     return { ok: false, error: messageFor(result.error, undo) };
   } catch (err) {
     console.error("deck action failed:", err);
-    return undo ? { ok: false, error: UNDO_TRY_AGAIN, retry: true } : { ok: false, error: "Couldn't save. Try again." };
+    return { ok: false, error: undo ? UNDO_TRY_AGAIN : "Couldn't save. Try again.", retry: true };
   }
 }
 
@@ -222,8 +224,8 @@ export async function sortCardAction(kind: Exclude<SortKind, "seen">, ref: Title
 
 /**
  * Pass, Skip, or Watchlist on a Discover card, which always shows its title on no list. If the title was put on a
- * list, or skipped, elsewhere while the card was on screen, core leaves it where it is (Alex's ruling on issue
- * 83: the earlier choice wins), and the notice says where it is.
+ * list elsewhere while the card was on screen, core leaves it where it is (Alex's ruling on issue 83: the earlier
+ * choice wins), and the notice says where it is. Over a Skip made elsewhere, this later tap wins (issue 99).
  *
  * `deck` is the deck the card was dealt from (its mode and pool), which core logs the sort with (issue 284). Core
  * checks it. A client from before it sends none, and the sort saves as before with nothing logged.
