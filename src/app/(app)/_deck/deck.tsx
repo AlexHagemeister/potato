@@ -275,10 +275,10 @@ export function Deck({
       */}
       <div data-slot="deck-controls" className="mb-3 flex h-11 items-center justify-between gap-2">
         {/* Hidden, it stays in the row but takes no width: leaving the flow and coming back as a notice shows would make WebKit lose the card's place (issue 61). */}
-        <h1 className={toast ? "sr-only static! -mr-2!" : "text-lg font-semibold"}>Discover</h1>
+        <h1 className={toast ? "sr-only static! -mr-2! shrink-0" : "text-lg font-semibold"}>Discover</h1>
         {toast && <UndoPill message={toast.message} onUndo={() => void undoLastSort()} />}
-        {/* `relative`: the mode menu opens against this group, right-aligned with Filters at the screen's margin. */}
-        <div className={`relative flex shrink-0 items-center gap-2 ${ready ? "" : "invisible"}`}>
+        {/* `relative`: the mode menu opens against this group, right-aligned with Filters at the screen's margin. `ml-auto`: the hidden heading above must not push the toast off the left margin. */}
+        <div className={`relative ml-auto flex shrink-0 items-center gap-2 ${ready ? "" : "invisible"}`}>
           {!toast && <ModePicker value={choice.mode} onChange={(mode) => chooseDeck({ ...choice, mode })} />}
           <FilterControl
             compact
