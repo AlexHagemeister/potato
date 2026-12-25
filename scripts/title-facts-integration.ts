@@ -1,5 +1,5 @@
-// Integration checks for the title_facts table (issue 284) and the reads the For You ranker makes, against the real
-// tables.
+// Integration checks for the title_facts table (issue 284), the reads the For You ranker makes, and the listed titles
+// the nightly details warm-up reads (issue 206, src/core/lists/warm-details.ts), against the real tables.
 //
 // Runs only against potato_dev, never production:
 //   bun run test:db:title-facts
