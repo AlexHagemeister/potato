@@ -336,6 +336,11 @@ function desc(a: number, b: number): number {
   return a > b ? -1 : a < b ? 1 : 0;
 }
 
+/** True for a pool gated on vote counts (gatePool). Without IMDb's numbers its gate falls back to TMDB's. */
+export function gatesOnVotes(pool: PoolName): boolean {
+  return pool === "top_rated" || pool === "deep_cuts";
+}
+
 /**
  * A pool's own gate: top rated needs enough votes, and a deep cut sits in the
  * band below that with a good score. Popular and "for you" take every title

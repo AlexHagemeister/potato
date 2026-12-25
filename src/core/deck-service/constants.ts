@@ -81,10 +81,10 @@ export const DETAILS_CONCURRENCY = 8;
  * When a page's details lookups count as a TMDB outage: at least this many
  * failed, and they are most of the page's lookups. getDeck then throws and the
  * cursor stays put (in a later take round it deals the cards already found, and
- * the cursor stays where that round began). Fewer failures skip just those titles, so one title TMDB
- * always fails on cannot block the deck. The floor also means a page of one or
- * two titles skips them even in an outage, which only happens at the end of a
- * narrow deck. Under "on my services" the same rule counts a title whose
+ * the cursor stays where that round began). On a page of one or two titles, most of
+ * them failing is an outage only when TMDB does not answer one small question
+ * either (outageCheck, issue 36). Other failures skip just those titles, so one
+ * title TMDB always fails on cannot block the deck. Under "on my services" the same rule counts a title whose
  * availability is unknown (its providers lookup failed) as a failure, since
  * the filter has to leave it out (issue 104).
  */

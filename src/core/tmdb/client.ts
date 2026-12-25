@@ -12,6 +12,7 @@ import {
   DETAILS_WARM_EXPIRED_MS,
   DISCOVER_VOTE_FLOORS,
   FACTS_MAX_AGE_MS,
+  TMDB_ANSWERING_TIMEOUT_MS,
   TMDB_CACHE_VERSION,
   TMDB_FANOUT_CONCURRENCY,
   TMDB_LANGUAGE,
@@ -21,7 +22,7 @@ import {
 } from "./constants";
 import { compactFacts, discoverByPath, discoverResults, factsPath, personCreditsPath, personCreditsResults, type StoredFacts, queryKey } from "./facts";
 import { MemoryTitleFactsStore, type TitleFactsStore } from "./facts-store";
-import { buildPath, tmdbGet, type FetchFn, type Params, type SleepFn } from "./http";
+import { buildPath, isPermanentTmdbFailure, tmdbGet, TmdbError, type FetchFn, type Params, type SleepFn } from "./http";
 import {
   normalizeDetailsCore,
   normalizeListProvider,
@@ -202,6 +203,20 @@ export function createTmdbClient(options: TmdbClientOptions) {
     const value = map(raw);
     await writeCache(key, value, ttlMs);
     return value;
+  }
+
+  /**
+   * Whether TMDB answers at all: one small uncached request, tried once. The deck asks it to tell an outage from a
+   * title TMDB always fails on (issue 36). A 429 is an answer (TMDB is up and slowing us down). A 401 or 403 is not:
+   * it is about our token, so every other request fails too.
+   */
+  async function isAnswering(): Promise<boolean> {
+    try {
+      await tmdbGet({ ...http, maxRetries: 0, timeoutMs: TMDB_ANSWERING_TIMEOUT_MS }, "/configuration");
+      return true;
+    } catch (err) {
+      return isPermanentTmdbFailure(err) || (err instanceof TmdbError && err.status === 429);
+    }
   }
 
   const titlePath = (id: TitleId) => {
@@ -829,6 +844,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
   }
 
   return {
+    isAnswering,
     titleFacts,
     refreshTitleFacts,
     recommendationLists,

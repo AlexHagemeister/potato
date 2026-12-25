@@ -248,6 +248,19 @@ describe("HTTP 429 and errors", () => {
     expect(isPermanentTmdbFailure(new Error("x"))).toBe(false);
   });
 
+  test("isAnswering: any answer but a server error or a refused token counts, asked once and never cached (issue 36)", async () => {
+    const ask = async (route: Parameters<typeof setup>[0][string]) => {
+      const { client, calls, sleeps } = setup({ "/configuration": route });
+      const answers = [await client.isAnswering(), await client.isAnswering()];
+      expect(calls).toHaveLength(2);
+      expect(sleeps).toEqual([]);
+      expect(answers[0]).toBe(answers[1]);
+      return answers[0];
+    };
+    for (const up of [json({}), notFound, status(429, { "retry-after": "2" }), status(400)]) expect(await ask(up)).toBe(true);
+    for (const down of [status(500), status(503), status(401), timeout, reset]) expect(await ask(down)).toBe(false);
+  });
+
   test("honors Retry-After, then succeeds", async () => {
     const { client, calls, sleeps } = setup({
       "/movie/603": [status(429, { "retry-after": "2" }), json(matrixDetails)],

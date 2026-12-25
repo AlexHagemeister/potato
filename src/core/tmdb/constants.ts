@@ -84,6 +84,8 @@ export const TMDB_REQUEST_DEADLINE_MS = 3500;
  * retry. Never longer than the time left before the deadline.
  */
 export const TMDB_REQUEST_TIMEOUT_MS = 2000;
+/** isAnswering's one attempt gives up after this long. Short, since a deck page waits on it after its lookups failed. */
+export const TMDB_ANSWERING_TIMEOUT_MS = 1500;
 /** A retry starts only if at least this long is left before the deadline once its wait is over. */
 export const TMDB_MIN_ATTEMPT_MS = 1000;
 /** Retries after an HTTP 429 or 5xx response, a network error, or a timeout. The deadline usually ends retrying first. */
