@@ -262,7 +262,7 @@ describe("pageRows", () => {
   });
 
   test("an empty list is one empty page", () => {
-    expect(pageRows([], "updated_desc", null, 10)).toEqual({ rows: [], nextCursor: null });
+    expect(pageRows([], "updated_desc", null, 10)).toEqual({ rows: [], nextCursor: null, through: 0 });
   });
 });
 
@@ -345,6 +345,28 @@ describe("the IMDb, year, and title sorts", () => {
           expect(cursor?.sort).toBe(sort);
         }
         expect(got).toEqual(all);
+      }
+    }
+  });
+
+  test("a row whose lookup failed on one page read and not the next is missed, and `through` counts it (issue 205)", () => {
+    const missing = new Map(details);
+    missing.delete("movie:1");
+    for (const sort of detailSorts) {
+      const at = order(sort).indexOf("movie:1");
+      // movie:1 belongs on page 1, but sorts last on that read.
+      const limit = at + 1;
+      const first = pageRows(rows, sort, null, limit, missing);
+      expect(ids(first.rows)).not.toContain("movie:1");
+      expect(first.through).toBe(limit);
+      const rest = pageRows(rows, sort, decodeCursor(first.nextCursor), 50, details);
+      expect(ids(rest.rows)).not.toContain("movie:1");
+      expect(first.rows.length + rest.rows.length).toBeLessThan(rest.through);
+      // Read alike both times, even with the title unknown (TMDB has no such title), nothing is missed.
+      for (const same of [details, missing]) {
+        const one = pageRows(rows, sort, null, limit, same);
+        const two = pageRows(rows, sort, decodeCursor(one.nextCursor), 50, same);
+        expect(one.rows.length + two.rows.length).toBe(two.through);
       }
     }
   });

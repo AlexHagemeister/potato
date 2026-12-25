@@ -53,6 +53,8 @@ export interface ListRowsPage {
   rows: ListRow[];
   /** Pass back as `cursor` for the next page. Null on the last page. */
   nextCursor: string | null;
+  /** The library's ListPage.through: a screen holding fewer rows after adding this page missed one. */
+  through?: number;
 }
 
 let ratingsStore: PostgresRatingsStore | undefined;
@@ -192,6 +194,7 @@ export async function getListRows(
     sort,
     rows: page.value.entries.map((entry) => toListRow(entry, infos.get(formatTitleKey(entry)), withImdb)),
     nextCursor: page.value.nextCursor,
+    ...(page.value.through !== undefined && { through: page.value.through }),
   });
 }
 
