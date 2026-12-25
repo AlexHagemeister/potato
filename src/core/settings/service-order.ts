@@ -29,6 +29,14 @@ export function channelBaseName(name: string): string | null {
 }
 
 /**
+ * A name as compared between a channel and its base service. TMDB writes the same service several ways ("MGM+" and
+ * "MGM Plus", "AcornTV" and "Acorn TV"), so case, spaces and punctuation don't count, and "+" reads as "plus".
+ */
+function nameKey(name: string): string {
+  return name.toLowerCase().replaceAll("+", "plus").replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/**
  * The services the picker opens on, for a list already in the country's
  * display order (TMDB's per-country display_priorities, via
  * getProviderList).
@@ -36,7 +44,8 @@ export function channelBaseName(name: string): string | null {
  * - The first `count` services that are not storefront channels.
  * - A channel ranks its base service: when "HBO Max Amazon Channel" sits
  *   above "HBO Max", "HBO Max" takes the channel's place. This only happens
- *   when a service with exactly the base name is in the same list.
+ *   when a service with the base name is in the same list, however it is
+ *   spelled (nameKey).
  * - Every id in `keepIds` is included wherever it ranks, channels too, so a
  *   saved service is always visible and a row never vanishes under the tap
  *   that deselects it.
@@ -53,7 +62,7 @@ export function popularServices<T extends NamedService>(
   const rank = new Map<number, number>(services.map((s, i) => [s.id, i]));
   const byName = new Map<string, T>();
   for (const s of services) {
-    const key = s.name.trim().toLowerCase();
+    const key = nameKey(s.name);
     if (!byName.has(key)) byName.set(key, s);
   }
   const channels = new Set<number>();
@@ -61,7 +70,7 @@ export function popularServices<T extends NamedService>(
     const base = channelBaseName(s.name);
     if (base === null) return;
     channels.add(s.id);
-    const baseService = byName.get(base.toLowerCase());
+    const baseService = byName.get(nameKey(base));
     if (baseService && i < rank.get(baseService.id)!) rank.set(baseService.id, i);
   });
   const byRank = (a: T, b: T) => rank.get(a.id)! - rank.get(b.id)!;

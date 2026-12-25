@@ -49,6 +49,28 @@ describe("popularServices", () => {
     expect(names(popularServices(US, [], 7))).toEqual(["Netflix", "Amazon Prime Video", "Disney Plus", "HBO Max", "Hulu", "Peacock Premium", "Kanopy"]);
   });
 
+  test("a channel finds its base service when TMDB spells the two differently", () => {
+    const list = [
+      { id: 1, name: "Netflix" },
+      { id: 2, name: "MGM+ Amazon Channel" },
+      { id: 3, name: "AcornTV Amazon Channel" },
+      { id: 4, name: "Hulu" },
+      { id: 5, name: "Acorn TV" },
+      { id: 6, name: "MGM Plus" },
+    ];
+    expect(names(popularServices(list, [], 3))).toEqual(["Netflix", "MGM Plus", "Acorn TV"]);
+  });
+
+  test("a service that only shares the start of the name is not the base service", () => {
+    const list = [
+      { id: 1, name: "AMC+ Amazon Channel" },
+      { id: 2, name: "Netflix" },
+      { id: 3, name: "AMC" },
+      { id: 4, name: "AMC Plus Premium" },
+    ];
+    expect(names(popularServices(list, [], 1))).toEqual(["Netflix"]);
+  });
+
   test("a base service already ranked above its channel keeps its own place", () => {
     const list = [
       { id: 1, name: "Starz" },
