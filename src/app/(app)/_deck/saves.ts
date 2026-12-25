@@ -48,6 +48,7 @@ export type DeckActionResult =
    * `retry` marks an Undo that the server's own fault (a thrown error, never an answered core error) stopped with
    * nothing written: it can be offered again (core's undoAfterFailedUndo, issue 211). Core's refusals are decided by their code
    * (invalid_snapshot, invalid_title, invalid_move, ...), come out the same on every try, and never carry it.
+   * On a save it marks the same fault, after which the save may have landed or not: the deck reads it as no answer.
    * `undone` marks a Discover sort that reached the server after its own Undo (core's write_undone, issue 338): it
    * wrote nothing, as the user asked. Expected, not a failure: the screen shows nothing for it.
    */
@@ -177,7 +178,7 @@ async function run(
     return { ok: false, error: messageFor(result.error, undo) };
   } catch (err) {
     console.error("deck action failed:", err);
-    return undo ? { ok: false, error: UNDO_TRY_AGAIN, retry: true } : { ok: false, error: "Couldn't save. Try again." };
+    return { ok: false, error: undo ? UNDO_TRY_AGAIN : "Couldn't save. Try again.", retry: true };
   }
 }
 

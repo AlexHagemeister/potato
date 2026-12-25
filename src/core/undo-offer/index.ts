@@ -108,7 +108,7 @@ export interface UndoPairAnswer {
   stale?: boolean;
   /** The server's own fault stopped an Undo with nothing written. */
   retry?: boolean;
-  /** No answer came for the sort, so it may have written or not: read as null. */
+  /** No answer came for the sort, or only a server fault, so it may have written or not: read as null. */
   unanswered?: boolean;
   /** For a sort: its Undo reached the server first, so it wrote nothing and the Undo landed (core's write_undone). */
   undone?: boolean;

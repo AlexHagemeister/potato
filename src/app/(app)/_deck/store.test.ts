@@ -1825,13 +1825,53 @@ describe("the same button on the same card after a sort got no answer", () => {
     expect(new Set([idOf(0), idOf(1), idOf(2)]).size).toBe(3);
   });
 
-  test("a sort that got an answer gives its id up, failed or not", async () => {
+  test("a refusal gives the id up", async () => {
     const card = snapshot().queue.cards[0];
     store.sortCard("pass", card);
-    answerSort(0, { ok: false, error: "Couldn't save. Try again." });
+    answerSort(0, { ok: false, error: "Couldn't save: this title changed just now. Try again." });
     await settle();
     store.sortCard("pass", card);
     expect(idOf(1)).not.toBe(idOf(0));
+  });
+
+  // The server's own fault says nothing about whether the sort landed, so it is no refusal.
+  const FAULT = { ok: false, error: "Couldn't save. Try again.", retry: true } as const;
+
+  test("a server fault keeps the id, on a first tap", async () => {
+    const card = snapshot().queue.cards[0];
+    store.sortCard("skip", card);
+    answerSort(0, FAULT);
+    await settle();
+    expect(top()).toBe(101);
+    expect(snapshot().notice?.message).toBe(FAULT.error);
+    store.sortCard("skip", card);
+    expect(idOf(1)).toBe(idOf(0));
+  });
+
+  test("a server fault on the same tap sent again sends nothing more by itself, and keeps the id", async () => {
+    const card = await lose("skip");
+    store.sortCard("skip", card);
+    answerSort(1, FAULT);
+    await settle();
+    expect(sortRequests).toHaveLength(2);
+    expect(top()).toBe(101);
+    store.sortCard("skip", card);
+    expect(idOf(2)).toBe(idOf(0));
+  });
+
+  test("a sort that failed with a server fault may have landed, so its Undo, failed too, is offered again", async () => {
+    const card = snapshot().queue.cards[0];
+    store.sortCard("skip", card);
+    const answer = deferred<DeckActionResult>();
+    undoAnswer = () => answer.promise as never;
+    const undoing = store.undoLastSort();
+    answerSort(0, FAULT);
+    await settle();
+    answer.resolve({ ok: false, error: "Couldn't undo. Try again.", retry: true });
+    await undoing;
+    await settle();
+    expect(snapshot().toast?.message).toBe("Skipped for now");
+    expect(snapshot().notice?.message).toBe("Couldn't undo. Try again.");
   });
 
   test("an id whose Undo was tapped is never sent again, even after the Undo failed", async () => {

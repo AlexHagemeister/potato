@@ -125,7 +125,10 @@ export interface Notice {
  */
 type SortResult =
   | { ok: true; outcome: UndoInput }
-  /** `undone`: its Undo reached the server first, so it wrote nothing (issue 338). `unanswered`: no answer came. */
+  /**
+   * `undone`: its Undo reached the server first, so it wrote nothing (issue 338). `unanswered`: no answer came, or
+   * only the server's own fault, so it may have landed.
+   */
   | { ok: false; error: string; stale?: boolean; undone?: boolean; unanswered?: boolean };
 
 interface LastSort {
@@ -829,7 +832,7 @@ function startDeckTitleChange(ref: TitleId): () => void {
 }
 
 /**
- * The last sort of a card that got no answer, by the very card put back on top. It may have landed, so the same button
+ * The last sort of a card that got no answer, or only a server fault, by the very card put back on top. It may have landed, so the same button
  * tapped again on that card is the same tap, and sends its write id: core then answers with the sort that landed
  * instead of refusing it as already on the list, or, for a Skip, skipping again. A title dealt again is another card.
  */
@@ -843,16 +846,16 @@ const unansweredSorts = new WeakMap<DeckPageCard, { kind: SortKind; writeId: str
  * streaming data is stale, so the deck starts its deal again, which brings the
  * title back with fresh data if the deck still holds it. If the title was put
  * on a list elsewhere while the card was on screen, core refuses (issues 74
- * and 83): the card stays gone and a notice says where the title is. Once its Undo is tapped, any other failure says nothing: the card is
- * back, as asked.
+ * and 83): the card stays gone and a notice says where the title is. Once its
+ * Undo is tapped, any other failure says nothing: the card is back, as asked.
  */
 export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
   const gen = generation;
   const settingsKey = state.settingsKey;
   const key = formatTitleKey(card);
   // Made at the tap, and never kept past the page, so neither the sort nor its Undo is sent days later (core's
-  // WRITE_ID_TTL_DAYS). A tap made again after a failure is a new tap, with a new id, unless the failure was no
-  // answer at all and the button is the same (unansweredSorts).
+  // WRITE_ID_TTL_DAYS). A tap made again after a failure is a new tap, with a new id, unless the first may have
+  // landed and the button is the same (unansweredSorts).
   const unanswered = unansweredSorts.get(card);
   unansweredSorts.delete(card);
   const again = unanswered?.kind === kind;
@@ -870,12 +873,16 @@ export function sortCard(kind: Exclude<SortKind, "seen">, card: DeckPageCard) {
   const pending = send(writeId)
     .then((answer) => {
       // Refused with the id of an earlier tap: that tap is no longer the title's last write, or never was one. So
-      // this one is judged as the new tap it is, with an id of its own. Not once its Undo has named the old id.
-      if (!again || answer === null || answer.ok || mine.live.undoNamed || gen !== generation) return answer;
+      // this one is judged as the new tap it is, with an id of its own. Not once its Undo has named the old id, and
+      // not after a server fault (`retry`): that is no refusal, and this tap may have landed.
+      if (!again || answer === null || answer.ok || answer.retry || mine.live.undoNamed || gen !== generation) return answer;
       mine.writeId = newWriteId();
       return send(mine.writeId);
     })
-    .then((answer): SortResult => answer ?? { ok: false, error: "Couldn't save. Check your connection.", unanswered: true })
+    .then((answer): SortResult => {
+      if (answer === null) return { ok: false, error: "Couldn't save. Check your connection.", unanswered: true };
+      return !answer.ok && answer.retry ? { ...answer, unanswered: true } : answer;
+    })
     .then((result) => {
       // Search, and a "You might also like" row kept for Back, read the title again (library-changes).
       finishChange();
