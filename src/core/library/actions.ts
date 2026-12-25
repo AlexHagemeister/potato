@@ -342,8 +342,8 @@ async function onNoListRefused(userId: string, ref: TitleId): Promise<Outcome> {
  * the card came with. Its status and rating are the ones written, and sorted_at is the row's updated_at, the write's
  * own `now`. `from up` makes it insert nothing when the write wrote nothing. A retry of a sort that landed logs no
  * second row because the deck's guards refuse the retry (a Discover card's on-no-list guard, Seen it's refusal of a
- * Seen title), so nothing is written to log. The exception is a landed Skip, which any later tap goes over (issue 99):
- * tapped again after its answer was lost (Discover gives the new tap its own id), it is a second Skip and logs as one. A sort sent with a write id logs the id (issue 337), so an Undo by
+ * Seen title), so nothing is written to log. The exception is a Skip, which any later tap goes over (issue 99): one
+ * sent again with no write id is a second Skip and logs as one. A sort sent with a write id logs the id (issue 337), so an Undo by
  * that id deletes exactly its row. A retry of a sort with a write id writes nothing (its claim fails), so it logs
  * nothing either.
  */
@@ -498,9 +498,8 @@ async function getTitleMarked(
  * never erases a rating or review. Watchlist and Skip work the same way. To
  * take a Seen title off the Seen list, use removeRatingReview first.
  *
- * With `shownOnNoList: true` (a Discover card, issue 83, or a title card that
- * showed no list, issue 97), a title on any list is left exactly as it is too,
- * and the result is wrong_state naming where it is. A skipped title is on no
+ * With `shownOnNoList: true` (a Discover card, issue 83), a title on any list
+ * is left exactly as it is too, and the result is wrong_state naming where it is. A skipped title is on no
  * list, so the write replaces the Skip, and its Undo puts the Skip back with
  * its return date (issue 99).
  */

@@ -128,14 +128,14 @@ export interface WriteIdOptions {
 export interface SortOptions extends ActionOptions, DeckOptions, WriteIdOptions {
   /**
    * The caller showed the title on no list, as a Discover card always does
-   * (issue 83) and a title card may (issue 97). The write then goes ahead only
+   * (issue 83). The write then goes ahead only
    * while the title is on no list: no row, or a Skip, returned or not (issue
    * 99). A title put on any list since stays where it is, and the result is
    * wrong_state with the status it has now and an empty `expected`. Send a
    * `writeId` with it: without one, the same write sent again after it landed
    * is refused by its own row. Only strictly `true` counts. Left out, the
-   * write replaces any row but a Seen one, as a card that showed the title's
-   * list and the AI connection need.
+   * write replaces any row but a Seen one, as the title card and the AI
+   * connection need.
    */
   shownOnNoList?: boolean;
 }

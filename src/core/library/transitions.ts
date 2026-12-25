@@ -79,14 +79,13 @@ export function isChangedElsewhere(error: CoreError): boolean {
 /**
  * Which rows a card write may replace (Alex's ruling on issue 83, option A).
  *
- * - `replaceable`: any row but a Seen one (REPLACEABLE). A title card that
- *   shows the list the title is on uses it: a tap there is a knowing move.
+ * - `replaceable`: any row but a Seen one (REPLACEABLE). The title card uses
+ *   it: it shows the list the title is on, so a tap there is a knowing move.
  *   So does any caller that says nothing, such as the future AI connection.
  * - `on_no_list`: only a row on no list (NOT_LISTED): none at all, or a Skip.
- *   A Discover card always showed the title on no list, and so did a title
- *   card with no list on it (issue 97), so a row on any list means the card
- *   went stale while on screen: the title was sorted on another device or in
- *   another tab. The earlier choice wins, and the tap changes nothing
+ *   A Discover card always showed the title on no list, so a row on any list
+ *   means the card went stale while on screen: the title was sorted on
+ *   another device or in another tab. The earlier choice wins, and the tap changes nothing
  *   (VISION invariant 3: the deck respects decisions already made).
  *   A Skip is no such decision ("not ready to decide", VISION), so the later
  *   tap wins over it, returned or not (issue 99, 2B). That includes a Skip

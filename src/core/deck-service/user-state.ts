@@ -3,7 +3,7 @@
 // in the browser, and getCard applies it on the server.
 
 import { rowVisible } from "../deck/build-deck";
-import { LIST_STATUSES, type TitleId, type TitleStatus } from "../types";
+import type { TitleId, TitleStatus } from "../types";
 import type { CardUserState } from "./types";
 
 /** A title_status row, or the part of one the card needs. skipUntil may be a string once it has crossed JSON. */
@@ -37,15 +37,6 @@ export function cardUserState(ref: TitleId, row: UserStateRow | null, now: Date)
   const status = shownStatus(ref, row, now);
   if (!row || status === null) return null;
   return { status, rating: row.rating, review: row.review, skipUntil: returnDate(row.skipUntil) };
-}
-
-/**
- * Whether a card showing `state` shows its title on no list: untouched, or skipped (VISION: a Skip goes to no list). Its
- * Pass, Skip, and Watchlist then leave a title that is on a list by now where it is (SortOptions.shownOnNoList).
- */
-export function showsOnNoList(state: CardUserState | null): boolean {
-  const lists: readonly TitleStatus[] = LIST_STATUSES;
-  return state === null || !lists.includes(state.status);
 }
 
 /** The return time as a Date, or null when it names no moment (an Invalid Date would break formatting). */

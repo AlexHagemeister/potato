@@ -289,8 +289,7 @@ try {
 
   // Issue 83, option A: a Discover card always showed its title on no list (shownOnNoList). If the title was put on
   // a list on another device while the card was on screen, the card's tap changes nothing and says where the title
-  // is: the earlier choice wins. A Skip puts it on no list, so over a Skip the later tap wins (issue 99, 2B). A title
-  // card that showed the title on no list sends the same option (issue 97).
+  // is: the earlier choice wins. A Skip puts it on no list, so over a Skip the later tap wins (issue 99, 2B).
   const DECK = { shownOnNoList: true };
   const STATUS_OF = { pass: "passed", skip: "skipped", watchlist: "watchlist" } as const;
   /** Puts a fresh title where another device would: on a list, skipped until later, or Seen with a review. */
@@ -389,7 +388,7 @@ try {
     console.log(`        (${overSkip} of 30 Passes replaced the other device's Skip)`);
   });
 
-  await check("a card tap sent again after it landed answers as the first did, never 'already on your list' (issue 97)", async () => {
+  await check("a deck tap sent again with its write id after it landed answers as the first did, never 'already on your list'", async () => {
     // The first answer was lost, so the card still shows the title on no list and sends the same tap, same id.
     for (const start of ["none", "skipped"] as const) {
       for (const kind of Object.keys(sorts) as (keyof typeof sorts)[]) {

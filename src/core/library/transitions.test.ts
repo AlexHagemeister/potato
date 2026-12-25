@@ -81,7 +81,7 @@ describe("REPLACEABLE: which row a card button or removeTitle may replace (issue
   });
 });
 
-describe("on_no_list, the guard for a card that showed its title on no list (issues 83, 97, and 99)", () => {
+describe("on_no_list, the guard for a card that showed its title on no list (issues 83 and 99)", () => {
   // The SQL guard is built from GUARD_ALLOWS, so this is what ties it to the deck's own hiding rule (issue 100).
   const ref = { mediaType: "movie", tmdbId: 1 } as const;
   const allows = (status: TitleStatus) => GUARD_ALLOWS.on_no_list.includes(status);
@@ -106,14 +106,14 @@ describe("on_no_list, the guard for a card that showed its title on no list (iss
   });
 });
 
-describe("cardGuardFor: a stale card's tap never moves a title already on a list (issues 83 and 97)", () => {
+describe("cardGuardFor: a Discover card's tap never moves a title already on a list (issue 83)", () => {
   const sorts = [{ status: "passed" }, { status: "skipped" }, { status: "watchlist" }] as const;
 
   test("Pass, Skip, and Watchlist on a card shown on no list take the deck's rule", () => {
     for (const intent of sorts) expect(cardGuardFor(intent, true)).toBe("on_no_list");
   });
 
-  test("left out, or anything but strictly true, keeps REPLACEABLE (a card that showed the title's list, an older client, the AI connection)", () => {
+  test("left out, or anything but strictly true, keeps REPLACEABLE (the title card and the AI connection)", () => {
     for (const intent of sorts) {
       for (const shown of [undefined, false, null, "true", 1, {}]) expect(cardGuardFor(intent, shown)).toBe("replaceable");
     }
