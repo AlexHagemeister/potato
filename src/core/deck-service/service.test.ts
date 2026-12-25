@@ -773,6 +773,86 @@ describe("getDeck: failures", () => {
     });
   });
 
+  describe("deep cuts and series with no IMDb rating (issue 31)", () => {
+    const series = { mode: "deep_cuts" as const, filters: { mediaTypes: ["tv" as const] } };
+    // The two entries the issue names, as TMDB had them on 2026-12-25. Neither is a show. The first links to an IMDb
+    // title that has no rating, the second to none.
+    const lyrics = summary("tv", 302696, { title: "KPop Demon Hunters Lyric Videos", tmdbVoteAverage: 9.156, tmdbVoteCount: 147 });
+    const compilation = summary("tv", 299555, { title: "Chainsaw Man - The Compilation", tmdbVoteAverage: 9.299, tmdbVoteCount: 122 });
+    const shows = range("tv", 1, 4);
+    function seriesWorld(): FakeWorld {
+      const w = world({ lists: { "deep_cuts:tv": [[lyrics, shows[0], shows[1]], [compilation], [shows[2], shows[3]]] } });
+      w.details["tv:302696"] = detailsFor(lyrics, { imdbId: "tt39032987" });
+      w.details["tv:299555"] = detailsFor(compilation, { imdbId: null });
+      for (const s of shows) w.ratings.set(detailsFor(s).imdbId!, { rating: 8, votes: 5_000 });
+      return w;
+    }
+
+    test("neither named entry is dealt, and the deck reads on to its end", async () => {
+      const { service } = fakeService(seriesWorld());
+      const all = await drain(service, series);
+      expect(all.error).toBeNull();
+      expect(all.cards.sort()).toEqual(shows.map(formatTitleKey).sort());
+    });
+
+    test("a page of nothing else is empty with a cursor that goes on, not the deck's end", async () => {
+      const junk = range("tv", 101, POOL_QUOTA.single);
+      const w = world({ lists: { "deep_cuts:tv": [junk, shows] } });
+      for (const s of junk) w.details[formatTitleKey(s)] = detailsFor(s, { imdbId: null });
+      for (const s of shows) w.ratings.set(detailsFor(s).imdbId!, { rating: 8, votes: 5_000 });
+      const { page, service } = await deck(w, series);
+      expect(cardsOf(page)).toEqual([]);
+      const rest = await drain(service, series, (page as { nextCursor: string }).nextCursor);
+      expect(rest.cards.sort()).toEqual(shows.map(formatTitleKey).sort());
+    });
+
+    test("blend: neither named entry comes from a deep cuts turn, and one that is popular too is dealt as popular", async () => {
+      const w = seriesWorld();
+      w.lists["popular:tv"] = [[...range("tv", 201, 3), lyrics]];
+      const { page } = await deck(w, { filters: series.filters });
+      const popular = [...range("tv", 201, 3), lyrics];
+      expect(keysOf(cardsOf(page)).sort()).toEqual([...popular, ...shows].map(formatTitleKey).sort());
+      expect(cardsOf(page).find((c) => c.tmdbId === lyrics.tmdbId)?.source).toBe("popular");
+    });
+
+    for (const [what, breakRatings] of [
+      ["the ratings read fails", (w: FakeWorld) => void (w.ratingsThrow = true)],
+      ["the ratings table is empty", (w: FakeWorld) => w.ratings.clear()],
+    ] as const) {
+      test(`${what}: an outage, so nothing is dropped or passed over`, async () => {
+        const w = seriesWorld();
+        const loaded = new Map(w.ratings);
+        breakRatings(w);
+        const { service } = fakeService(w);
+        const down = await drain(service, series);
+        expect(down.error?.message).toMatch(/IMDb ratings are unavailable/);
+        expect(down.cards).toEqual([]);
+        w.ratingsThrow = false;
+        for (const [id, r] of loaded) w.ratings.set(id, r);
+        const healed = await drain(service, series, down.cursor);
+        expect(healed.cards.sort()).toEqual(shows.map(formatTitleKey).sort());
+      });
+
+      test(`${what}: the blend deals its other pools, unrated series included, and holds deep cuts back until ratings are read`, async () => {
+        const w = seriesWorld();
+        const popular = [...range("tv", 201, 3), lyrics];
+        w.lists["popular:tv"] = [popular];
+        const loaded = new Map(w.ratings);
+        breakRatings(w);
+        const { service } = fakeService(w);
+        const request = { filters: series.filters };
+        const down = await drain(service, request);
+        expect(down.cards.sort()).toEqual(popular.map(formatTitleKey).sort());
+        expect(down.error?.message).toMatch(/IMDb ratings are unavailable/);
+        w.ratingsThrow = false;
+        for (const [id, r] of loaded) w.ratings.set(id, r);
+        const healed = await drain(service, request, down.cursor);
+        expect(healed.error).toBeNull();
+        expect(healed.cards.sort()).toEqual(shows.map(formatTitleKey).sort());
+      });
+    }
+  });
+
   test("an empty IMDb ratings table (no daily load yet) reads as unavailable, never as no rating", async () => {
     const w = world({ lists: { "popular:movie": [range("movie", 1, 3)] }, ratings: new Map() });
     const { page } = await deck(w, { mode: "popular", filters: { mediaTypes: ["movie"] } });

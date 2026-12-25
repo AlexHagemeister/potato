@@ -115,6 +115,7 @@ export function buildDeck(input: DeckInput): DeckResult {
       const key = tryFormatTitleKey(c);
       // A malformed row (bad media type or ID) is skipped, not allowed to sink the whole deck.
       if (key === null || hidden.has(key) || !passes(c)) continue;
+      if (!c.imdb && needsImdbRating(pool, c)) continue;
       entries.push(toEntry(c, pool, key));
     }
     const eligible = gatePool(pool, entries);
@@ -339,6 +340,16 @@ function desc(a: number, b: number): number {
 /** True for a pool gated on vote counts (gatePool). Without IMDb's numbers its gate falls back to TMDB's. */
 export function gatesOnVotes(pool: PoolName): boolean {
   return pool === "top_rated" || pool === "deep_cuts";
+}
+
+/**
+ * Deep cuts deals only series that have an IMDb rating, in its own mode and in the blend's deep cuts turns (Alex's
+ * ruling on issue 31). TMDB lists entries that are not shows as series (lyric videos, compilations), and enough votes
+ * there let them through the gate below. Movies need no rating, and no other pool asks for one. A missing rating here
+ * means IMDb has none: the deck service holds deep cuts back while ratings can't be read.
+ */
+function needsImdbRating(pool: PoolName, c: Candidate): boolean {
+  return pool === "deep_cuts" && c.mediaType === "tv";
 }
 
 /**
