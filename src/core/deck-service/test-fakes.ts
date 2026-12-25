@@ -72,6 +72,8 @@ export interface FakeWorld {
   refusedDetails?: Set<string>;
   ratings: Map<string, ImdbRating>;
   ratingsThrow?: boolean;
+  /** IMDb IDs that fail any ratings lookup asking for them. */
+  failingRatings?: Set<string>;
   states: UserTitleState[];
   /** The user's rated (Seen) count. The fake pads `states` with Seen rows of unused IDs up to it. */
   ratedCount: number;
@@ -183,7 +185,7 @@ export function fakeService(w: FakeWorld) {
   const ratings = {
     getMany: (ids: readonly string[]) => {
       calls.ratingLookups++;
-      return w.ratingsThrow ? Promise.reject(new Error("db down")) : store.getMany(ids);
+      return w.ratingsThrow || ids.some((id) => w.failingRatings?.has(id)) ? Promise.reject(new Error("db down")) : store.getMany(ids);
     },
     hasAnyRatings: () => {
       calls.ratingProbes++;

@@ -71,7 +71,7 @@ export interface UnknownStreaming extends StreamingBase {
   kind: "unknown";
 }
 
-/** The user's current row for the title, or null on the card when there is none. */
+/** The user's current row for the title, or null on the card when there is none, or when it is a Skip that has run out (every dealt card). */
 export interface CardUserState {
   status: TitleStatus;
   /** Set when status is "seen". */
@@ -148,7 +148,16 @@ export interface DeckRequest {
  * fills it.
  */
 export type DeckPage =
-  | { kind: "cards"; cards: DeckPageCard[]; nextCursor: string | null }
+  | {
+      kind: "cards";
+      cards: DeckPageCard[];
+      nextCursor: string | null;
+      /**
+       * True when the page is empty because of the minimum IMDb rating: the titles it read would have dealt a card
+       * without it. False or missing on any other page, one emptied by something else (titles already sorted) included.
+       */
+      emptiedByMinimum?: boolean;
+    }
   | { kind: "locked"; mode: "for_you"; ratedCount: number; required: number; remaining: number }
   | { kind: "no_seeds"; mode: "for_you"; mediaTypes: MediaType[] };
 

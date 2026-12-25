@@ -123,7 +123,7 @@ describe("getDeck: hidden titles cost nothing", () => {
     expect(calls.details.sort()).toEqual(["movie:4", "movie:5"]);
     const cards = cardsOf(page);
     expect(keysOf(cards)).toEqual(["movie:4", "movie:5"]);
-    expect(cards[0].userState).toMatchObject({ status: "skipped", rating: null });
+    expect(cards[0].userState).toBeNull(); // A Skip that has run out shows as untouched, as everywhere else.
   });
 
   test("a user who has sorted the first pages skips past them, up to the page budget", async () => {
@@ -903,6 +903,100 @@ describe("getDeck: minimum IMDb rating (issue 52)", () => {
     expect((page as { nextCursor: string | null }).nextCursor).toBeTruthy();
   });
 
+  describe("an outage in a later take round (issue 70)", () => {
+    // Six pages of twenty with one title in each clearing 8, so a call runs every round. Everything streams on service 8.
+    const pages = Array.from({ length: 6 }, (_, p) => range("movie", p * 20 + 1, 20));
+    const all = pages.flat();
+    const onService = { US: emptyCountry({ flatrate: [provider(8, "Eight")] }) };
+    const base = (shuffleSeed: string | null) =>
+      world({
+        lists: { "popular:movie": pages },
+        ratings: new Map(all.map((s) => [tt(s.tmdbId), { rating: s.tmdbId % 20 === 3 ? 8.4 : 6.1, votes: 9_000 }])),
+        details: Object.fromEntries(all.map((s) => [formatTitleKey(s), detailsFor(s, { providersByCountry: onService })])),
+        settings: { country: "US", providerIds: [8] },
+        shuffleSeed,
+      });
+    const request = { mode: "popular" as const, filters: { mediaTypes: ["movie" as const], minImdbRating: 8, onMyServices: true } };
+    const outages: Record<string, { error: RegExp; start: (w: FakeWorld, keys: string[]) => void }> = {
+      details: { error: /details lookups failed/, start: (w, keys) => (w.failingDetails = new Set(keys)) },
+      providers: {
+        error: /streaming availability is unknown/,
+        start: (w, keys) => {
+          for (const s of all) if (keys.includes(formatTitleKey(s))) w.details[formatTitleKey(s)] = detailsFor(s, { providersByCountry: null });
+        },
+      },
+      ratings: { error: /IMDb ratings are unavailable/, start: (w, keys) => (w.failingRatings = new Set(keys.map((k) => tt(Number(k.split(":")[1]))))) },
+    };
+
+    for (const [name, outage] of Object.entries(outages)) {
+      for (const round of [2, 3]) {
+        for (const seed of [null, "deal-2"]) {
+          test(`${name}, round ${round}, ${seed ? "shuffled" : "ranked"}: the cards found so far are dealt, and the deck carries on from there`, async () => {
+            const control = await deck(base(seed), request);
+            // All three rounds ran full. (Some seeds spend a list read on a page past the end, which leaves round 3 short.)
+            expect(control.calls.details.length).toBe(POOL_QUOTA.single * MIN_RATING_TAKE_ROUNDS);
+            const roundKeys = control.calls.details.slice((round - 1) * POOL_QUOTA.single, round * POOL_QUOTA.single);
+            const found = cardsOf(control.page).filter((c) => !control.calls.details.slice((round - 1) * POOL_QUOTA.single).includes(formatTitleKey(c)));
+            expect(found.length).toBe(round - 1);
+
+            const w = base(seed);
+            outage.start(w, roundKeys);
+            const { page, service } = await deck(w, request);
+            expect(keysOf(cardsOf(page)).sort()).toEqual(keysOf(found).sort());
+            const cursor = (page as { nextCursor: string | null }).nextCursor;
+            expect(cursor).toBeTruthy();
+            // The next page starts at the round that failed, so while the outage lasts it is a first round's failure.
+            await expect(service.getDeck(USER, { ...request, cursor })).rejects.toThrow(outage.error);
+
+            const healed = base(seed);
+            w.failingDetails = undefined;
+            w.failingRatings = undefined;
+            w.details = healed.details;
+            const after = fakeService(w);
+            const dealt = keysOf(cardsOf(page));
+            let next = cursor;
+            for (let calls = 0; next !== null && calls < 10; calls++) {
+              const result = await after.service.getDeck(USER, { ...request, cursor: next });
+              if (!result.ok) throw new Error(JSON.stringify(result.error));
+              dealt.push(...keysOf(cardsOf(result.value)));
+              next = (result.value as { nextCursor: string | null }).nextCursor;
+            }
+            expect(next).toBeNull();
+            // Every title that clears the minimum, each once, and every title from the failed round on read again.
+            expect(dealt.sort()).toEqual(pages.map((_, p) => `movie:${p * 20 + 3}`).sort());
+            expect(after.calls.details.length).toBe(all.length - (round - 1) * POOL_QUOTA.single);
+          });
+        }
+      }
+    }
+  });
+
+  describe("why a page is empty (issue 70)", () => {
+    const pages = Array.from({ length: 6 }, (_, p) => range("movie", p * 20 + 1, 20, TOP));
+    const rated = (rating: number, votes = 90_000) => new Map(pages.flat().map((s) => [tt(s.tmdbId), { rating, votes }]));
+
+    test("the minimum refused titles that fit otherwise: the page says so", async () => {
+      const { page } = await deck(world({ lists: { "popular:movie": pages }, ratings: rated(6) }), moviesAt(8));
+      expect(page).toMatchObject({ cards: [], emptiedByMinimum: true });
+    });
+
+    test("everything read was already sorted: the minimum is not blamed", async () => {
+      const states = pages.flat().map((s): UserTitleState => ({ mediaType: "movie", tmdbId: s.tmdbId, status: "passed" }));
+      const { page } = await deck(world({ lists: { "popular:movie": pages }, ratings: rated(9), states }), moviesAt(8));
+      expect(page).toMatchObject({ cards: [], nextCursor: expect.any(String), emptiedByMinimum: false });
+    });
+
+    test("another rule refuses the titles whatever the minimum (top rated's vote floor): the minimum is not blamed", async () => {
+      const { page } = await deck(world({ lists: { "top_rated:movie": pages }, ratings: rated(6, 10) }), { ...moviesAt(8), mode: "top_rated" });
+      expect(page).toMatchObject({ cards: [], nextCursor: expect.any(String), emptiedByMinimum: false });
+    });
+
+    test("a page with cards is not empty", async () => {
+      const { page } = await deck(world({ lists: { "popular:movie": pages }, ratings: rated(9) }), moviesAt(8));
+      expect(page).toMatchObject({ emptiedByMinimum: false });
+    });
+  });
+
   test("a minimum that is not a number from 0 to 10 is a typed error, with no calls", async () => {
     const { service, calls } = fakeService(world());
     for (const minImdbRating of [11, -1, "7", Number.NaN, Number.POSITIVE_INFINITY]) {
@@ -1223,7 +1317,7 @@ describe("getDeck: a fresh deal each new deck", () => {
 
   test("a list with nothing in it is a finished deck, not a stuck one", async () => {
     const { page, calls } = await deck(world({ lists: { "popular:movie": [] }, shuffleSeed: "s1" }), request);
-    expect(page).toEqual({ kind: "cards", cards: [], nextCursor: null });
+    expect(page).toEqual({ kind: "cards", cards: [], nextCursor: null, emptiedByMinimum: false });
     expect(calls.lists).toHaveLength(1);
   });
 

@@ -69,6 +69,8 @@ export interface RankedDeal {
   dealt: string[];
   /** Keys of the titles this page passed over (details failed, or a filter only details can check refused them). */
   passed: string[];
+  /** As on DeckPage: the page is empty, and without the minimum IMDb rating it would not be. */
+  emptiedByMinimum: boolean;
   /** True when the deal has no title left to deal after this page. */
   done: boolean;
 }
@@ -244,7 +246,10 @@ export async function dealRanked(deps: RankedDealDeps, input: RankedDealInput): 
     const card = buildCard({ details: d, imdb: imdbState(d.imdbId, ratingMap), country, userProviderIds: providerIds, userState: null });
     cards.push({ ...card, source: "for_you" });
   }
+  const withoutMinimum = createFilterMatcher({ ...filters, minImdbRating: undefined }, providerIds);
+  const emptiedByMinimum =
+    cards.length === 0 && [...details.values()].some((d) => withoutMinimum(toCandidate(d, d, ratingMap, country)));
   stats.pools.for_you = { taken: shortlist.length, enriched: details.size, dealt: cards.length };
   // The shortlist is the best DETAILS_CAP of the pool. When it was full, the next call's holds the next titles.
-  return { cards, dealt, passed, done: used >= order.length && shortlist.length < DETAILS_CAP };
+  return { cards, dealt, passed, emptiedByMinimum, done: used >= order.length && shortlist.length < DETAILS_CAP };
 }

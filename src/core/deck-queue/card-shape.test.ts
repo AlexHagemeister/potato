@@ -152,6 +152,14 @@ describe("readDeckResponse", () => {
     expect(readDeckResponse(cardsBody([], null))).toEqual({ kind: "page", page: { kind: "cards", cards: [], nextCursor: null }, dropped: [] });
   });
 
+  test("the page's reason for being empty comes through when it is the minimum rating, and only then", () => {
+    const page = (emptiedByMinimum: unknown) => ({ ok: true, page: { kind: "cards", cards: [], nextCursor: "n2", emptiedByMinimum } });
+    expect(readDeckResponse(page(true))).toMatchObject({ page: { emptiedByMinimum: true } });
+    for (const other of [false, undefined, "true"]) {
+      expect(readDeckResponse(page(other))).toEqual({ kind: "page", page: { kind: "cards", cards: [], nextCursor: "n2" }, dropped: [] });
+    }
+  });
+
   test("locked and no_seeds pages come through as they are", () => {
     const locked = { kind: "locked", mode: "for_you", ratedCount: 2, required: 5, remaining: 3 };
     expect(readDeckResponse({ ok: true, page: locked })).toEqual({ kind: "page", page: locked as never, dropped: [] });
