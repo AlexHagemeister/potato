@@ -1,7 +1,8 @@
 // The nightly warm-up of listed titles' cached details (issue 206). An IMDb, year or title sort, and most filters, read
 // the details of every title on a list, and a title with no cached copy is fetched while the user waits. So the daily
 // cron fetches, for the titles on anyone's Watchlist, Passed or Seen, the copies that are missing or close to the
-// purge. Where a title streams is not kept warm: that copy is good for 12 hours only.
+// purge. Where a title streams is not kept warm: that copy is good for 12 hours, or three days for
+// the "on my services" filter on Lists.
 // Nothing here is about a user: it reads which titles are listed, never by whom.
 
 import { inArray, sql } from "drizzle-orm";

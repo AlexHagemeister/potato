@@ -18,8 +18,11 @@ import { run, type ActionResult } from "./saves";
 /** The filters for a choice from the client. Core cleans the choice, and the server's clock dates the era. */
 const filtersFrom = (choice: unknown) => toDeckFilters(normalizeFilterChoice(choice), new Date());
 
-/** Titles with expired details show their cached copy, and are refreshed after the response (issue 359). */
-const refreshLater = <T>(read: () => Promise<T>) => withDeferredRefresh(deferAfterResponse, read);
+/**
+ * Titles with expired details show their cached copy, and "on my services" goes by where they streamed up to three days
+ * ago. Both are refreshed after the response (issues 359 and 206).
+ */
+const refreshLater = <T>(read: () => Promise<T>) => withDeferredRefresh(deferAfterResponse, read, ["details", "providers"]);
 
 /** The first page of every list under these filters, each in its own sort. Core checks the sorts (normalizeListSorts). */
 export async function loadListsAction(
