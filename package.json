@@ -54,6 +54,7 @@
     "web-push": "4.0.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.17",
     "@tailwindcss/turbopack": "^4",
     "@types/bun": "^1.4.4",
     "@types/node": "^24",

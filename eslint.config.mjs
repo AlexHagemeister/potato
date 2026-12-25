@@ -18,6 +18,14 @@ const DYNAMIC_IMPORT_BAN = [FRAMEWORK_SPECIFIER, FRAMEWORK_SCOPE, SERVER_CLIENT_
   .join("|")
   .replaceAll("/", "\\u002F");
 
+// The tests' in-process Postgres (src/db/test-database.ts) is for test files only (issue 249). ESLint keeps only the
+// last setting of a rule for a file, so every import/no-restricted-paths block below lists this zone.
+const TEST_DATABASE_ZONE = {
+  target: "./**/!(*.test).{ts,tsx}",
+  from: "./src/db/test-database.ts",
+  message: "src/db/test-database.ts is for test files only.",
+};
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -38,6 +46,10 @@ const eslintConfig = defineConfig([
     files: ["src/**/*.{ts,tsx}"],
     plugins: { potato: clientServerBoundary },
     rules: { "potato/no-database-in-client": "error" },
+  },
+  {
+    files: ["**/*.{ts,tsx}"],
+    rules: { "import/no-restricted-paths": ["error", { zones: [TEST_DATABASE_ZONE] }] },
   },
   // The core layer holds all app logic and stays framework-free, so the UI,
   // the API, and the future MCP can all call it (CLAUDE.md architecture rule 3).
@@ -92,6 +104,7 @@ const eslintConfig = defineConfig([
         "error",
         {
           zones: [
+            TEST_DATABASE_ZONE,
             {
               target: "./src/core",
               from: "./",
@@ -114,6 +127,7 @@ const eslintConfig = defineConfig([
         "error",
         {
           zones: [
+            TEST_DATABASE_ZONE,
             {
               target: "./src/db",
               from: "./",

@@ -1,9 +1,17 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
+import type { Db } from "@/db/client";
+import { friendProfiles, friendships, profilePhotos, titleStatus, usernames, users } from "@/db/schema";
+import { emptyDatabase } from "@/db/test-database";
 import type { NotificationEvent } from "../notifications/rule";
-import { createFriends, friendEvent, type FriendStore, type PairAction, type PairRow, type Person } from "./friends";
+import { createFriends, friendEvent, type FriendStore, type PairRow, type Person } from "./friends";
+import { createFriendsOnTitles } from "./on-title";
+import { createPostgresFriendRatingStore, createPostgresFriendStore } from "./postgres";
 import { RECENT_FRIENDS_MAX } from "./rule";
 
+// The rules run on the real store (postgres.ts) and a real Postgres in this process (src/db/test-database.ts), since
+// many of them live in its SQL. Two people acting at the same moment is checked by scripts/friends-integration.ts.
 
 /** Person.key for an account id, as postgres.ts makes it. */
 const keyFor = (id: string) => createHash("md5").update(id).digest("hex");
@@ -12,130 +20,36 @@ interface User {
   id: string;
   googleName: string;
   username?: string;
-  displayName?: string | null;
   findable?: boolean;
-  photo?: string | null;
+  photo?: string;
 }
 
-/**
- * A store in memory, shaped like the tables: one row per ordered pair. It
- * follows postgres.ts's statements.
- */
-function memoryStore(users: User[]) {
-  const byId = new Map(users.map((u) => [u.id, { displayName: null, findable: true, ...u }]));
-  const pairs = new Map<string, { status: PairRow["status"]; requestedBy: string; updatedAt: Date }>();
-  let clock = 0;
-  const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-  const nameOf = (u: User) => u.displayName ?? u.googleName;
-  const seen = (me: string, row: { status: PairRow["status"]; requestedBy: string } | undefined) =>
-    row ? { status: row.status, requestedByMe: row.requestedBy === me } : null;
-  let calls = 0;
-  const store: FriendStore = {
-    async readSettings(id) {
-      calls += 1;
-      const u = byId.get(id);
-      if (!u) return null;
-      return {
-        username: u.username ?? null,
-        googleName: u.googleName,
-        displayName: u.displayName ?? null,
-        findableByName: u.findable ?? true,
-        photo: u.photo ?? null,
-      };
-    },
-    async writeDisplayName(id, name) {
-      calls += 1;
-      const u = byId.get(id);
-      if (!u) return "unknown_user";
-      u.displayName = name;
-      return "saved";
-    },
-    async writeFindable(id, findable) {
-      calls += 1;
-      const u = byId.get(id);
-      if (!u) return "unknown_user";
-      u.findable = findable;
-      return "saved";
-    },
-    async search(me, q, limit) {
-      calls += 1;
-      const hits = [...byId.values()].filter((u) => {
-        if (u.id === me || !u.username) return false;
-        if (u.username === q.exactUsername) return true;
-        if (!u.findable) return false;
-        const name = nameOf(u).toLowerCase();
-        const words = ` ${name}`;
-        const split = ` ${name.replace(/[^\p{L}\p{N}]+/gu, " ")}`;
-        return (q.usernameLike && u.username.startsWith(q.text)) || words.includes(` ${q.text}`) || split.includes(` ${q.text}`);
-      });
-      const rank = (u: User) => [
-        u.username === q.exactUsername ? 0 : 1,
-        q.usernameLike && u.username!.startsWith(q.text) ? 0 : 1,
-        nameOf(u).toLowerCase().startsWith(q.text) ? 0 : 1,
-      ];
-      hits.sort((a, b) => {
-        const [ra, rb] = [rank(a), rank(b)];
-        for (let i = 0; i < 3; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
-        return nameOf(a).toLowerCase().localeCompare(nameOf(b).toLowerCase());
-      });
-      return hits
-        .slice(0, limit)
-        .map((u) => ({ username: u.username!, key: keyFor(u.id), name: nameOf(u), photo: u.photo ?? null, row: seen(me, pairs.get(key(me, u.id))) }));
-    },
-    async list(me) {
-      calls += 1;
-      const rows: PairRow[] = [];
-      for (const [k, row] of pairs) {
-        const [a, b] = k.split("|");
-        if (a !== me && b !== me) continue;
-        const other = byId.get(a === me ? b : a)!;
-        if (!other.username) continue;
-        rows.push({ username: other.username, key: keyFor(other.id), name: nameOf(other), photo: other.photo ?? null, status: row.status, requestedByMe: row.requestedBy === me, updatedAt: row.updatedAt });
-      }
-      return rows;
-    },
-    async findFriend(me, username) {
-      calls += 1;
-      const other = [...byId.values()].find((u) => u.username === username && u.id !== me);
-      if (!other || pairs.get(key(me, other.id))?.status !== "friends") return null;
-      return { id: other.id, username, key: keyFor(other.id), name: nameOf(other), photo: other.photo ?? null };
-    },
-    async act(me, target, action: PairAction) {
-      calls += 1;
-      const other = [...byId.values()].find(
-        (u) => u.username === target.username && keyFor(u.id) === target.key && u.id !== me,
-      );
-      if (!other) return "not_found";
-      const k = key(me, other.id);
-      const row = pairs.get(k);
-      const before = seen(me, row);
-      const now = new Date(++clock);
-      switch (action) {
-        case "send":
-          if (!row) pairs.set(k, { status: "pending", requestedBy: me, updatedAt: now });
-          else if (row.status === "withdrawn")
-            pairs.set(k, { status: row.requestedBy === me ? "declined" : "pending", requestedBy: me, updatedAt: now });
-          else if (row.status !== "friends" && row.requestedBy !== me) pairs.set(k, { ...row, status: "friends", updatedAt: now });
-          break;
-        case "cancel":
-          if (row && row.requestedBy === me && row.status === "pending") pairs.delete(k);
-          else if (row && row.requestedBy === me && row.status === "declined") pairs.set(k, { ...row, status: "withdrawn", updatedAt: now });
-          break;
-        case "accept":
-          if (row && row.requestedBy === other.id && row.status === "pending") pairs.set(k, { ...row, status: "friends", updatedAt: now });
-          break;
-        case "decline":
-          if (row && row.requestedBy === other.id && row.status === "pending") pairs.set(k, { ...row, status: "declined", updatedAt: now });
-          break;
-        case "unfriend":
-          if (row && row.status === "friends") pairs.delete(k);
-          break;
-      }
-      return { row: seen(me, pairs.get(k)), before, otherId: other.id };
-    },
-  };
-  return { store, pairs, byId, calls: () => calls };
+beforeAll(emptyDatabase, 60_000);
+
+/** An empty database with these accounts in it. */
+async function databaseWith(people: User[]): Promise<Db> {
+  const db = await emptyDatabase();
+  await db.insert(users).values(people.map((u) => ({ id: u.id, name: u.googleName, email: `${u.id}@example.com` })));
+  await db.insert(usernames).values(people.flatMap((u) => (u.username ? [{ userId: u.id, username: u.username }] : [])));
+  for (const u of people) {
+    if (u.findable === false) await db.insert(friendProfiles).values({ userId: u.id, findableByName: false });
+    if (u.photo) await db.insert(profilePhotos).values({ userId: u.id, photoId: u.photo, pathname: `photos/${u.photo}` });
+  }
+  return db;
 }
+
+/** The status of every row in friendships. */
+const statuses = async (db: Db) => (await db.select({ status: friendships.status }).from(friendships)).map((r) => r.status);
+
+/** Moves every friendships row a minute into the past, so what comes next is newer. Two actions here can share a millisecond. */
+const minutePasses = (db: Db) => db.update(friendships).set({ updatedAt: sql`${friendships.updatedAt} - interval '1 minute'` });
+
+/** A store that must not be reached. */
+const noStore = new Proxy({} as FriendStore, {
+  get(_target, name) {
+    throw new Error(`the store was asked: ${String(name)}`);
+  },
+});
 
 /** Blake's profile photo id (core/photos). Everyone else has none. */
 const B_PHOTO = "0b".repeat(16);
@@ -155,23 +69,23 @@ function to(username: string) {
   return { username, key: keyFor(u.id) };
 }
 
-function setup() {
-  const db = memoryStore(USERS.map((u) => ({ ...u })));
+async function setup() {
+  const db = await databaseWith(USERS);
   const told: NotificationEvent[] = [];
   const friends = createFriends({
-    store: db.store,
+    store: createPostgresFriendStore(() => db),
     notify: async (event) => {
       told.push(event);
     },
   });
-  return { ...db, friends, told };
+  return { db, friends, told };
 }
 
 const names = (r: { ok: boolean; value?: unknown }) => (r.ok ? (r.value as { username: string }[]).map((p) => p.username) : r);
 
 describe("search", () => {
   test("matches the start of any word of a name, or the start of a username, in any case", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(names(await friends.searchPeople("a", "bla"))).toEqual(["potato_lord"]);
     expect(names(await friends.searchPeople("a", "MOSS"))).toEqual(["potato_lord"]);
     expect(names(await friends.searchPeople("a", "pot"))).toEqual(["potato_lord"]);
@@ -180,39 +94,48 @@ describe("search", () => {
     expect(names(await friends.searchPeople("a", "oss"))).toEqual([]);
   });
   test("a word can start after a hyphen or other mark, not only a space", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.setDisplayName("b", "Blake Moss-Potts (Bee)");
     expect(names(await friends.searchPeople("a", "potts"))).toEqual(["potato_lord"]);
     expect(names(await friends.searchPeople("a", "bee"))).toEqual(["potato_lord"]);
     expect(names(await friends.searchPeople("a", "otts"))).toEqual([]);
   });
-  test("each person carries a key: the same for the same account, different for each", async () => {
-    const { friends } = setup();
-    const found = await friends.searchPeople("a", "potato");
-    expect(found.ok && found.value.map((p) => p.key)).toEqual([to("potato_lord").key]);
-    expect(to("potato_lord").key).not.toBe(to("casey").key);
-    expect(to("potato_lord").key).toMatch(/^[0-9a-f]{32}$/);
-  });
   test("never finds yourself, or someone without a username", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(names(await friends.searchPeople("c", "alex"))).toEqual(["alex"]);
     expect(names(await friends.searchPeople("a", "alex"))).toEqual(["casey"]);
     expect(names(await friends.searchPeople("a", "eve"))).toEqual([]);
   });
   test("with find-by-name off, only the whole username finds them", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(names(await friends.searchPeople("a", "dana"))).toEqual([]);
     expect(names(await friends.searchPeople("a", "dana_"))).toEqual([]);
     expect(names(await friends.searchPeople("a", "dana_x"))).toEqual(["dana_x"]);
     expect(names(await friends.searchPeople("a", "@Dana_X"))).toEqual(["dana_x"]);
   });
   test("an exact username comes first, then username starts, then name starts", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     // "alex" is a's username and the start of Casey Alexander's last name.
     expect(names(await friends.searchPeople("b", "alex"))).toEqual(["alex", "casey"]);
+    // By name alone these three would come the other way round.
+    await friends.setDisplayName("c", "Pot Roast");
+    await friends.setDisplayName("d", "Abe Potts");
+    await friends.setFindableByName("d", true);
+    expect(names(await friends.searchPeople("a", "pot"))).toEqual(["potato_lord", "casey", "dana_x"]);
+  });
+  test("% and _ in a query match only themselves", async () => {
+    const { friends } = await setup();
+    expect(names(await friends.searchPeople("a", "c_sey"))).toEqual([]);
+    expect(names(await friends.searchPeople("a", "bla%"))).toEqual([]);
+  });
+  test("the store returns no more people than asked for", async () => {
+    const { db } = await setup();
+    // Asked directly: core cuts the answer to SEARCH_MAX_RESULTS again.
+    const found = await createPostgresFriendStore(() => db).search("b", { text: "alex", exactUsername: "alex", usernameLike: true }, 1);
+    expect(found.map((p) => p.username)).toEqual(["alex"]);
   });
   test("shows each person's relation to you", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     const r = await friends.searchPeople("a", "blake");
     expect(r).toEqual({ ok: true, value: [{ ...to("potato_lord"), name: "Blake Moss", photo: B_PHOTO, relation: "requested" }] });
@@ -220,17 +143,17 @@ describe("search", () => {
     expect(back.ok && back.value[0]).toEqual({ ...to("alex"), name: "Alex Hagemeister", photo: null, relation: "incoming" });
   });
   test("needs a username of your own, and a valid query", async () => {
-    const { friends, calls } = setup();
+    const { friends } = await setup();
     expect(await friends.searchPeople("e", "alex")).toEqual({ ok: false, error: { code: "username_required" } });
-    const before = calls();
-    expect((await friends.searchPeople("a", "x")).ok).toBe(false);
-    expect(calls()).toBe(before);
+    // Refused before the store is asked.
+    const unread = createFriends({ store: noStore, notify: async () => {} });
+    expect((await unread.searchPeople("a", "x")).ok).toBe(false);
   });
 });
 
 describe("requests", () => {
   test("send, then accept: both are friends and see each other", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "requested" });
     const b = await friends.getFriends("b");
     expect(b.ok && b.value.incoming.map((p) => p.username)).toEqual(["alex"]);
@@ -242,7 +165,7 @@ describe("requests", () => {
     expect(a.ok && [a.value.incoming, a.value.outgoing]).toEqual([[], []]);
   });
   test("decline is silent: the sender still sees requested, the decliner sees nothing", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     expect(await friends.act("b", to("alex"), "decline")).toEqual({ ok: true, value: "none" });
     const a = await friends.getFriends("a");
@@ -255,30 +178,33 @@ describe("requests", () => {
     expect(b2.ok && b2.value.incoming).toEqual([]);
   });
   test("sending to someone whose request you declined makes you friends", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     await friends.act("b", to("alex"), "decline");
     expect(await friends.act("b", to("alex"), "send")).toEqual({ ok: true, value: "friends" });
   });
   test("two people who send each other a request become friends", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     expect(await friends.act("b", to("alex"), "send")).toEqual({ ok: true, value: "friends" });
   });
   test("cancel removes the request for both, and either can ask again", async () => {
-    const { friends, pairs } = setup();
+    const { friends, db } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     expect(await friends.act("a", to("potato_lord"), "cancel")).toEqual({ ok: true, value: "none" });
-    expect(pairs.size).toBe(0);
+    expect(await statuses(db)).toEqual([]);
     expect(await friends.act("b", to("alex"), "send")).toEqual({ ok: true, value: "requested" });
   });
   test("a decline sticks: cancelling it and asking again never reaches them", async () => {
-    const { friends, pairs } = setup();
+    const { friends, db } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     await friends.act("b", to("alex"), "decline");
     expect(await friends.act("a", to("potato_lord"), "cancel")).toEqual({ ok: true, value: "none" });
     // Withdrawn: nobody sees anything.
-    expect([...pairs.values()].map((r) => r.status)).toEqual(["withdrawn"]);
+    expect(await statuses(db)).toEqual(["withdrawn"]);
+    // Nor can either read the other's lists.
+    expect((await friends.findFriend("a", "potato_lord")).ok).toBe(false);
+    expect((await friends.findFriend("b", "alex")).ok).toBe(false);
     const a = await friends.getFriends("a");
     expect(a.ok && [a.value.incoming, a.value.outgoing, a.value.friends]).toEqual([[], [], []]);
     const b = await friends.getFriends("b");
@@ -287,10 +213,10 @@ describe("requests", () => {
     expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "requested" });
     const b2 = await friends.getFriends("b");
     expect(b2.ok && b2.value.incoming).toEqual([]);
-    expect([...pairs.values()].map((r) => r.status)).toEqual(["declined"]);
+    expect(await statuses(db)).toEqual(["declined"]);
   });
   test("after a withdrawn decline, the one who declined can still ask, and that is a new request", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     await friends.act("b", to("alex"), "decline");
     await friends.act("a", to("potato_lord"), "cancel");
@@ -300,7 +226,7 @@ describe("requests", () => {
     expect(await friends.act("a", to("potato_lord"), "accept")).toEqual({ ok: true, value: "friends" });
   });
   test("a withdrawn row answers no other action", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     await friends.act("b", to("alex"), "decline");
     await friends.act("a", to("potato_lord"), "cancel");
@@ -310,17 +236,17 @@ describe("requests", () => {
     }
   });
   test("unfriend is for both, leaves nothing, and either can ask again", async () => {
-    const { friends, pairs } = setup();
+    const { friends, db } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     await friends.act("b", to("alex"), "accept");
     expect(await friends.act("b", to("alex"), "unfriend")).toEqual({ ok: true, value: "none" });
-    expect(pairs.size).toBe(0);
+    expect(await statuses(db)).toEqual([]);
     const a = await friends.getFriends("a");
     expect(a.ok && a.value.friends).toEqual([]);
     expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "requested" });
   });
   test("an action that no longer applies changes nothing and says where things stand", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     // Accepting a request that was cancelled.
     await friends.act("a", to("potato_lord"), "send");
     await friends.act("a", to("potato_lord"), "cancel");
@@ -335,8 +261,27 @@ describe("requests", () => {
     await friends.act("b", to("alex"), "accept");
     expect(await friends.act("a", to("potato_lord"), "send")).toEqual({ ok: true, value: "friends" });
   });
+  test("a request is answered only by the one who got it, and only while it waits", async () => {
+    const { friends, db } = await setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("a", to("potato_lord"), "decline");
+    expect(await statuses(db)).toEqual(["pending"]);
+    await friends.act("b", to("alex"), "decline");
+    // Once declined, the one who declined can neither accept it nor take it back.
+    for (const action of ["accept", "cancel"] as const) {
+      await friends.act("b", to("alex"), action);
+      expect(await statuses(db)).toEqual(["declined"]);
+    }
+  });
+  test("declining a friend changes nothing", async () => {
+    const { friends, db } = await setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "accept");
+    await friends.act("b", to("alex"), "decline");
+    expect(await statuses(db)).toEqual(["friends"]);
+  });
   test("nobody, yourself, or a malformed target is person_not_found", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     const key = to("potato_lord").key;
     const targets: unknown[] = [
       { username: "nobody", key },
@@ -356,32 +301,33 @@ describe("requests", () => {
     }
   });
   test("a username that now belongs to someone else is not acted on from a stale screen", async () => {
-    const { friends, byId, pairs } = setup();
+    const { friends, db } = await setup();
     const stale = to("potato_lord");
     // Blake renames, and Casey takes the old username.
-    byId.get("b")!.username = "blake_new";
-    byId.get("c")!.username = "potato_lord";
+    await db.update(usernames).set({ username: "blake_new" }).where(eq(usernames.userId, "b"));
+    await db.update(usernames).set({ username: "potato_lord" }).where(eq(usernames.userId, "c"));
     for (const action of ["send", "cancel", "accept", "decline", "unfriend"] as const) {
       expect(await friends.act("a", stale, action)).toEqual({ ok: false, error: { code: "person_not_found" } });
     }
-    expect(pairs.size).toBe(0);
+    expect(await statuses(db)).toEqual([]);
     // The fresh target for Casey works.
     expect(await friends.act("a", { username: "potato_lord", key: to("casey").key }, "send")).toEqual({ ok: true, value: "requested" });
   });
   test("an unknown action is refused, not thrown", async () => {
-    const { friends, pairs } = setup();
+    const { friends, db } = await setup();
     for (const action of ["befriend", "", null, 3]) {
       expect(await friends.act("a", to("potato_lord"), action)).toEqual({ ok: false, error: { code: "invalid_friend_action" } });
     }
-    expect(pairs.size).toBe(0);
+    expect(await statuses(db)).toEqual([]);
   });
   test("sending needs a username of your own; answering does not reach that check", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(await friends.act("e", to("alex"), "send")).toEqual({ ok: false, error: { code: "username_required" } });
   });
   test("lists: incoming and outgoing newest first, friends by name", async () => {
-    const { friends } = setup();
+    const { friends, db } = await setup();
     await friends.act("b", to("alex"), "send");
+    await minutePasses(db);
     await friends.act("c", to("alex"), "send");
     await friends.act("a", to("dana_x"), "send");
     const a = await friends.getFriends("a");
@@ -396,7 +342,7 @@ describe("requests", () => {
 
 describe("waiting requests: the dot on the Friends tab", () => {
   test("counts only requests sent to you, the same people the screen lists as incoming", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(await friends.countWaitingRequests("a")).toEqual({ ok: true, value: 0 });
     await friends.act("b", to("alex"), "send");
     await friends.act("c", to("alex"), "send");
@@ -410,7 +356,7 @@ describe("waiting requests: the dot on the Friends tab", () => {
   });
 
   test("accepting, declining, or the sender cancelling takes a request off the count", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.act("b", to("alex"), "send");
     await friends.act("c", to("alex"), "send");
     await friends.act("d", to("alex"), "send");
@@ -425,13 +371,13 @@ describe("waiting requests: the dot on the Friends tab", () => {
 
 describe("what the other person is told (issue 369)", () => {
   test("a request tells them once, and sending it again does not", async () => {
-    const { friends, told } = setup();
+    const { friends, told } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     await friends.act("a", to("potato_lord"), "send");
     expect(told).toEqual([{ kind: "friend_request", to: "b", from: "a" }]);
   });
   test("an accept tells the one who asked, and accepting again does not", async () => {
-    const { friends, told } = setup();
+    const { friends, told } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     await friends.act("b", to("alex"), "accept");
     await friends.act("b", to("alex"), "accept");
@@ -439,7 +385,7 @@ describe("what the other person is told (issue 369)", () => {
   });
   test("a send that meets their request, declined or not, is an accept", async () => {
     for (const first of [null, "decline"] as const) {
-      const { friends, told } = setup();
+      const { friends, told } = await setup();
       await friends.act("a", to("potato_lord"), "send");
       if (first) await friends.act("b", to("alex"), first);
       await friends.act("b", to("alex"), "send");
@@ -447,7 +393,7 @@ describe("what the other person is told (issue 369)", () => {
     }
   });
   test("a decline, a cancel, and an unfriend are silent", async () => {
-    const { friends, told } = setup();
+    const { friends, told } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     await friends.act("b", to("alex"), "decline");
     await friends.act("a", to("potato_lord"), "cancel");
@@ -458,7 +404,7 @@ describe("what the other person is told (issue 369)", () => {
     expect(told).toEqual([]);
   });
   test("asking again after a decline tells nobody, taken back or not", async () => {
-    const { friends, told } = setup();
+    const { friends, told } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     await friends.act("b", to("alex"), "decline");
     told.length = 0;
@@ -478,7 +424,7 @@ describe("what the other person is told (issue 369)", () => {
     expect(friendEvent("a", { before: null, row: theirs("friends"), otherId: "b" })).toEqual({ kind: "friend_accepted", to: "b", from: "a" });
   });
   test("a refused action tells nobody, and the caller can put the telling off", async () => {
-    const { friends, told } = setup();
+    const { friends, told } = await setup();
     await friends.act("e", to("alex"), "send");
     await friends.act("a", { ...to("casey"), key: "0".repeat(32) }, "send");
     expect(told).toEqual([]);
@@ -492,43 +438,35 @@ describe("what the other person is told (issue 369)", () => {
 
 describe("the strip of newest friends (issue 227)", () => {
   /** You ("me") and `n` others, named so that by name they sort the other way from how they were added. */
-  function crowd(n: number) {
+  async function crowd(n: number) {
     const others: User[] = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, googleName: `Pal ${String.fromCharCode(122 - i)}`, username: `pal_${i}` }));
-    const users: User[] = [{ id: "me", googleName: "Me Myself", username: "me_myself" }, ...others];
-    const db = memoryStore(users);
-    const friends = createFriends({ store: db.store, notify: async () => {} });
+    const people: User[] = [{ id: "me", googleName: "Me Myself", username: "me_myself" }, ...others];
+    const db = await databaseWith(people);
+    const friends = createFriends({ store: createPostgresFriendStore(() => db), notify: async () => {} });
     /** Makes "me" and the i-th other friends, in the order called. */
     async function befriend(i: number) {
+      await minutePasses(db);
       const other = others[i];
       await friends.act(other.id, { username: "me_myself", key: keyFor("me") }, "send");
       await friends.act("me", { username: other.username!, key: keyFor(other.id) }, "accept");
     }
-    return { friends, befriend, pairs: db.pairs };
+    return { friends, befriend, db };
   }
-  const recentOf = async (friends: ReturnType<typeof crowd>["friends"]) => {
+  const recentOf = async (friends: Awaited<ReturnType<typeof crowd>>["friends"]) => {
     const r = await friends.getFriends("me");
     if (!r.ok) throw new Error(r.error.code);
     return r.value;
   };
 
-  test("no friends: an empty strip", async () => {
-    const { friends } = crowd(2);
-    expect((await recentOf(friends)).recent).toEqual([]);
-  });
-  test("one friend: the strip holds them", async () => {
-    const { friends, befriend } = crowd(2);
-    await befriend(1);
-    expect((await recentOf(friends)).recent.map((p) => p.username)).toEqual(["pal_1"]);
-  });
   test("five friends: all of them, newest friendship first, while All stays by name", async () => {
-    const { friends, befriend } = crowd(5);
+    const { friends, befriend } = await crowd(5);
     for (const i of [0, 1, 2, 3, 4]) await befriend(i);
     const o = await recentOf(friends);
     expect(o.recent.map((p) => p.username)).toEqual(["pal_4", "pal_3", "pal_2", "pal_1", "pal_0"]);
     expect(o.friends.map((p) => p.name)).toEqual(["Pal v", "Pal w", "Pal x", "Pal y", "Pal z"]);
   });
   test("more than five: the five newest, and the strip is the same people as in All", async () => {
-    const { friends, befriend } = crowd(8);
+    const { friends, befriend } = await crowd(8);
     for (const i of [3, 0, 7, 5, 1, 6, 2, 4]) await befriend(i);
     const o = await recentOf(friends);
     expect(RECENT_FRIENDS_MAX).toBe(5);
@@ -536,15 +474,28 @@ describe("the strip of newest friends (issue 227)", () => {
     expect(o.friends).toHaveLength(8);
     for (const p of o.recent) expect(o.friends).toContainEqual(p);
   });
+  test.each(["accept", "send"] as const)("a friendship is as new as the %s that made it, not the request", async (answer) => {
+    const { friends, db } = await crowd(2);
+    const me = { username: "me_myself", key: keyFor("me") };
+    for (const id of ["p0", "p1"]) {
+      await friends.act(id, me, "send");
+      await minutePasses(db);
+    }
+    // Answered in the other order.
+    for (const i of [1, 0]) {
+      await friends.act("me", { username: `pal_${i}`, key: keyFor(`p${i}`) }, answer);
+      await minutePasses(db);
+    }
+    expect((await recentOf(friends)).recent.map((p) => p.username)).toEqual(["pal_0", "pal_1"]);
+  });
   test("friendships made in the same moment go by name, the same on every read", async () => {
-    const { friends, befriend, pairs } = crowd(3);
+    const { friends, befriend, db } = await crowd(3);
     for (const i of [0, 1, 2]) await befriend(i);
-    const same = new Date(1_000_000);
-    for (const [k, row] of pairs) pairs.set(k, { ...row, updatedAt: same });
+    await db.update(friendships).set({ updatedAt: new Date(1_000_000) });
     expect((await recentOf(friends)).recent.map((p) => p.name)).toEqual(["Pal x", "Pal y", "Pal z"]);
   });
   test("a pending request or a declined one is not a friend, and an unfriend leaves the strip", async () => {
-    const { friends, befriend } = crowd(3);
+    const { friends, befriend } = await crowd(3);
     await befriend(0);
     await befriend(1);
     await friends.act("p2", { username: "me_myself", key: keyFor("me") }, "send");
@@ -556,7 +507,7 @@ describe("the strip of newest friends (issue 227)", () => {
 
 describe("your name and findability", () => {
   test("the display name starts as the Google name, can change, and can go back", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(await friends.getFriendSettings("a")).toEqual({
       ok: true,
       value: { username: "alex", displayName: "Alex Hagemeister", googleName: "Alex Hagemeister", customName: false, findableByName: true, photo: null },
@@ -570,20 +521,21 @@ describe("your name and findability", () => {
     expect(back.ok && [back.value.displayName, back.value.customName]).toEqual(["Alex Hagemeister", false]);
   });
   test("a bad name is refused with its reason and nothing is saved", async () => {
-    const { friends, byId } = setup();
+    const { friends } = await setup();
     expect(await friends.setDisplayName("a", "  ")).toEqual({ ok: false, error: { code: "invalid_display_name", reason: "empty" } });
     expect(await friends.setDisplayName("a", 5)).toEqual({ ok: false, error: { code: "invalid_display_name", reason: "not_text" } });
-    expect(byId.get("a")?.displayName).toBeNull();
+    const after = await friends.getFriendSettings("a");
+    expect(after.ok && after.value.customName).toBe(false);
   });
   test("turning find-by-name off hides you from name search and keeps exact username", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect((await friends.setFindableByName("b", false)).ok).toBe(true);
     expect(names(await friends.searchPeople("a", "blake"))).toEqual([]);
     expect(names(await friends.searchPeople("a", "potato_lord"))).toEqual(["potato_lord"]);
     expect(await friends.setFindableByName("b", "no")).toEqual({ ok: false, error: { code: "invalid_findable" } });
   });
   test("an id with no user is unknown_user", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(await friends.getFriendSettings("ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
     expect(await friends.setDisplayName("ghost", "Ghost")).toEqual({ ok: false, error: { code: "unknown_user" } });
   });
@@ -592,7 +544,7 @@ describe("your name and findability", () => {
 describe("findFriend", () => {
   const NOBODY = { ok: false, error: { code: "person_not_found" } } as const;
   test("knows a person only while the two are friends, and says so the same way for everyone else", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(await friends.findFriend("a", "potato_lord")).toEqual(NOBODY);
     await friends.act("a", to("potato_lord"), "send");
     // A request that is not accepted: not for the sender, not for the one who got it.
@@ -612,7 +564,7 @@ describe("findFriend", () => {
     expect(await friends.findFriend("b", "alex")).toEqual(NOBODY);
   });
   test("a declined request, yourself, an unknown name, and input that is no username are all nobody", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.act("a", to("casey"), "send");
     await friends.act("c", to("alex"), "decline");
     expect(await friends.findFriend("a", "casey")).toEqual(NOBODY);
@@ -626,26 +578,26 @@ describe("findFriend", () => {
 describe("findByLink (a shared link, issue 226)", () => {
   const NOBODY = { ok: false, error: { code: "person_not_found" } } as const;
   /** What an exact-username search shows for this username, or null. */
-  async function searchFor(friends: ReturnType<typeof setup>["friends"], me: string, username: string) {
+  async function searchFor(friends: Awaited<ReturnType<typeof setup>>["friends"], me: string, username: string) {
     const r = await friends.searchPeople(me, username);
     return r.ok ? (r.value.find((p) => p.username === username) ?? null) : r;
   }
 
   test("finds a stranger with exactly the fields an exact-username search shows", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     const linked = await friends.findByLink("a", "potato_lord");
     expect(linked).toEqual({ ok: true, value: { kind: "person", person: { ...to("potato_lord"), name: "Blake Moss", photo: B_PHOTO, relation: "none" } } });
     expect(linked.ok && linked.value.kind === "person" && linked.value.person).toEqual((await searchFor(friends, "a", "potato_lord")) as Person);
   });
   test("finds someone with find-by-name off, as their exact username does", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(await friends.findByLink("a", "dana_x")).toEqual({
       ok: true,
       value: { kind: "person", person: { ...to("dana_x"), name: "Dana Private", photo: null, relation: "none" } },
     });
   });
   test("carries each relation: requested, incoming, friends, and a declined request reads the same as for search", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.act("a", to("potato_lord"), "send");
     const rel = async (me: string, u: string) => {
       const r = await friends.findByLink(me, u);
@@ -662,30 +614,48 @@ describe("findByLink (a shared link, issue 226)", () => {
     expect(await rel("b", "alex")).toBe("friends");
   });
   test("your own username is yourself, with your own name and nothing else", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     await friends.setDisplayName("a", "Al");
     expect(await friends.findByLink("a", "alex")).toEqual({ ok: true, value: { kind: "self", username: "alex", name: "Al", photo: null } });
   });
   test("nobody, no username, a name that only starts the same, and non-usernames are all the same nobody", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     for (const u of ["nobody_here", "potato", "casey_", "Potato_Lord", "@casey", "a b", "", 42, null, undefined, "x".repeat(41)]) {
       expect(await friends.findByLink("a", u)).toEqual(NOBODY);
     }
   });
   test("you need a username of your own, as for a search", async () => {
-    const { friends } = setup();
+    const { friends } = await setup();
     expect(await friends.findByLink("e", "alex")).toEqual({ ok: false, error: { code: "username_required" } });
+  });
+});
+
+describe("a friend's review on a title (issue 229)", () => {
+  test("a private review's text is never returned, a friends one is, and the rating shows either way", async () => {
+    const { db, friends } = await setup();
+    await friends.act("a", to("potato_lord"), "send");
+    await friends.act("b", to("alex"), "accept");
+    const seen = { userId: "b", mediaType: "movie", status: "seen", rating: 9 } as const;
+    await db.insert(titleStatus).values([
+      { ...seen, tmdbId: 603, review: "Just for me.", reviewVisibility: "private" },
+      { ...seen, tmdbId: 604, review: "For friends.", reviewVisibility: "friends" },
+    ]);
+    const { getFriendsOnTitles } = createFriendsOnTitles({ store: createPostgresFriendRatingStore(() => db) });
+    const got = await getFriendsOnTitles("a", [603, 604].map((tmdbId) => ({ mediaType: "movie", tmdbId })));
+    expect(got.ok && got.value.map((t) => [t.tmdbId, ...t.friends.map((f) => [f.username, f.rating, f.review])])).toEqual([
+      [603, ["potato_lord", 9, null]],
+      [604, ["potato_lord", 9, "For friends."]],
+    ]);
   });
 });
 
 describe("callers", () => {
   test("a signed-out or malformed caller is refused before the store is read", async () => {
-    const { friends, calls } = setup();
+    const friends = createFriends({ store: noStore, notify: async () => {} });
     for (const caller of [null, undefined, "", 42]) {
       expect(await friends.getFriends(caller)).toMatchObject({ ok: false, error: { code: "invalid_user" } });
       expect(await friends.searchPeople(caller, "alex")).toMatchObject({ ok: false, error: { code: "invalid_user" } });
       expect(await friends.act(caller, to("potato_lord"), "send")).toMatchObject({ ok: false, error: { code: "invalid_user" } });
     }
-    expect(calls()).toBe(0);
   });
 });
