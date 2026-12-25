@@ -342,8 +342,8 @@ async function onNoListRefused(userId: string, ref: TitleId): Promise<Outcome> {
  * the card came with. Its status and rating are the ones written, and sorted_at is the row's updated_at, the write's
  * own `now`. `from up` makes it insert nothing when the write wrote nothing. A retry of a sort that landed logs no
  * second row because the deck's guards refuse the retry (a Discover card's on-no-list guard, Seen it's refusal of a
- * Seen title), so nothing is written to log. The exception is a Skip, which goes over a Skip (issue 99): one retried
- * with no write id, as only a page from before issue 338 could, is a second Skip and logs as one. A sort sent with a write id logs the id (issue 337), so an Undo by
+ * Seen title), so nothing is written to log. The exception is a landed Skip, which any later tap goes over (issue 99):
+ * tapped again after its answer was lost (Discover gives the new tap its own id), it is a second Skip and logs as one. A sort sent with a write id logs the id (issue 337), so an Undo by
  * that id deletes exactly its row. A retry of a sort with a write id writes nothing (its claim fails), so it logs
  * nothing either.
  */
