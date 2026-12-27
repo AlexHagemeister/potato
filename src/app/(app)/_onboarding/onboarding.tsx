@@ -87,7 +87,7 @@ const RING = "rounded-[1.2rem] border-2 border-accent motion-safe:animate-pulse"
  * and placeTabHint). The label always sits just above the four buttons, so it never covers them or the tab bar. For
  * the Profile tab, under the buttons, the arrow runs on down across the buttons' row to the tab. Never modal, and
  * never in the way of a tap: the ring and the arrow take no taps. The label may cover the card above the buttons
- * while it shows. If it would cover the deck's top row (where the Undo toast shows) or the error notice, it hides
+ * while it shows. If it would cover the deck's top row, the Undo toast, or the error notice, it hides
  * and only the ring shows.
  */
 function HintLayer({ hint, index, measureKey }: { hint: Hint; index: number; measureKey: string }) {
@@ -221,9 +221,9 @@ function HintLayer({ hint, index, measureKey }: { hint: Hint; index: number; mea
 
 /**
  * What the hint's label must never cover, besides the buttons (core's placement keeps it above those): the deck's
- * top row, where the Undo toast shows, and its error notice.
+ * top row, its Undo toast (over the top of the poster), and its error notice.
  */
-const KEEP_CLEAR = ['[data-slot="deck-controls"]', '[data-toast="notice"]'].join(", ");
+const KEEP_CLEAR = ['[data-slot="deck-controls"]', '[data-toast="undo"]', '[data-toast="notice"]'].join(", ");
 
 /** The tab bar's Profile tab. */
 const PROFILE_TAB = 'nav[aria-label="Main"] a[href="/profile"]';

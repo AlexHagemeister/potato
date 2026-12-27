@@ -40,7 +40,8 @@ import {
 
 function EmptyState({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex min-h-[60svh] flex-col items-center justify-center px-6 text-center">
+    // The padding keeps the text clear of an Undo toast at the top of the stage when the screen is short (landscape).
+    <div className="flex min-h-[60svh] flex-col items-center justify-center px-6 py-16 text-center">
       <p className="text-xl font-semibold">{title}</p>
       <div className="mt-2 text-muted">{children}</div>
       {action && <div className="mt-6">{action}</div>}
@@ -269,17 +270,15 @@ export function Deck({
     <Screen actions={<DeckButtons disabled={!card || handoff.holding || seenCard !== null || state.undoing} onTap={onTap} />}>
       <div ref={top} />
       {/*
-        The Undo toast shows in this row, clear of the card and the four buttons (issue 50). While it shows it
-        takes the place of the title and the mode picker: beside every mode name and a filter count, the
-        title's space alone is too narrow for the longest message at 390 px. Filters stays.
+        The row stays the same while the Undo toast shows: the mode picker and Filters are always here to tap (Alex,
+        issue 61). The toast sits over the top of the poster instead (the stage below).
       */}
       <div data-slot="deck-controls" className="mb-3 flex h-11 items-center justify-between gap-2">
-        {/* Hidden, it stays in the row but takes no width: leaving the flow and coming back as a notice shows would make WebKit lose the card's place (issue 61). */}
-        <h1 className={toast ? "sr-only static! -mr-2! shrink-0" : "text-lg font-semibold"}>Discover</h1>
-        {toast && <UndoPill message={toast.message} onUndo={() => void undoLastSort()} />}
-        {/* `relative`: the mode menu opens against this group, right-aligned with Filters at the screen's margin. `ml-auto`: the hidden heading above must not push the toast off the left margin. */}
+        {/* Under 360 px, the widest mode name and a filter count leave no room for the title, so only screen readers get it; the tab bar names the screen. */}
+        <h1 className="text-lg font-semibold max-[359px]:sr-only">Discover</h1>
+        {/* `relative`: the mode menu opens against this group, right-aligned with Filters at the screen's margin. `ml-auto`: keeps the group at the right margin when the title is hidden. */}
         <div className={`relative ml-auto flex shrink-0 items-center gap-2 ${ready ? "" : "invisible"}`}>
-          {!toast && <ModePicker value={choice.mode} onChange={(mode) => chooseDeck({ ...choice, mode })} />}
+          <ModePicker value={choice.mode} onChange={(mode) => chooseDeck({ ...choice, mode })} />
           <FilterControl
             compact
             value={choice.filters}
@@ -295,10 +294,11 @@ export function Deck({
       )}
       {/*
         Sticky, so an error that comes up while the card is scrolled is still seen (issue 61). Only as wide as its pill:
-        the card beside it stays free to tap.
+        the card beside it stays free to tap. Above the Undo toast (z-20), which scrolls with the card and can pass under
+        it: a tap on OK must never land on Undo. The mode menu (z-30) still opens over it.
       */}
       {notice && (
-        <div className="sticky top-0 z-10 mb-3 flex w-fit">
+        <div className="sticky top-0 z-25 mb-3 flex w-fit">
           <NoticePill message={notice.message} onDismiss={() => dismissNotice(notice.id)} />
         </div>
       )}
@@ -310,6 +310,20 @@ export function Deck({
       <div ref={stage} data-slot="deck-stage" data-handoff={handoff.step ?? undefined} className="relative">
         {/* First in the stage, so the handoff's rules for what follows the card frame never reach it. */}
         <SortGhosts ghosts={motion.ghosts} onDone={ghostDone} />
+        {/*
+          The Undo toast, over the top of the poster like the username reminder (_shell/username-ask.tsx), which steps
+          aside while this shows. The header row has no room for it beside the mode picker and Filters, and a row of
+          its own would push the IMDb rating below the fold on every sort (VISION invariant 5). It takes no space, so
+          nothing moves, and it stays clear of the title, the rating, and the four buttons (issue 50). Before the card
+          frame, so the handoff's rules never hide it. The mode menu (z-30) opens over it.
+        */}
+        {toast && (
+          <div data-slot="deck-toast" className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-2">
+            <div className="pointer-events-auto min-w-0 rounded-[22px] shadow-[0_8px_30px_rgba(0,0,0,0.6)]">
+              <UndoPill whole message={toast.message} onUndo={() => void undoLastSort()} />
+            </div>
+          </div>
+        )}
         {handoff.showLoading && (
           <div
             key={handoff.slotKey}

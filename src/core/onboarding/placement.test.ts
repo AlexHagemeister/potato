@@ -118,7 +118,7 @@ describe("placeHint", () => {
     expect(placeHint(input).kind).toBe("shown");
   });
 
-  test("it hides rather than cover the deck's top row, where the Undo toast shows", () => {
+  test("it hides rather than cover the deck's top row", () => {
     // Landscape on a small phone: 568 by 320. The top row sits where the label would go.
     const input = phone(568, 320, 1, { keepClear: [{ top: 12, bottom: 100, left: 16, right: 552 }] });
     expect(placeHint(input)).toEqual({ kind: "hidden" });
