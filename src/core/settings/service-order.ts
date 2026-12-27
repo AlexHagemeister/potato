@@ -29,6 +29,22 @@ export function channelBaseName(name: string): string | null {
 }
 
 /**
+ * An ad-supported plan of another service, which JustWatch lists as a service
+ * of its own: "Netflix Standard with Ads", "Amazon Prime Video with Ads",
+ * "Amazon Prime Video Free with Ads", "Paramount Plus Basic with Ads". The
+ * plan word before "with Ads" (Standard, Basic, Free) is part of the tier, not
+ * of the service's name.
+ */
+const AD_TIER_SUFFIX = /\s+(?:(?:standard|basic|free)\s+)?with\s+ads$/i;
+
+/** The base name of an ad tier ("Netflix" for "Netflix Standard with Ads"), or null when the name is not an ad tier. */
+export function adTierBaseName(name: string): string | null {
+  const trimmed = name.trim();
+  const match = AD_TIER_SUFFIX.exec(trimmed);
+  return match && match.index > 0 ? trimmed.slice(0, match.index) : null;
+}
+
+/**
  * A name as compared between a channel and its base service, and with a
  * search. TMDB writes the same service several ways ("MGM+" and "MGM Plus",
  * "AcornTV" and "Acorn TV"), so case, spaces and punctuation don't count, and
@@ -43,14 +59,19 @@ function nameKey(name: string): string {
  * display order (TMDB's per-country display_priorities, via
  * getProviderList).
  *
- * - The first `count` services that are not storefront channels.
+ * - The first `count` services that are not storefront channels or ad tiers
+ *   of a listed service.
  * - A channel ranks its base service: when "HBO Max Amazon Channel" sits
  *   above "HBO Max", "HBO Max" takes the channel's place. This only happens
  *   when a service with the base name is in the same list, however it is
  *   spelled (nameKey).
- * - Every id in `keepIds` is included wherever it ranks, channels too, so a
- *   saved service is always visible and a row never vanishes under the tap
- *   that deselects it.
+ * - An ad tier folds into its main service the same way: "Netflix Standard
+ *   with Ads" takes no slot of its own and ranks "Netflix". An ad tier whose
+ *   main service is not in the list keeps its own slot, since there is
+ *   nothing to fold it into.
+ * - Every id in `keepIds` is included wherever it ranks, channels and ad
+ *   tiers too, so a saved service is always visible and a row never
+ *   vanishes under the tap that deselects it.
  *
  * The result keeps the list's order, with each base service at its
  * promoted rank.
@@ -67,17 +88,19 @@ export function popularServices<T extends NamedService>(
     const key = nameKey(s.name);
     if (!byName.has(key)) byName.set(key, s);
   }
-  const channels = new Set<number>();
+  const folded = new Set<number>();
   services.forEach((s, i) => {
-    const base = channelBaseName(s.name);
+    const channelBase = channelBaseName(s.name);
+    const base = channelBase ?? adTierBaseName(s.name);
     if (base === null) return;
-    channels.add(s.id);
     const baseService = byName.get(nameKey(base));
+    // A channel never takes a slot; an ad tier gives its slot up only to its main service.
+    if (channelBase !== null || baseService) folded.add(s.id);
     if (baseService && i < rank.get(baseService.id)!) rank.set(baseService.id, i);
   });
   const byRank = (a: T, b: T) => rank.get(a.id)! - rank.get(b.id)!;
   const top = services
-    .filter((s) => !channels.has(s.id))
+    .filter((s) => !folded.has(s.id))
     .sort(byRank)
     .slice(0, Math.max(0, count));
   const shown = new Set(top.map((s) => s.id));
