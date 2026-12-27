@@ -6,6 +6,7 @@ import { logoUrl } from "../tmdb/images";
 import type { CountryProviders, TitleDetails, TitleSummary, WatchProvider } from "../tmdb/types";
 import type { Candidate, ImdbRating } from "../types";
 import { JUSTWATCH_ATTRIBUTION } from "../attribution";
+import { adTierMain } from "../settings/service-order";
 import type { Card, CardImdb, CardProvider, CardStreaming, CardUserState, StreamingOffer, UnknownStreaming } from "./types";
 
 type OfferKind = keyof Omit<CountryProviders, "link">;
@@ -36,6 +37,12 @@ export function imdbState(imdbId: string | null, ratings: ReadonlyMap<string, Im
 /**
  * Streaming info for one country, with the user's services flagged. Unknown
  * when the details carry no providers (null), never an empty known list.
+ *
+ * An ad tier ("Netflix Standard with Ads") folds into its main service, as in
+ * the settings picker, when the main service offers the title every way the
+ * tier does. The one entry is the user's when they have either. A tier that
+ * offers something more stays its own entry: "Amazon Prime Video Free with
+ * Ads" is free where Prime needs a subscription.
  */
 export function streamingFor(
   details: Pick<TitleDetails, "providersByCountry">,
@@ -66,16 +73,28 @@ export function streamingFor(
       }
     }
   }
+  const entries = [...byId.values()].map((e) => ({ ...e, isMine: mine.has(e.provider.id), priority: e.provider.displayPriority }));
+  const mains = new Map(entries.map((e) => [e.provider, e]));
+  const folded = new Set<number>();
+  for (const tier of entries) {
+    const found = tier.streams ? adTierMain(tier.provider.name, mains.keys()) : undefined;
+    const main = found && mains.get(found)!;
+    if (!main || !tier.offers.every((o) => main.offers.includes(o))) continue;
+    folded.add(tier.provider.id);
+    main.isMine ||= tier.isMine;
+    main.priority = Math.min(main.priority, tier.priority);
+  }
   const group = (p: CardProvider) => (p.streams ? (p.isMine ? 0 : 1) : 2);
-  const priority = new Map([...byId.values()].map(({ provider }) => [provider.id, provider.displayPriority]));
-  const providers = [...byId.values()]
-    .map(({ provider, offers, streams }): CardProvider => ({
+  const priority = new Map(entries.map((e) => [e.provider.id, e.priority]));
+  const providers = entries
+    .filter((e) => !folded.has(e.provider.id))
+    .map(({ provider, offers, streams, isMine }): CardProvider => ({
       id: provider.id,
       name: provider.name,
       logoUrl: logoUrl(provider.logoPath),
       offers,
       streams,
-      isMine: mine.has(provider.id),
+      isMine,
     }))
     .sort(
       (a, b) =>

@@ -54,6 +54,15 @@ function nameKey(name: string): string {
   return name.toLowerCase().replaceAll("+", "plus").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 }
 
+/** The main service of an ad tier, among `services`, however it is spelled (nameKey). Undefined when the name is not an ad tier or its main service is not there. */
+export function adTierMain<T extends { name: string }>(name: string, services: Iterable<T>): T | undefined {
+  const base = adTierBaseName(name);
+  if (base === null) return undefined;
+  const key = nameKey(base);
+  for (const s of services) if (nameKey(s.name) === key) return s;
+  return undefined;
+}
+
 /**
  * The services the picker opens on, for a list already in the country's
  * display order (TMDB's per-country display_priorities, via

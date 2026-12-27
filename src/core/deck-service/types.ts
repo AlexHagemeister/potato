@@ -31,7 +31,7 @@ export interface CardProvider {
   offers: StreamingOffer[];
   /** Streams it by subscription, free, or with ads (not rent or buy only). */
   streams: boolean;
-  /** One of the user's own services. */
+  /** One of the user's own services, or the main service of an ad tier they have. */
   isMine: boolean;
 }
 
@@ -56,7 +56,8 @@ interface StreamingBase {
 export interface KnownStreaming extends StreamingBase {
   kind: "known";
   /**
-   * One entry per service. Order: the user's services that stream it, then
+   * One entry per service, an ad tier folded into its main service
+   * (streamingFor). Order: the user's services that stream it, then
    * other services that stream it, then rent or buy only. Within each group,
    * TMDB's display order. Empty when TMDB lists nothing for the country.
    */
