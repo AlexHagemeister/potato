@@ -14,7 +14,7 @@ import { checkVersion, dismissRefresh, refreshNow, setRunningVersion, useRefresh
  * beside the deck's first requests. It is one small request and it changes nothing when the versions match.
  *
  * Where it sits: a row of its own at the top of the shell, above the screen. It covers nothing: not the card, the
- * four buttons, the tab bar, or the deck's top row where Undo shows. While it is up the screen is one row (48 px)
+ * four buttons, the tab bar, the deck's top row, or its Undo toast. While it is up the screen is one row (48 px)
  * shorter, so the lowest thing that fitted may need a scroll: at 390 by 844 a deck card's IMDb row loses its last
  * 10 px under the four buttons until the prompt is tapped or dismissed. It sits below every sheet. One tap on the row reloads, and one tap on the cross dismisses it for that version.
  */

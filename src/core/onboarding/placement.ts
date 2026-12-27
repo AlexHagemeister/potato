@@ -9,7 +9,7 @@
 //
 // While a hint shows, the label may cover card content above the buttons, the IMDb row included (the card still
 // shows the rating, and the hint goes with a sort, Got it, or Hide tips). It never covers the buttons or the tab
-// bar below them, so every tap still sorts. It also never covers the deck's top row, where the Undo toast shows,
+// bar below them, so every tap still sorts. It also never covers the deck's top row, the Undo toast,
 // or the error notice. If it would, the label hides until the next scroll or resize, and the ring on the button
 // stays.
 
@@ -45,7 +45,7 @@ export interface HintInput {
   height: number;
   /** The highest the label's top may go (below the top safe area). */
   minTop: number;
-  /** What the label must stay clear of, besides the buttons: the deck's top row and its error notice. */
+  /** What the label must stay clear of, besides the buttons: the deck's top row, its Undo toast, and its error notice. */
   keepClear: readonly Box[];
 }
 

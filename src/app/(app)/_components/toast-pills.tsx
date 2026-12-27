@@ -5,13 +5,15 @@ import { useEffect, useState } from "react";
 // The Undo toast and the error notice, shared by the deck and the full title card.
 // Presentational only: each screen owns the state, the timer, and where the pills sit.
 //
-// Where they sit (issue 50): in the screen's top row, never over the card. The
-// card's IMDb rating sits just above the fold (VISION invariant 5), so anything
-// laid over the bottom of the scroll area, or any strip that shrinks it, hides
-// the rating. The top row has room the card never uses.
+// Where they sit (issue 50): never over the bottom of the card. The card's IMDb
+// rating sits just above the fold (VISION invariant 5), so anything laid over
+// the bottom of the scroll area, or any strip that shrinks it, hides the rating.
+// The title card puts them in its top row. The deck's top row is full (the mode
+// picker and Filters stay there, issue 61), so its Undo sits over the top of
+// the poster.
 
 // No vertical padding: each button fills the pill's full 44 px height, so its tap target meets the 44 pt minimum
-// (issue 68) and the pill still fits the 44 px top row without moving anything.
+// (issue 68) and the pill still fits a 44 px top row without moving anything.
 const PILL = "flex min-h-11 min-w-0 items-center gap-2 rounded-full bg-surface-raised pr-1 pl-4 ring-1 ring-hairline";
 
 /**
@@ -33,8 +35,8 @@ function Announced({ message }: { message: string }) {
 }
 
 /**
- * The confirmation of a sort, with its Undo. The message wraps to two lines when the row is narrow, and
- * at 320 px, beside a filter count, the longest one needs the button's tighter sides to fit in them (issue 61).
+ * The confirmation of a sort, with its Undo. The message wraps to two lines when the space is narrow, and the
+ * button's sides are tighter under 360 px, so a long message keeps more of its width (issue 61).
  * `onDismiss` adds a cross, for an Undo that stays up until it is tapped.
  */
 export function UndoPill({ message, onUndo, onDismiss }: { message: string; onUndo: () => void; onDismiss?: () => void }) {
