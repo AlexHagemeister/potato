@@ -27,6 +27,7 @@ import { useSheetKeys } from "./sheet-keys";
  *     top of the poster on Discover, which scrolls with the card. It covers
  *     neither the title, nor the IMDb rating (VISION invariant 5), nor the
  *     four buttons, and it is not modal, so cards can be sorted with it up.
+ *     While the deck's Undo toast shows, in the same place, it steps aside.
  *     Its button opens the same sheet.
  *
  * Either closes with one tap, and the deck is loaded underneath throughout
@@ -89,12 +90,16 @@ export default function AskLayer({ initial }: { initial: unknown }) {
 /**
  * The deck's frame around its card (_deck/deck.tsx), while it is on screen. It comes and goes with the card (Discover,
  * a card dealt), so it is looked up again whenever the page changes. Only for the reminder, which sits in it.
+ *
+ * None while the deck's Undo toast shows: it takes the same place, and a tap meant for the reminder's button would land
+ * on Undo (issue 61). The reminder is not closed by that. It comes back when the toast goes.
  */
 function useCardFrame(wanted: boolean): HTMLElement | null {
   const [frame, setFrame] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!wanted) return;
-    const find = () => setFrame(document.querySelector<HTMLElement>('[data-slot="card-frame"]'));
+    const find = () =>
+      setFrame(document.querySelector('[data-toast="undo"]') ? null : document.querySelector<HTMLElement>('[data-slot="card-frame"]'));
     find();
     const watch = new MutationObserver(find);
     watch.observe(document.body, { childList: true, subtree: true });
