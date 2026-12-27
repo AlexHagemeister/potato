@@ -2,6 +2,7 @@
 // country lists hundreds of services (about 340 in the US), so the picker
 // opens on the most-used ones and reaches the rest by search or "Show all".
 // Pure, so the client component can call it and tests need no database.
+// Cards use its ad-tier rule too (streamingFor in deck-service/card.ts).
 
 /** How many services the picker shows before "Show all". */
 export const POPULAR_SERVICES_COUNT = 20;
