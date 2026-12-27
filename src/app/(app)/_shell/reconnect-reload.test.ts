@@ -25,15 +25,19 @@ describe("navigationTarget", () => {
 
 describe("reloadTarget", () => {
   test("loads the screen that failed offline while the grey placeholder is on screen", () => {
-    expect(reloadTarget("/", true)).toBe("/");
+    expect(reloadTarget("/", true, false)).toBe("/");
   });
 
   test("leaves a screen that shows something alone, such as one reached by Back", () => {
-    expect(reloadTarget("/lists", false)).toBeNull();
+    expect(reloadTarget("/lists", false, false)).toBeNull();
+  });
+
+  test("waits while someone is typing or has a dialog open, such as search pulled down over the grey screen", () => {
+    expect(reloadTarget("/lists", true, true)).toBeNull();
   });
 
   test("does nothing when no screen failed offline", () => {
-    expect(reloadTarget(null, true)).toBeNull();
-    expect(reloadTarget(null, false)).toBeNull();
+    expect(reloadTarget(null, true, false)).toBeNull();
+    expect(reloadTarget(null, false, false)).toBeNull();
   });
 });
