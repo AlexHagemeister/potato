@@ -10,11 +10,14 @@ export function PlaceholderScreen({ title, note }: { title: string; note: string
   );
 }
 
-/** What a tab shows while its page streams in. Quiet on purpose: no spinner. */
+/**
+ * What a tab shows while its page streams in. Quiet on purpose: no spinner. Marked so that a screen left here by a
+ * tap with no connection loads once the connection returns (reconnect-reload.ts).
+ */
 export function ScreenSkeleton() {
   return (
     <Screen>
-      <div className="mb-4 h-10 w-40 rounded-lg bg-surface" />
+      <div data-screen-skeleton="" className="mb-4 h-10 w-40 rounded-lg bg-surface" />
       <div className="space-y-3">
         <div className="h-14 rounded-xl bg-surface" />
         <div className="h-14 rounded-xl bg-surface" />
