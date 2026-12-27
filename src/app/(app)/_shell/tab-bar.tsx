@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Fragment, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { FriendsTab } from "./friends-tab";
+import { installReconnectReload } from "./reconnect-reload";
 import { listsTabHref, rememberedSeenSort, subscribeSeenSort } from "./seen-sort-memory";
 import { useSignedOutCover } from "./signed-out-cover";
 import { iconProps, tabLinkClass } from "./tab-style";
@@ -67,6 +68,9 @@ function isActive(pathname: string, href: Tab["href"]): boolean {
 export function TabBar() {
   const pathname = usePathname();
   const covered = useSignedOutCover();
+  // A screen left grey by a tab tapped offline loads once the connection returns. Here because the bar stays mounted
+  // on every screen.
+  useEffect(installReconnectReload, []);
   // The Lists tab reopens Seen in the sort last picked on this device. Null on the server and until hydration, so
   // the first render matches the server's.
   const seenSort = useSyncExternalStore(subscribeSeenSort, rememberedSeenSort, () => null);
