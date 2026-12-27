@@ -2,6 +2,7 @@
 // country lists hundreds of services (about 340 in the US), so the picker
 // opens on the most-used ones and reaches the rest by search or "Show all".
 // Pure, so the client component can call it and tests need no database.
+// Cards use its ad-tier rule too (streamingFor in deck-service/card.ts).
 
 /** How many services the picker shows before "Show all". */
 export const POPULAR_SERVICES_COUNT = 20;
@@ -52,6 +53,15 @@ export function adTierBaseName(name: string): string | null {
  */
 function nameKey(name: string): string {
   return name.toLowerCase().replaceAll("+", "plus").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+}
+
+/** The main service of an ad tier, among `services`, however it is spelled (nameKey). Undefined when the name is not an ad tier or its main service is not there. */
+export function adTierMain<T extends { name: string }>(name: string, services: Iterable<T>): T | undefined {
+  const base = adTierBaseName(name);
+  if (base === null) return undefined;
+  const key = nameKey(base);
+  for (const s of services) if (nameKey(s.name) === key) return s;
+  return undefined;
 }
 
 /**
