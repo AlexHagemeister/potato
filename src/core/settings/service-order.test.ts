@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { channelBaseName, filterServices, popularServices, servicesToShow } from "./service-order";
+import { adTierBaseName, channelBaseName, filterServices, popularServices, servicesToShow } from "./service-order";
 
 // Shaped like TMDB's US list: display order, with storefront channels mixed in
 // and the base "HBO Max" ranked far below its Amazon channel.
@@ -18,6 +18,23 @@ const US = [
 ];
 const names = (list: { name: string }[]) => list.map((s) => s.name);
 
+// The head of TMDB's GB list as read on 2026-12-26, with its ad tiers where
+// TMDB ranks them (the Prime Video free tier was the 20th popular service).
+const GB = [
+  { id: 8, name: "Netflix" },
+  { id: 9, name: "Amazon Prime Video" },
+  { id: 350, name: "Apple TV" },
+  { id: 337, name: "Disney Plus" },
+  { id: 613, name: "Amazon Prime Video Free with Ads" },
+  { id: 531, name: "Paramount Plus" },
+  { id: 103, name: "Channel 4" },
+  { id: 1796, name: "Netflix Standard with Ads" },
+  { id: 2100, name: "Amazon Prime Video with Ads" },
+  { id: 2304, name: "Paramount Plus Basic with Ads" },
+  { id: 38, name: "BBC iPlayer" },
+  { id: 11, name: "MUBI" },
+];
+
 describe("channelBaseName", () => {
   test("strips the Amazon, Apple TV, and Roku channel suffixes, in any case", () => {
     expect(channelBaseName("HBO Max Amazon Channel")).toBe("HBO Max");
@@ -35,7 +52,53 @@ describe("channelBaseName", () => {
   });
 });
 
+describe("adTierBaseName", () => {
+  test("strips the with-Ads suffix and the plan word before it, in any case", () => {
+    expect(adTierBaseName("Netflix Standard with Ads")).toBe("Netflix");
+    expect(adTierBaseName("Amazon Prime Video with Ads")).toBe("Amazon Prime Video");
+    expect(adTierBaseName("Amazon Prime Video Free with Ads")).toBe("Amazon Prime Video");
+    expect(adTierBaseName("Paramount Plus Basic with Ads")).toBe("Paramount Plus");
+    expect(adTierBaseName("Hulu With ADS ")).toBe("Hulu");
+  });
+
+  test("leaves other names alone", () => {
+    expect(adTierBaseName("Netflix")).toBeNull();
+    expect(adTierBaseName("Paramount Plus Essential")).toBeNull();
+    expect(adTierBaseName("Peacock Premium")).toBeNull();
+    expect(adTierBaseName("With Ads")).toBeNull();
+  });
+});
+
 describe("popularServices", () => {
+  test("an ad tier takes no slot, and the next service fills it", () => {
+    expect(names(popularServices(GB, [], 6))).toEqual(["Netflix", "Amazon Prime Video", "Apple TV", "Disney Plus", "Paramount Plus", "Channel 4"]);
+    expect(names(popularServices(GB)).some((n) => /with ads$/i.test(n))).toBe(false);
+    expect(popularServices(GB).length).toBe(GB.length - 4);
+  });
+
+  test("an ad tier ranks its main service at the tier's place", () => {
+    const list = [
+      { id: 1, name: "Netflix" },
+      { id: 2, name: "Paramount Plus Basic with Ads" },
+      { id: 3, name: "Hulu" },
+      { id: 4, name: "Paramount+" },
+    ];
+    expect(names(popularServices(list, [], 2))).toEqual(["Netflix", "Paramount+"]);
+  });
+
+  test("an ad tier whose main service is not listed keeps its slot", () => {
+    const list = [
+      { id: 1, name: "Netflix" },
+      { id: 2, name: "Paramount Plus Basic with Ads" },
+      { id: 3, name: "Hulu" },
+    ];
+    expect(names(popularServices(list, [], 2))).toEqual(["Netflix", "Paramount Plus Basic with Ads"]);
+  });
+
+  test("a saved ad tier is still shown, in display order", () => {
+    expect(names(popularServices(GB, [1796], 3))).toEqual(["Netflix", "Amazon Prime Video", "Apple TV", "Netflix Standard with Ads"]);
+  });
+
   test("takes the first services in display order, skipping storefront channels", () => {
     expect(names(popularServices(US, [], 4))).toEqual(["Netflix", "Amazon Prime Video", "Disney Plus", "HBO Max"]);
   });
@@ -147,6 +210,11 @@ describe("servicesToShow", () => {
 
   test("Show all returns the whole list in display order", () => {
     expect(servicesToShow(US, { query: "", showAll: true, keepIds: [] })).toEqual(US);
+  });
+
+  test("Show all and search still list ad tiers", () => {
+    expect(names(servicesToShow(GB, { query: "", showAll: true, keepIds: [] }))).toContain("Netflix Standard with Ads");
+    expect(names(servicesToShow(GB, { query: "netflix", showAll: false, keepIds: [] }))).toEqual(["Netflix", "Netflix Standard with Ads"]);
   });
 
   test("otherwise the popular group, with kept services", () => {
