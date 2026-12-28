@@ -107,6 +107,6 @@ describe("runSave", () => {
     await runSave(ref, landed, envelope);
     signedIn = true;
     await quietly(() => runSave(ref, fault, envelope));
-    expect(told.filter((t) => t.ok)).toEqual([]);
+    expect(told).toEqual([]);
   });
 });

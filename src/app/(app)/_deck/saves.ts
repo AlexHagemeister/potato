@@ -107,7 +107,6 @@ function messageFor(error: CoreError, undo: boolean): string {
 
 /** How a card write words core's wrong_state (the title is somewhere the card didn't show), and whether to read the title's row for the screen. */
 interface CardRefusal {
-  ref: TitleId;
   /** The message for core's wrong_state, from the status the title has now. */
   stale: (status: TitleStatus) => string;
   /** The title card shows the row from the refusal. The deck drops the card, so it skips the read. */
@@ -119,7 +118,6 @@ interface CardRefusal {
  * rule (isChangedElsewhere), and so is the read after one (readChangedElsewhere).
  */
 interface UndoRefusal {
-  ref: TitleId;
   /** The title card shows the row from the refusal (issue 49). The deck takes the card out again, so it skips the read. */
   readCurrent: boolean;
 }
@@ -131,18 +129,17 @@ interface UndoRefusal {
  * or not_found means its own compare-and-set refused because the title changed since, which is stale too.
  */
 async function run(
+  ref: TitleId,
   fn: (userId: string) => Promise<Result<ActionOutcome>>,
   card: CardRefusal | null,
   undoOf: UndoRefusal | null = null,
 ): Promise<DeckActionResult> {
   const undo = card === null;
-  // Every caller passes one of the two.
-  const ref = (card?.ref ?? undoOf?.ref) as TitleId;
   const write = card
     ? async (userId: string) => {
         const result = await fn(userId);
         // After the response: a sorted title's facts for the For You ranker (issue 284).
-        if (result.ok) after(() => noteSortedTitle(card.ref));
+        if (result.ok) after(() => noteSortedTitle(ref));
         return result;
       }
     : fn;
@@ -150,24 +147,30 @@ async function run(
     undo,
     outage: undo ? UNDO_TRY_AGAIN : SAVE_TRY_AGAIN,
     logAs: "deck action failed:",
-    refused: (error, userId) => refusal(error, userId, card, undoOf),
+    refused: (error, userId) => refusal(error, userId, ref, card, undoOf),
   });
   return result.ok ? { ok: true, outcome: result.value } : result;
 }
 
 /** The words for one of core's refusals, with the title's row as it is now when the screen wants it and it could be read. */
-async function refusal(error: CoreError, userId: string, card: CardRefusal | null, undoOf: UndoRefusal | null): Promise<DeckRefusal> {
+async function refusal(
+  error: CoreError,
+  userId: string,
+  ref: TitleId,
+  card: CardRefusal | null,
+  undoOf: UndoRefusal | null,
+): Promise<DeckRefusal> {
   if (card && error.code === "write_undone") return { ok: false, error: WRITE_UNDONE, undone: true };
   if (card && error.code === "wrong_state") {
     const message = card.stale(error.status);
     if (!card.readCurrent) return { ok: false, error: message, stale: true };
-    const now = await getTitleState(userId, card.ref).catch(() => null);
+    const now = await getTitleState(userId, ref).catch(() => null);
     return { ok: false, error: message, stale: true, ...(now?.ok ? { current: now.value } : {}) };
   }
   if (undoOf && isChangedElsewhere(error)) {
     const message = messageFor(error, true);
     if (!undoOf.readCurrent) return { ok: false, error: message, stale: true };
-    const changed = await readChangedElsewhere(userId, undoOf.ref, error);
+    const changed = await readChangedElsewhere(userId, ref, error);
     return { ok: false, error: message, stale: true, ...(changed?.current !== undefined ? { current: changed.current } : {}) };
   }
   // An answered core error is a refusal that comes out the same on every try, so it never sets `retry`. Only
@@ -210,8 +213,7 @@ function sortTitle(
  * the write that landed. A client from before it sends none, and each tap is a write of its own.
  */
 export async function sortCardAction(kind: Exclude<SortKind, "seen">, ref: TitleId, writeId?: string): Promise<DeckActionResult> {
-  return run((userId) => sortTitle(kind, userId, ref, false, undefined, writeId), {
-    ref,
+  return run(ref, (userId) => sortTitle(kind, userId, ref, false, undefined, writeId), {
     // An unknown kind never gets here: sortTitle refuses it with invalid_move, not wrong_state.
     stale: () => STALE_SORT[kind],
     readCurrent: true,
@@ -236,8 +238,7 @@ export async function sortDeckCardAction(
   deck?: DeckSortContext,
   writeId?: string,
 ): Promise<DeckActionResult> {
-  return run((userId) => sortTitle(kind, userId, ref, true, deck, writeId), {
-    ref,
+  return run(ref, (userId) => sortTitle(kind, userId, ref, true, deck, writeId), {
     stale: (status) => (status === "seen" ? STALE_SORT[kind] : ALREADY_ON[status]),
     readCurrent: false,
   });
@@ -257,8 +258,7 @@ export async function markSeenAction(
 ): Promise<DeckActionResult> {
   const typed = typeof review === "string" && review.trim() !== "";
   const options = { deck, ...(writeId === undefined ? {} : { writeId }) };
-  return run((userId) => markSeen(userId, ref, { rating, review }, options), {
-    ref,
+  return run(ref, (userId) => markSeen(userId, ref, { rating, review }, options), {
     stale: () => (typed ? STALE_SEEN_TYPED : STALE_SEEN),
     readCurrent: true,
   });
@@ -269,7 +269,7 @@ export async function markSeenAction(
  * because it changed is `stale`. The deck takes the card out again either way, so it skips the read.
  */
 export async function undoSortAction(ref: TitleId, outcome: UndoInput): Promise<DeckActionResult> {
-  return run((userId) => restoreTitleState(userId, ref, outcome), null, { ref, readCurrent: false });
+  return run(ref, (userId) => restoreTitleState(userId, ref, outcome), null, { readCurrent: false });
 }
 
 /**
@@ -278,7 +278,7 @@ export async function undoSortAction(ref: TitleId, outcome: UndoInput): Promise<
  * stale when the title changed since. The deck takes the card out again on a refusal, so it skips the read.
  */
 export async function undoDeckWriteAction(ref: TitleId, writeId: string): Promise<DeckActionResult> {
-  return run((userId) => undoWrite(userId, ref, writeId), null, { ref, readCurrent: false });
+  return run(ref, (userId) => undoWrite(userId, ref, writeId), null, { readCurrent: false });
 }
 
 /**
@@ -287,7 +287,7 @@ export async function undoDeckWriteAction(ref: TitleId, writeId: string): Promis
  * (issue 49).
  */
 export async function undoCardSortAction(ref: TitleId, outcome: UndoInput): Promise<DeckActionResult> {
-  return run((userId) => restoreTitleState(userId, ref, outcome), null, { ref, readCurrent: true });
+  return run(ref, (userId) => restoreTitleState(userId, ref, outcome), null, { readCurrent: true });
 }
 
 /** Saves the Discover mode and filters to the profile, so they follow the user across devices. Core validates the choice. */

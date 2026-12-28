@@ -58,5 +58,9 @@ export function runSave<R extends SaveRefusal = SaveRefusal>(
   write: (userId: string) => Promise<Result<ActionOutcome>>,
   { undo = false, ...envelope }: Envelope<R> & { undo?: boolean },
 ): Promise<{ ok: true; value: ActionOutcome } | SaveRefusal | R> {
-  return runAsUser(async (userId) => tellFriendsOfSave(userId, ref, await write(userId), { undo }), envelope);
+  return runAsUser(async (userId) => {
+    const result = await write(userId);
+    if (result.ok) tellFriendsOfSave(userId, ref, result, { undo });
+    return result;
+  }, envelope);
 }
