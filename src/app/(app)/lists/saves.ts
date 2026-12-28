@@ -23,25 +23,20 @@ import {
   type UndoInput,
 } from "@/core/library";
 import type { TitleId } from "@/core/types";
-import { getCurrentUserForRequest } from "@/lib/current-user";
-import { tellFriendsOfSave } from "@/lib/tell-friends";
+import { runAsUser, runSave, type SaveRefusal } from "@/lib/run-save";
 import { COPY_REVIEW, STALE_SEEN } from "../_deck/stale-copy";
 
-export type ActionResult<T> =
-  | { ok: true; value: T }
-  /**
-   * `stale` means the title changed elsewhere (another device, the AI connection): reload the lists. The refusals
-   * of a removal and of the rating sheet's saves also carry `current`, the title's row as it is now, when it could
-   * be read. `retry` marks a save that the server's own fault (a thrown error, never one of core's refusals) stopped:
-   * it may have been written or not (a throw can follow a commit), so the screen reads the lists again, and an Undo
-   * can be offered again (core's undoAfterFailedUndo, issue 212), as the deck's is (_deck/saves.ts).
-   */
-  | { ok: false; error: string; stale?: boolean; retry?: boolean; current?: TitleRecord | null };
+/**
+ * A refusal as lib/run-save.ts words it. `stale` means reload the lists. The refusals of a removal and of the rating
+ * sheet's saves also carry `current`. On `retry` the screen reads the lists again, since the save may have landed.
+ */
+export type ActionResult<T> = { ok: true; value: T } | SaveRefusal;
 
-const SIGNED_OUT = "You're signed out. Sign in again to save.";
 const STALE = "This title changed since you opened this. Your lists are up to date now.";
 const NOT_REMOVED_CHANGED = "Not removed: the rating or review changed since you opened this. Open Edit rating to see it.";
 const NOT_REMOVED_GONE = "Not removed: this title changed since you opened this and isn't on your Seen list now.";
+const NOT_REMOVED = "Couldn't remove. Try again.";
+const SAVE_TRY_AGAIN = "Couldn't save. Try again.";
 
 /*
  * A rating sheet's save refused because the title changed since it opened (issues 79 and 103). The sheet stays open with
@@ -98,12 +93,9 @@ function markSeenRefused(current: TitleRecord | null | undefined, typed: boolean
   return withCopy(`Not saved: this title left your Watchlist since you opened this. ${whereNow(current)}`, typed);
 }
 
-/** Presentation only: the words the screen shows for each core error. */
-function failure(error: CoreError): { ok: false; error: string; stale?: boolean } {
+/** Presentation only: the words the screen shows for each core error. A signed-out one never gets here (lib/run-save.ts). */
+function failure(error: CoreError): SaveRefusal {
   switch (error.code) {
-    case "invalid_user":
-    case "unknown_user":
-      return { ok: false, error: SIGNED_OUT };
     case "wrong_state":
     case "stale_value":
     case "not_found":
@@ -119,37 +111,37 @@ function failure(error: CoreError): { ok: false; error: string; stale?: boolean 
   }
 }
 
-/** How run words a refusal that means the title changed elsewhere, from the title's row as it is now. */
-interface StaleWording {
-  ref: TitleId;
-  message: (current: TitleRecord | null | undefined) => string;
+/** How a save words a refusal that means the title changed elsewhere (core decides which do), from the title's row as it is now. */
+type StaleWording = (current: TitleRecord | null | undefined) => string;
+
+/**
+ * One of the Lists tab's reads (actions.ts), as the signed-in user (lib/run-save.ts). The server's own fault answers
+ * with `retry` (issue 212), and its caller ignores it.
+ */
+export function run<T>(fn: (userId: string) => Promise<Result<T>>, { outage = SAVE_TRY_AGAIN }: { outage?: string } = {}): Promise<ActionResult<T>> {
+  return runAsUser(fn, { outage, logAs: "lists action failed:", refused: failure });
 }
 
 /**
- * Runs one save, or one of the Lists tab's reads (actions.ts), as the signed-in user. With `stale`, a refusal that
- * means the title changed elsewhere (core decides which do) is worded by `stale.message` from the title's row as it
- * is now, and carries that row. The server's own fault answers with `retry` (issue 212). A read (actions.ts) gets it
- * too, and its caller ignores it.
+ * One save to the title `ref`, as the signed-in user (lib/run-save.ts). With `stale`, a refusal that means the title
+ * changed elsewhere is worded by it from the title's row as it is now, and carries that row.
  */
-export async function run<T>(
-  fn: (userId: string) => Promise<Result<T>>,
-  { outage = "Couldn't save. Try again.", stale }: { outage?: string; stale?: StaleWording } = {},
-): Promise<ActionResult<T>> {
-  try {
-    // The session read is a database read too, so it sits inside the try.
-    const user = await getCurrentUserForRequest();
-    if (!user) return { ok: false, error: SIGNED_OUT };
-    const result = await fn(user.id);
-    if (result.ok) return result;
-    const changed = stale && (await readChangedElsewhere(user.id, stale.ref, result.error));
-    if (!changed) return failure(result.error);
-    const { current } = changed;
-    return { ok: false, error: stale.message(current), stale: true, ...(current !== undefined ? { current } : {}) };
-  } catch (err) {
-    console.error("lists action failed:", err);
-    // Only here, never for one of core's refusals: those come out the same on every try.
-    return { ok: false, error: outage, retry: true };
-  }
+function save(
+  ref: TitleId,
+  write: (userId: string) => Promise<Result<ActionOutcome>>,
+  { outage = SAVE_TRY_AGAIN, stale, undo }: { outage?: string; stale?: StaleWording; undo?: boolean } = {},
+): Promise<ActionResult<ActionOutcome>> {
+  return runSave(ref, write, {
+    undo,
+    outage,
+    logAs: "lists action failed:",
+    refused: async (error, userId) => {
+      const changed = stale && (await readChangedElsewhere(userId, ref, error));
+      if (!changed) return failure(error);
+      const { current } = changed;
+      return { ok: false, error: stale(current), stale: true, ...(current !== undefined ? { current } : {}) };
+    },
+  });
 }
 
 /**
@@ -164,14 +156,14 @@ export async function markSeenAction(
 ): Promise<ActionResult<ActionOutcome>> {
   const typed = typedReview(review);
   const options = writeId === undefined ? {} : { writeId };
-  return run(async (userId) => tellFriendsOfSave(userId, ref, await moveTitle(userId, ref, { from: "watchlist", to: "seen", rating, review }, options)), {
-    stale: { ref, message: (current) => markSeenRefused(current, typed) },
+  return save(ref, (userId) => moveTitle(userId, ref, { from: "watchlist", to: "seen", rating, review }, options), {
+    stale: (current) => markSeenRefused(current, typed),
   });
 }
 
 /** Passed to Watchlist. */
 export async function addToWatchlistAction(ref: TitleId): Promise<ActionResult<ActionOutcome>> {
-  return run(async (userId) => tellFriendsOfSave(userId, ref, await moveTitle(userId, ref, { from: "passed", to: "watchlist" })));
+  return save(ref, (userId) => moveTitle(userId, ref, { from: "passed", to: "watchlist" }));
 }
 
 /**
@@ -189,8 +181,8 @@ export async function editRatingAction(
 ): Promise<ActionResult<ActionOutcome>> {
   const typed = typedReview(review);
   const options = writeId === undefined ? {} : { writeId };
-  return run(async (userId) => tellFriendsOfSave(userId, ref, await updateRatingReview(userId, ref, { rating, review }, shown, options)), {
-    stale: { ref, message: (current) => editRefused(current, typed) },
+  return save(ref, (userId) => updateRatingReview(userId, ref, { rating, review }, shown, options), {
+    stale: (current) => editRefused(current, typed),
   });
 }
 
@@ -199,34 +191,29 @@ export async function editRatingAction(
  * the screen showed: core removes them only while the title still has exactly those.
  */
 export async function removeRatingAction(ref: TitleId, rating: number, review: string | null): Promise<ActionResult<ActionOutcome>> {
-  try {
-    const user = await getCurrentUserForRequest();
-    if (!user) return { ok: false, error: SIGNED_OUT };
-    const result = tellFriendsOfSave(user.id, ref, await removeRatingReview(user.id, ref, { rating, review }));
-    if (result.ok) return result;
-    // Refused because the title changed elsewhere (core decides): send where it is now, so the screen can show it.
-    const changed = await readChangedElsewhere(user.id, ref, result.error);
-    if (changed) {
-      const { current } = changed;
-      const error = result.error.code === "stale_value" ? NOT_REMOVED_CHANGED : NOT_REMOVED_GONE;
-      return { ok: false, error, stale: true, ...(current !== undefined ? { current } : {}) };
-    }
-    const code = result.error.code;
-    if (code === "invalid_user" || code === "unknown_user") return { ok: false, error: SIGNED_OUT };
-    // The screen sends back what it showed, so any other refusal is a bug, not something the user can fix.
-    console.error("remove rating rejected:", result.error);
-    return { ok: false, error: "Couldn't remove. Try again." };
-  } catch (err) {
-    console.error("remove rating failed:", err);
+  return runSave(ref, (userId) => removeRatingReview(userId, ref, { rating, review }), {
     // The server's own fault: it may have removed the rating or not (issue 212).
-    return { ok: false, error: "Couldn't remove. Try again.", retry: true };
-  }
+    outage: NOT_REMOVED,
+    logAs: "remove rating failed:",
+    refused: async (error, userId) => {
+      // Refused because the title changed elsewhere (core decides): send where it is now, so the screen can show it.
+      const changed = await readChangedElsewhere(userId, ref, error);
+      if (changed) {
+        const { current } = changed;
+        const message = error.code === "stale_value" ? NOT_REMOVED_CHANGED : NOT_REMOVED_GONE;
+        return { ok: false, error: message, stale: true, ...(current !== undefined ? { current } : {}) };
+      }
+      // The screen sends back what it showed, so any other refusal is a bug, not something the user can fix.
+      console.error("remove rating rejected:", error);
+      return { ok: false, error: NOT_REMOVED };
+    },
+  });
 }
 
 /**
  * Undoes one of the actions above, if the title has not changed since. A fault of the server's own answers with
- * `retry` (run), so the screen offers the Undo again and reads the lists, since the Undo may have landed (issue 212).
+ * `retry` (lib/run-save.ts), so the screen offers the Undo again and reads the lists, since the Undo may have landed (issue 212).
  */
 export async function undoAction(ref: TitleId, outcome: UndoInput): Promise<ActionResult<ActionOutcome>> {
-  return run(async (userId) => tellFriendsOfSave(userId, ref, await restoreTitleState(userId, ref, outcome), { undo: true }), { outage: "Couldn't undo. Try again." });
+  return save(ref, (userId) => restoreTitleState(userId, ref, outcome), { outage: "Couldn't undo. Try again.", undo: true });
 }
