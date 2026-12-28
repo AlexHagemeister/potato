@@ -26,7 +26,6 @@ import {
   type CoreError,
   type DeckSortContext,
   type Result,
-  type TitleRecord,
   type UndoInput,
   undoWrite,
 } from "@/core/library";
@@ -34,26 +33,21 @@ import { noteSortedTitle } from "@/core/title-facts";
 import type { TitleId, TitleStatus } from "@/core/types";
 import { after } from "next/server";
 import { getCurrentUserForRequest } from "@/lib/current-user";
-import { tellFriendsOfSave } from "@/lib/tell-friends";
+import { runSave, SIGNED_OUT, type SaveRefusal } from "@/lib/run-save";
 import { ALREADY_SEEN, COPY_REVIEW, STALE_SEEN } from "./stale-copy";
 
 export type SortKind = "pass" | "skip" | "watchlist" | "seen";
 
-export type DeckActionResult =
-  | { ok: true; outcome: ActionOutcome }
-  /**
-   * `stale` means the title changed elsewhere (another device, the AI connection) and nothing was saved, or for an
-   * Undo, nothing was undone.
-   * `current` is the title's row as it is now, when it could be read, so a card can show where the title is.
-   * `retry` marks an Undo that the server's own fault (a thrown error, never an answered core error) stopped with
-   * nothing written: it can be offered again (core's undoAfterFailedUndo, issue 211). Core's refusals are decided by their code
-   * (invalid_snapshot, invalid_title, invalid_move, ...), come out the same on every try, and never carry it.
-   * On a save it marks the same fault, after which the save may have landed or not: the screens read it as no answer
-   * (core's mayHaveLanded).
-   * `undone` marks a Discover sort that reached the server after its own Undo (core's write_undone, issue 338): it
-   * wrote nothing, as the user asked. Expected, not a failure: the screen shows nothing for it.
-   */
-  | { ok: false; error: string; stale?: boolean; retry?: boolean; undone?: boolean; current?: TitleRecord | null };
+/**
+ * A refusal as lib/run-save.ts words it. For an Undo, `stale` means nothing was undone, and `retry` that it can be
+ * offered again (issue 211). On a save, `retry` means no answer: the save may have landed or not (core's mayHaveLanded).
+ * `current` lets a card show where the title is.
+ * `undone` marks a Discover sort that reached the server after its own Undo (core's write_undone, issue 338): it
+ * wrote nothing, as the user asked. Expected, not a failure: the screen shows nothing for it.
+ */
+type DeckRefusal = SaveRefusal & { undone?: boolean };
+
+export type DeckActionResult = { ok: true; outcome: ActionOutcome } | DeckRefusal;
 
 /**
  * A card write refused because the title is Seen already, marked since the card was opened (issues 65 and 74). One
@@ -77,8 +71,6 @@ const ALREADY_ON: Record<Exclude<TitleStatus, "seen">, string> = {
   skipped: "Already skipped. It comes back to Discover later.",
 };
 
-const SIGNED_OUT = "You're signed out. Sign in again to save.";
-
 /**
  * A Discover card's tap refused because the title changed again while the tap was saving: core's not_found from
  * a guard that locked a row on a list, which was on none by the time it looked (issue 100). Nothing was
@@ -86,16 +78,14 @@ const SIGNED_OUT = "You're signed out. Sign in again to save.";
  */
 const CHANGED_MEANWHILE = "Couldn't save: this title changed just now. Try again.";
 
+const SAVE_TRY_AGAIN = "Couldn't save. Try again.";
 const UNDO_TRY_AGAIN = "Couldn't undo. Try again.";
 /** The words of a sort its Undo beat to the server. The deck shows nothing for it (`undone`). */
 const WRITE_UNDONE = "Undone.";
 
-/** Presentation only: the words the screen shows for each core error. */
+/** Presentation only: the words the screen shows for each core error. A signed-out one never gets here (lib/run-save.ts). */
 function messageFor(error: CoreError, undo: boolean): string {
   switch (error.code) {
-    case "invalid_user":
-    case "unknown_user":
-      return SIGNED_OUT;
     case "invalid_rating":
       return "Pick a rating from half a star to 10 stars.";
     case "invalid_review":
@@ -112,7 +102,7 @@ function messageFor(error: CoreError, undo: boolean): string {
       break;
   }
   console.error("deck action rejected:", error);
-  return undo ? UNDO_TRY_AGAIN : "Couldn't save. Try again.";
+  return undo ? UNDO_TRY_AGAIN : SAVE_TRY_AGAIN;
 }
 
 /** How a card write words core's wrong_state (the title is somewhere the card didn't show), and whether to read the title's row for the screen. */
@@ -135,8 +125,8 @@ interface UndoRefusal {
 }
 
 /**
- * Runs one write as the signed-in user. For a card write, core's wrong_state means the card was stale: the title
- * is Seen already, or, for a Discover card, on any list (issue 83). `card.stale` words it, and the
+ * Runs one write as the signed-in user (lib/run-save.ts). For a card write, core's wrong_state means the card was
+ * stale: the title is Seen already, or, for a Discover card, on any list (issue 83). `card.stale` words it, and the
  * result can carry the title's row as it is now. Undo passes no `card` but `undoOf`: its wrong_state, stale_value,
  * or not_found means its own compare-and-set refused because the title changed since, which is stale too.
  */
@@ -146,41 +136,43 @@ async function run(
   undoOf: UndoRefusal | null = null,
 ): Promise<DeckActionResult> {
   const undo = card === null;
-  try {
-    // The session read is a database read too, so it sits inside the try (issue 41).
-    const user = await getCurrentUserForRequest();
-    if (!user) return { ok: false, error: SIGNED_OUT };
-    /** A stale refusal, with the title's row as it is now when it is wanted and could be read. */
-    const staleResult = async (error: string, ref: TitleId, readCurrent: boolean): Promise<DeckActionResult> => {
-      if (!readCurrent) return { ok: false, error, stale: true };
-      const now = await getTitleState(user.id, ref).catch(() => null);
-      return { ok: false, error, stale: true, ...(now?.ok ? { current: now.value } : {}) };
-    };
-    const result = await fn(user.id);
-    if (result.ok) {
-      // After the response: a sorted title's facts for the For You ranker (issue 284).
-      if (card) after(() => noteSortedTitle(card.ref));
-      const ref = card?.ref ?? undoOf?.ref;
-      if (ref) tellFriendsOfSave(user.id, ref, result, { undo });
-      return { ok: true, outcome: result.value };
-    }
-    if (card && result.error.code === "write_undone") return { ok: false, error: WRITE_UNDONE, undone: true };
-    if (card && result.error.code === "wrong_state") {
-      return staleResult(card.stale(result.error.status), card.ref, card.readCurrent);
-    }
-    if (undoOf && isChangedElsewhere(result.error)) {
-      const error = messageFor(result.error, true);
-      if (!undoOf.readCurrent) return { ok: false, error, stale: true };
-      const changed = await readChangedElsewhere(user.id, undoOf.ref, result.error);
-      return { ok: false, error, stale: true, ...(changed?.current !== undefined ? { current: changed.current } : {}) };
-    }
-    // An answered core error is a refusal that comes out the same on every try, so it never sets `retry`. Only the
-    // catch below does: a fault of the server's own.
-    return { ok: false, error: messageFor(result.error, undo) };
-  } catch (err) {
-    console.error("deck action failed:", err);
-    return { ok: false, error: undo ? UNDO_TRY_AGAIN : "Couldn't save. Try again.", retry: true };
+  // Every caller passes one of the two.
+  const ref = (card?.ref ?? undoOf?.ref) as TitleId;
+  const write = card
+    ? async (userId: string) => {
+        const result = await fn(userId);
+        // After the response: a sorted title's facts for the For You ranker (issue 284).
+        if (result.ok) after(() => noteSortedTitle(card.ref));
+        return result;
+      }
+    : fn;
+  const result = await runSave(ref, write, {
+    undo,
+    outage: undo ? UNDO_TRY_AGAIN : SAVE_TRY_AGAIN,
+    logAs: "deck action failed:",
+    refused: (error, userId) => refusal(error, userId, card, undoOf),
+  });
+  return result.ok ? { ok: true, outcome: result.value } : result;
+}
+
+/** The words for one of core's refusals, with the title's row as it is now when the screen wants it and it could be read. */
+async function refusal(error: CoreError, userId: string, card: CardRefusal | null, undoOf: UndoRefusal | null): Promise<DeckRefusal> {
+  if (card && error.code === "write_undone") return { ok: false, error: WRITE_UNDONE, undone: true };
+  if (card && error.code === "wrong_state") {
+    const message = card.stale(error.status);
+    if (!card.readCurrent) return { ok: false, error: message, stale: true };
+    const now = await getTitleState(userId, card.ref).catch(() => null);
+    return { ok: false, error: message, stale: true, ...(now?.ok ? { current: now.value } : {}) };
   }
+  if (undoOf && isChangedElsewhere(error)) {
+    const message = messageFor(error, true);
+    if (!undoOf.readCurrent) return { ok: false, error: message, stale: true };
+    const changed = await readChangedElsewhere(userId, undoOf.ref, error);
+    return { ok: false, error: message, stale: true, ...(changed?.current !== undefined ? { current: changed.current } : {}) };
+  }
+  // An answered core error is a refusal that comes out the same on every try, so it never sets `retry`. Only
+  // runSave does: a fault of the server's own.
+  return { ok: false, error: messageFor(error, card === null) };
 }
 
 /**
