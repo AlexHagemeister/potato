@@ -41,9 +41,11 @@ const fault = async (): Promise<never> => {
 };
 const envelope = { outage: "Couldn't save. Try again.", logAs: "test failed:", refused: () => ({ ok: false as const, error: "Refused." }) };
 
+/** Runs `fn` with the server log caught in `logged`. */
+const logged: unknown[] = [];
 function quietly<T>(fn: () => Promise<T>): Promise<T> {
   const error = console.error;
-  console.error = () => {};
+  console.error = (label: unknown) => void logged.push(label);
   return fn().finally(() => {
     console.error = error;
   });
@@ -53,6 +55,7 @@ beforeEach(() => {
   signedIn = true;
   sessionThrows = false;
   told.length = 0;
+  logged.length = 0;
 });
 
 describe("runAsUser", () => {
@@ -87,6 +90,7 @@ describe("runAsUser", () => {
     expect(await quietly(() => runAsUser(refusedWith("invalid_rating"), { ...envelope, refused: fault }))).toEqual(expected);
     sessionThrows = true;
     expect(await quietly(() => runAsUser(landed, envelope))).toEqual(expected);
+    expect(logged).toEqual(["test failed:", "test failed:", "test failed:"]);
   });
 });
 
