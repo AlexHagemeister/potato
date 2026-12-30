@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { navigationTarget, reloadTarget } from "./reconnect-reload";
+import { markErrorScreen, navigationTarget, reloadTarget } from "./reconnect-reload";
 
 const base = "http://localhost:3000/";
 
@@ -25,19 +25,51 @@ describe("navigationTarget", () => {
 
 describe("reloadTarget", () => {
   test("loads the screen that failed offline while the grey placeholder is on screen", () => {
-    expect(reloadTarget("/", true, false)).toBe("/");
+    expect(reloadTarget("/", "skeleton", false, "/lists")).toBe("/");
   });
 
   test("leaves a screen that shows something alone, such as one reached by Back", () => {
-    expect(reloadTarget("/lists", false, false)).toBeNull();
+    expect(reloadTarget("/lists", null, false, "/")).toBeNull();
   });
 
   test("waits while someone is typing or has a dialog open, such as search pulled down over the grey screen", () => {
-    expect(reloadTarget("/lists", true, true)).toBeNull();
+    expect(reloadTarget("/lists", "skeleton", true, "/lists")).toBeNull();
   });
 
   test("does nothing when no screen failed offline", () => {
-    expect(reloadTarget(null, true, false)).toBeNull();
-    expect(reloadTarget(null, false, false)).toBeNull();
+    expect(reloadTarget(null, "skeleton", false, "/")).toBeNull();
+    expect(reloadTarget(null, null, false, "/")).toBeNull();
+  });
+
+  test("loads the page as it is while an error screen that showed offline is up, its data having got through", () => {
+    expect(reloadTarget(null, "offline-error", false, "/lists?sort=rating")).toBe("/lists?sort=rating");
+  });
+
+  test("waits while someone is typing or has a dialog open over an error screen that showed offline", () => {
+    expect(reloadTarget(null, "offline-error", true, "/lists")).toBeNull();
+  });
+
+  test("leaves an error screen that showed online as it is, whatever failed offline before", () => {
+    expect(reloadTarget(null, null, false, "/lists")).toBeNull();
+    expect(reloadTarget("/friends", null, false, "/lists")).toBeNull();
+  });
+});
+
+describe("markErrorScreen", () => {
+  const element = () => {
+    const marks: string[] = [];
+    return { marks, setAttribute: (name: string) => void marks.push(name) };
+  };
+
+  test("marks an error screen that shows while offline, so the reconnect loads the page", () => {
+    const shown = element();
+    markErrorScreen(shown, false);
+    expect(shown.marks).toEqual(["data-screen-error-offline"]);
+  });
+
+  test("leaves an error screen that shows online unmarked, so it behaves as before", () => {
+    const shown = element();
+    markErrorScreen(shown, true);
+    expect(shown.marks).toEqual([]);
   });
 });
